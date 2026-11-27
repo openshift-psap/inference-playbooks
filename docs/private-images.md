@@ -70,6 +70,11 @@ references, registry/repository identifiers or observed digests. Bare tags are n
 searched as arbitrary substrings: `v1` in `apps/v1` and `private` in withholding
 markers are public protocol text. Image fields must still match the selected
 placeholder. Resolve collection failures privately; do not bypass the guard.
+
+Contributor exports allow a shared registry authority only when it also appears
+in a validated public harness or runner image pin. This exception includes the
+exact port, and never exempts the private repository, full reference or observed
+digests. Registry hosts without that public context remain protected.
 Failed, interrupted and collection-rejected contributor attempts produce local
 progress and restricted diagnostics, but no evidence archive. Archive publication
 checks the final envelope, filenames and payload before creating the archive.

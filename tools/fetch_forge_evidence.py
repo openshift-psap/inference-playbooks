@@ -269,7 +269,8 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             matches = [i for i, server in enumerate(servers) if container.get('name') == server['name']
                        and (not server.get('image') or container.get('image') == server['image'])]
             if not matches:
-                if kind == 'Deployment' and container.get('name') in names:
+                if (kind in {'Deployment', 'LeaderWorkerSet'}
+                        and container.get('name') in {server['name'] for server in servers}):
                     raise ValueError('runtime serving image disagrees with tested launch')
                 continue
             model, revision = serving_arguments(container)

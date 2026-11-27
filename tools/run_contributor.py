@@ -435,7 +435,9 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
                     recipe = load_unique_yaml(files['inputs/' + request['recipe_path']].decode())
                     runtime_identity({**runtime, '_recipe': recipe}, request)
                     (artifacts / 'runtime-private.json').write_bytes(json_bytes(runtime))
-                    runtime, tokens = sanitize_runtime(runtime, selected, private_image)
+                    runtime, tokens = sanitize_runtime(
+                        runtime, selected, private_image,
+                        public_images=[request[key] for key in ('harness_image', 'runner_image') if key in request])
                 runtime['native_exports'] = []
                 for index, path in enumerate(raw):
                     original = path.read_bytes()

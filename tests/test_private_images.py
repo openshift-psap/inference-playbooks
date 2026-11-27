@@ -170,6 +170,60 @@ def test_registry_port_does_not_hide_hostname():
                                  private_tokens('restricted.example.org:5000/team/runtime:rc7'))
 
 
+@pytest.mark.parametrize('registry', ['quay.io', 'registry.example.org:5000'])
+def test_shared_registry_archive_preserves_private_identifier_guards(tmp_path, registry):
+    image = registry + '/private-team/runtime:rc7'
+    harness = registry + '/public/harness@sha256:' + 'b' * 64
+    tokens = private_tokens(image, ['sha256:' + 'c' * 64], public_images=[harness])
+    request = {'harness_image': harness}
+    target = tmp_path / 'ok.tar.gz'
+    write_archive(target, request, 'succeeded', {'metrics.json': b'{"throughput": 123}'},
+                  private_tokens=tokens)
+    assert target.exists()
+    for index, leak in enumerate((image, registry + '/private-team/runtime',
+                                  'private-team/runtime', 'sha256:' + 'c' * 64, 'c' * 64)):
+        for location in ('payload', 'path', 'envelope'):
+            target = tmp_path / f'{index}-{location}.tar.gz'
+            files = {leak if location == 'path' else 'metrics.json':
+                     leak.encode() if location == 'payload' else b'{}'}
+            envelope = dict(request, diagnostic=leak) if location == 'envelope' else request
+            with pytest.raises(ValueError, match='private image identifier'):
+                write_archive(target, envelope, 'succeeded', files, private_tokens=tokens)
+            assert not target.exists()
+
+
+def test_public_registry_context_does_not_exempt_private_host_or_other_port():
+    for public in ('quay.io/public/harness:v1', 'restricted.example.org/public/harness:v1',
+                   'not an image restricted.example.org:5000/public/harness:v1'):
+        tokens = private_tokens('restricted.example.org:5000/team/runtime:rc7', public_images=[public])
+        with pytest.raises(ValueError, match='private image identifier'):
+            assert_no_private_tokens({'runtime': b'restricted.example.org'}, tokens)
+
+
+@pytest.mark.parametrize('private', [False, True])
+@pytest.mark.parametrize('same_name', [False, True])
+def test_lws_rejects_extra_wrong_image_worker_but_ignores_sidecars(private, same_name):
+    from fetch_forge_evidence import distributed_serving_values
+    image = public_image(PRIVATE) if private else 'public.example.org/runtime:v1'
+    def server(name):
+        return {'name': name, 'image': image, 'command': ['vllm', 'serve'], 'args': ['example/model']}
+    leader = server('vllm' if same_name else 'vllm-leader')
+    worker = server('vllm' if same_name else 'vllm-worker')
+    manifest = {'kind': 'LeaderWorkerSet', 'spec': {'leaderWorkerTemplate': {
+        'leaderTemplate': {'spec': {'containers': [leader]}},
+        'workerTemplate': {'spec': {'containers': [worker]}}}}}
+    def pod(container):
+        return {'kind': 'Pod', 'spec': {'containers': [copy.deepcopy(container),
+                    {'name': 'sidecar', 'image': 'public.example.org/helper:v1'}]},
+                'status': {'containerStatuses': [{'name': container['name'], 'ready': True,
+                    'imageID': 'private' if private else 'sha256:' + 'c' * 64}]}}
+    pods = {'kind': 'List', 'items': [pod(leader), pod(worker), pod(worker)]}
+    assert distributed_serving_values(manifest, pods, 'example/model', private=private)[0] == 'main'
+    pods['items'][2]['spec']['containers'][0]['image'] = 'public.example.org/wrong:v1'
+    with pytest.raises(ValueError, match='runtime serving image disagrees'):
+        distributed_serving_values(manifest, pods, 'example/model', private=private)
+
+
 @pytest.mark.parametrize('tag', ['v1', 'private'])
 def test_common_tags_do_not_match_public_markers(tag):
     assert_no_private_tokens({'runtime': json_bytes({'apiVersion': 'apps/v1', 'imageID': 'private'})},

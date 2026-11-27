@@ -51,7 +51,7 @@ def run(request, inputs, output, manifest, tool):
     from private_images import request_binding
     binding = request_binding(request, {'inputs/' + name: (inputs / name).read_bytes() for name in request['inputs']})
     private = binding.get('image_visibility') == 'private'
-    secret = 'restricted.example.org/internal/runtime:secret-rc2'
+    secret = request['harness_image'].split('/', 1)[0] + '/internal/runtime:secret-rc2'
     if private:
         os.environ[binding['image_env']] = secret
     state, actions = {}, []
@@ -162,7 +162,8 @@ def run(request, inputs, output, manifest, tool):
     assert envelope['outcome'] == 'succeeded'
     if private:
         from private_images import assert_no_private_tokens, private_tokens
-        assert_no_private_tokens(files, private_tokens(secret, ['sha256:' + 'c' * 64]))
+        assert_no_private_tokens(files, private_tokens(
+            secret, ['sha256:' + 'c' * 64], public_images=[request['harness_image']]))
         runtime = json.loads(files['runtime.json'])
         assert runtime['image_visibility'] == 'private'
         assert runtime['pods_before']['items'][0]['status']['containerStatuses'][0]['imageID'] == 'private'

@@ -96,7 +96,7 @@ def replace_serving_images(document, expected, replacement):
     return result
 
 
-def private_tokens(image, digests=()):
+def private_tokens(image, digests=(), *, public_images=()):
     """Backup checks for image references, registry/repository identity and digests.
 
     Bare tags are not identifiers in arbitrary text (e.g. apps/v1 or the private
@@ -107,7 +107,12 @@ def private_tokens(image, digests=()):
     tag = last.split(':', 1)[1] if ':' in last else ''
     repository = repository.rsplit(':', 1)[0] if tag else repository
     registry = repository.split('/')[0]
-    tokens = {v for v in (image, repository, registry, registry.split(':')[0],
+    # Only validated public image pins supplied by the caller establish public
+    # registry context; runtime diagnostics must never expand this exception.
+    public_registries = {value.split('/', 1)[0] for value in public_images
+                         if isinstance(value, str) and IMAGE_REF.fullmatch(value)}
+    registry_tokens = () if registry in public_registries else (registry, registry.split(':')[0])
+    tokens = {v for v in (image, repository, *registry_tokens,
                          repository.split('/', 1)[1], digest, *digests) if v}
     return tokens | {v.removeprefix('sha256:') for v in tokens if v.startswith('sha256:')}
 
@@ -131,7 +136,7 @@ def observed_digest(status, private=False):
     return match[1]
 
 
-def sanitize_runtime(runtime, selected, actual_image):
+def sanitize_runtime(runtime, selected, actual_image, *, public_images=()):
     """Call only after checking actual runtime identity, before public serialization."""
     # These records are constructed by the runner from the committed submission,
     # admission decisions and harness invocation. Never admit arbitrary new runtime
@@ -152,7 +157,7 @@ def sanitize_runtime(runtime, selected, actual_image):
                     status['imageID'] = 'private'
                     status.pop('image', None)
     result['image_visibility'] = 'private'
-    return result, private_tokens(actual_image, digests)
+    return result, private_tokens(actual_image, digests, public_images=public_images)
 
 
 def public_pods(pods):
