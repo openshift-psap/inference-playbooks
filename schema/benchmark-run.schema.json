@@ -45,7 +45,7 @@
       "type": "object",
       "properties": {"image_visibility": {"enum": ["public", "private"]}},
       "if": {"properties": {"image_visibility": {"const": "private"}}, "required": ["image_visibility"]},
-      "then": {"required": ["qualification"], "properties": {"image": false, "image_digest": false}},
+      "then": {"required": ["qualification"], "properties": {"image": false, "image_digest": false, "qualification": {"type": "string", "pattern": "\\S"}}},
       "else": {}
     },
     "artifacts": {

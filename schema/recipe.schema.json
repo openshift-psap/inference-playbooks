@@ -140,7 +140,7 @@
       "allOf": [{"$ref": "#/$defs/image_binding"}],
       "properties": {
         "image_visibility": {"enum": ["public", "private"]},
-        "image_env": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$"},
+        "image_env": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$(?![\\s\\S])"},
         "image": {
           "type": "string",
           "description": "Fully qualified container image reference. Must match image.recommended.ref when the image lifecycle block is present."

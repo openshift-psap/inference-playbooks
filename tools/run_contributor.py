@@ -197,7 +197,7 @@ def snapshot_transport(bundle, request, inputs: Path, files: dict, forge: Path):
     bundle._revision, bundle._git_bytes, bundle._git_artifact_paths = revision, git_bytes, artifact_paths
 
 
-def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files: dict, forge: Path, progress: Progress):
+def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files: dict, forge: Path, progress: Progress, *, actual_image=None):
     """Observe the existing Forge flow; retain its deployment/benchmark/finalizers."""
     original_write, original_workload = phase._write_launch_manifest, phase._run_workload
     from projects.inference_playbooks.orchestration import manifest_bundle
@@ -205,7 +205,8 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
     runtime['input_transport'] = 'checksummed-snapshot'
     selected = request_binding(request, files)
     if selected.get('image_visibility') == 'private':
-        actual_image = resolve_private(selected, os.environ)
+        if actual_image is None:
+            raise ValueError('private execution image must be resolved before instrumentation')
         original_submission = phase.checked_submission
         def checked_private_submission(*args, **kwargs):
             # Verify the committed source/submission first; substitute only the
@@ -301,6 +302,9 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
         runtime['_private_endpoints'] = [endpoint, urlparse(endpoint).hostname]
         runtime['pods_before'] = snapshot(namespace)
         check_runtime_uids(runtime['pods_before'], runtime['uid_admission'])
+        from contributor_bundle import runtime_identity
+        recipe = load_unique_yaml(files['inputs/' + request['recipe_path']].decode())
+        runtime_identity({**runtime, '_recipe': recipe, 'pods_after': runtime['pods_before']}, request)
         ready = sum(status.get('ready') is True for pod in runtime['pods_before']['items']
                     for status in pod['status']['containerStatuses'])
         progress.update('benchmarking', serving_ready_containers=ready)
@@ -385,7 +389,8 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
                 spec = importlib.util.spec_from_file_location('portable_forge_cli', forge / 'projects/inference_playbooks/orchestration/cli.py')
                 cli = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(cli)
-                instrument(cli.test_phase, request, private, runtime, inputs, files, forge, progress)
+                instrument(cli.test_phase, request, private, runtime, inputs, files, forge, progress,
+                           actual_image=private_image)
                 def deadline(_signal, _frame):
                     raise TimeoutError('benchmark attempt deadline exceeded')
                 signal.signal(signal.SIGALRM, deadline)
@@ -408,6 +413,7 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
             print('Execution failed; inspect private-diagnostics locally, not for sharing.', file=sys.stderr)
         finally:
             signal.alarm(0)
+        tokens = set()
         if outcome == 'succeeded':
             progress.update('collecting')
             try:
@@ -434,25 +440,34 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
                 for index, path in enumerate(raw):
                     original = path.read_bytes()
                     redactions = []
-                    value = export_native(json_load(original), endpoints, redactions)
+                    if private_image:
+                        from public_metrics import project_native
+                        value = project_native(original, WORKLOADS[request['workload']]['harness'])
+                    else:
+                        value = export_native(json_load(original), endpoints, redactions)
                     shareable(value)
                     name = f'raw/harness-{index}.json'
                     files[name] = json_bytes(value)
-                    runtime['native_exports'].append({'path': name, 'original_checksum': checksum(original),
-                                                      'export_checksum': checksum(files[name]),
-                                                      'redacted_fields': sorted(set(redactions))})
+                    provenance = {'path': name, 'original_checksum': checksum(original),
+                                  'export_checksum': checksum(files[name])}
+                    if private_image:
+                        provenance['projection'] = value['_public_evidence']
+                    else:
+                        provenance['redacted_fields'] = sorted(set(redactions))
+                    runtime['native_exports'].append(provenance)
                 shareable(runtime)
                 files['runtime.json'] = json_bytes(runtime)
                 assert_no_private_tokens(files, tokens)
             except Exception:
                 outcome = 'collection-failed'
                 (artifacts / 'collection-error.txt').write_text(traceback.format_exc())
-                files = {name: data for name, data in files.items() if name.startswith('inputs/')}
                 print('Evidence collection/privacy check failed; private diagnostics remain local.', file=sys.stderr)
         if outcome != 'succeeded':
-            progress.update('packaging', outcome=outcome)
+            progress.update('finished', outcome=outcome)
+            print(json.dumps({'outcome': outcome, 'bundle': None}))
+            return 1
         archive = output / 'evidence.tar.gz'
-        digest = write_archive(archive, request, outcome, files)
+        digest = write_archive(archive, request, outcome, files, private_tokens=tokens)
         progress.update('finished', outcome=outcome)
         print(json.dumps({'outcome': outcome, 'bundle': str(archive), 'checksum': digest}))
     return 0 if outcome == 'succeeded' else 1

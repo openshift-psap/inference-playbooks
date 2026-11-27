@@ -101,7 +101,9 @@ when resolved, `evidence` (the declaration URL or index source record).
 Unknown/error states cannot inherit validation badges. A resolved engine alone
 does not establish validation: badges still require applicable benchmark
 evidence. Engine metadata changes neither maturity nor measurement attribution.
-Benchmark evidence keeps its existing image-digest/provenance requirements.
+Public-image benchmark evidence keeps its existing image-digest/provenance requirements.
+Supported private-image evidence withholds image identity and digests and retains
+its pre-release qualification and all non-image provenance requirements.
 
 `compare_versions(left, right)` returns -1/0/1 or null (incomparable). Upstream
 three-component releases compare numerically; a leading `v` is normalized.

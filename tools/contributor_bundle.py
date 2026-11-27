@@ -139,12 +139,14 @@ def read_archive(path: Path, expected_checksum: str) -> tuple[dict, dict[str, by
     return envelope, files
 
 
-def write_archive(path: Path, request: dict, outcome: str, files: dict[str, bytes]) -> str:
+def write_archive(path: Path, request: dict, outcome: str, files: dict[str, bytes], *, private_tokens=()) -> str:
     if len(files) >= MAX_FILES:
         raise ValueError('bundle exceeds file-count limit')
     envelope = {'schema_version': 1, 'request': request, 'outcome': outcome,
                 'files': {relative(name): checksum(data) for name, data in files.items()}}
     payload = {'bundle.json': json_bytes(envelope), **files}
+    from private_images import assert_no_private_tokens
+    assert_no_private_tokens(payload, private_tokens)
     # Reproducible bytes; no contributor usernames, filesystem metadata or timestamps.
     with path.open('xb') as output, gzip.GzipFile(fileobj=output, mode='wb', mtime=0, filename='') as zipped:
         with tarfile.open(fileobj=zipped, mode='w') as archive:

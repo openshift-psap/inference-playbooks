@@ -35,9 +35,12 @@ Resolve only at execution, after checking the committed submission and before
 deployment. Hosted Forge PR #322 resolves the name from its hub-mounted image
 vault; never put the value in hosted job environment variables. Keep the actual reference, tag, registry,
 repository and observed digest in restricted diagnostics. Never publish them in
-Git, PRs, logs, CI artifacts, import receipts or generated pages. Sanitize captured
-serving image fields before export, then check every exported file for known
-private identifiers; fail export if any remain. Never invent a replacement digest.
+Git, PRs, logs, CI artifacts, import receipts or generated pages. Construct approved
+runtime and typed metric records before export; omit arbitrary diagnostics rather
+than scrubbing them. Check the complete selected payload, paths and envelope for
+private reference, registry/repository and digest identifiers; fail export if any
+remain. Bare tags must not collide with public protocol text such as `apps/v1`.
+Failed runs publish no fallback archive. Never invent a replacement digest.
 
 Each benchmark snapshots `environment.image_visibility: private`. Public replay
 checks the sanitized configuration and measurements, not the withheld image

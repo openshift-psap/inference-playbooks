@@ -170,6 +170,8 @@ def validation_badge(entry: dict, evidence: list[dict]) -> dict:
         if environment.get("catalog_compatibility") != signature or not tested_platform.get("stack") or not tested_platform.get("version"):
             continue
         private = environment.get('image_visibility') == 'private'
+        if private and item['run'].get('evidence_source') not in {'forge-kpis', 'contributor-forge'}:
+            continue
         if not private and (not isinstance(image, str) or not re.search(r"@sha256:[a-f0-9]{64}$", image)):
             continue
         tested_version = environment.get("vllm_version")

@@ -133,7 +133,7 @@ def safe_artifact(value):
             raise ValueError('raw KPI artifact may contain credentials or an IP; sanitize at source')
 
 
-def attribution(repo, values, expected_revision, pr_number):
+def attribution(repo, values, expected_revision, pr_number, *, verified_private=False):
     required = ('recipe_path', 'tested_revision', 'hardware_profile', 'hardware_profile_revision',
                  'model_revision', 'platform_stack', 'platform_version', 'pr_number', 'command')
     missing = [key for key in required if not values.get(f'playbooks.{key}')]
@@ -162,6 +162,8 @@ def attribution(repo, values, expected_revision, pr_number):
     has_private_binding = any(key in value for value in (serving, overrides) for key in ('image_visibility', 'image_env'))
     private = has_private_binding and binding(serving, overrides).get('image_visibility') == 'private'
     if private:
+        if not verified_private:
+            raise ValueError('private evidence requires verified Forge contract v3 execution')
         if values.get('playbooks.image_visibility') != 'private' or 'playbooks.image_digest' in values:
             raise ValueError('private images require sanitized contract v3 execution evidence')
     elif values.get('playbooks.image_visibility') == 'private' or not re.fullmatch(r'sha256:[a-f0-9]{64}', values.get('playbooks.image_digest', '')):
@@ -267,6 +269,8 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             matches = [i for i, server in enumerate(servers) if container.get('name') == server['name']
                        and (not server.get('image') or container.get('image') == server['image'])]
             if not matches:
+                if kind == 'Deployment' and container.get('name') in names:
+                    raise ValueError('runtime serving image disagrees with tested launch')
                 continue
             model, revision = serving_arguments(container)
             # main is also used by some router pods: only an actual vLLM
@@ -279,7 +283,8 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
                 declared_model, declared_revision = serving_arguments(servers[i])
                 if declared_model is not None and model != declared_model:
                     raise ValueError('runtime model argument disagrees with tested launch')
-                if declared_revision is not None and revision != declared_revision:
+                if ((kind == 'Deployment' and (revision or 'main') != (declared_revision or 'main'))
+                        or (declared_revision is not None and revision != declared_revision)):
                     raise ValueError('runtime serving revision disagrees with role configuration')
             status = [s for s in statuses if s.get('name') == container['name'] and s.get('ready') is True]
             if len(status) != 1:
@@ -294,6 +299,8 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
         serving_pods += matched
     if observed != set(range(len(servers))) or serving_pods < len(roles):
         raise ValueError('serving role runtime evidence is missing')
+    if kind == 'Deployment' and serving_pods != spec.get('replicas', 1):
+        raise ValueError('Deployment runtime replica evidence is incomplete')
     if len(digests) != 1:
         raise ValueError('heterogeneous serving image digests are unsupported by the existing run contract')
     if len(revisions) != 1:
@@ -609,15 +616,20 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
         artifact_count += 1
         values = {**tags(parent), **tags(child)}
         manifest_bound = False
+        verified_private = False
         # Current executions have recorded launch evidence. Even complete tags
         # must agree with it; tags cannot bypass the versioned bundle contract.
         if current_parent:
             recorded = execution_values(client, parent_id, repo, expected_revision, pr_number, context)
+            # Only execution_values' checked v3 bundle can establish this state;
+            # user-controlled attribution tags never participate in authorization.
+            verified_private = recorded.get('playbooks.image_visibility') == 'private'
             if any(key in values and values[key] != value for key, value in recorded.items()):
                 raise ValueError('Forge attribution tags disagree with recorded execution')
             values = {**values, **recorded}
             manifest_bound = True
-        path, recipe, profile, platform = attribution(repo, values, expected_revision, pr_number)
+        path, recipe, profile, platform = attribution(repo, values, expected_revision, pr_number,
+                                                     verified_private=verified_private)
         artifact_path, raw = artifact
         document = json.loads(raw)
         safe_artifact(document)
@@ -626,7 +638,8 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
             from forge_workload_contract import workload_expectations
             expectation_snapshot, expected = workload_expectations(
                 client, parent_id, values['playbooks.forge_revision'],
-                json.loads(values['playbooks.workload_selection']), document)
+                json.loads(values['playbooks.workload_selection']), document,
+                **({'private': True} if values.get('playbooks.image_visibility') == 'private' else {}))
             if (values.get('playbooks.expected_concurrencies') and
                     json.loads(values['playbooks.expected_concurrencies']) != expected):
                 raise ValueError('Forge expected concurrency tags disagree with execution workloads')

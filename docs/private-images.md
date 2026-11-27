@@ -66,8 +66,32 @@ omit `image` and `image_digest`, retaining `image_visibility: private` and a
 qualification. Public artifact checksums cover the bytes actually exported.
 Other deployment configuration, workload checks and measurement normalization
 remain in force. The leak guard rejects exports containing known private image
-references, registry/repository/tag fragments or observed digests, including in
-free-text outputs. Resolve collection failures privately; do not bypass the guard.
+references, registry/repository identifiers or observed digests. Bare tags are not
+searched as arbitrary substrings: `v1` in `apps/v1` and `private` in withholding
+markers are public protocol text. Image fields must still match the selected
+placeholder. Resolve collection failures privately; do not bypass the guard.
+Failed, interrupted and collection-rejected contributor attempts produce local
+progress and restricted diagnostics, but no evidence archive. Archive publication
+checks the final envelope, filenames and payload before creating the archive.
+
+Pod evidence is constructed from serving-container configuration, storage/security
+fields and readiness/withheld-ID records. Pod annotations, conditions, termination
+messages and arbitrary diagnostic fields are not exported. Desired launch
+configuration remains tied to the committed submission.
+
+Private native exports use **`private-metrics-v1`**, defined by the approved fields
+in [`tools/public_metrics.py`](../tools/public_metrics.py). They preserve the
+supported GuideLLM and AIPerf measurements, statistics, explicit units, missing
+values, concurrency and numeric workload/timing context. Unknown fields, request
+payloads, backend credentials, free-form metadata and diagnostics are excluded.
+Each projection records the original-byte SHA-256 and an explicit omitted-field
+count; runtime provenance binds that record to the exported-byte checksum.
+These files are **metric projections, not complete raw harness reports**. A new
+measurement field needs a reviewed contract change before export. Original reports
+stay in contributor diagnostics; hosted originals are ephemeral unless separate
+restricted retention is provisioned. The two producers have matching contract
+fixtures, including KPI-equivalence tests. Intake independently rejects extra
+fields in contributor private projections.
 
 Public offline replay cannot independently verify the withheld image identity.
 This does not upgrade contributor-controlled evidence to independent validation.
@@ -77,9 +101,10 @@ the hub-mounted vault and matching producer/importer described below.
 ### Hosted Forge compatibility target
 
 Target [Forge PR #322](https://github.com/openshift-psap/forge/pull/322), not Forge
-`main`. The inspected PR head is
-`6f0512ee4bc12096181cbd5c6d3c00edef26779e`; recheck the head when validating updates.
-The companion changes build on that head; the unmodified head lacks this support.
+`main`. Require the companion implementation of contract v3,
+`private-metrics-v1` and `private-invocation-v1`; recheck its head when validating
+updates. The initial PR implementation without these export boundaries is not
+the compatibility target.
 
 Provision the `psap-forge-private-images` vault on the Forge/Fournos hub. Its
 `images.json` file is a JSON object mapping the recipe's `image_env` name to the
@@ -98,11 +123,25 @@ digests in memory, then sanitize before writing. Private runs omit raw Pod logs
 and Deployment image-status logging. Captures reject mismatched serving images
 and heterogeneous observed serving digests.
 
-Private execution artifacts are staged outside the published tree. Before copying
-them into the hosted artifact tree, the producer checks every file and relative
-path for known private identifiers, including observed digests. A failed check
-blocks publication of that staged tree. This also covers workload failures; it
-supplements collection-time sanitization rather than replacing it.
+Private execution artifacts are staged outside the published tree. Only registered
+public submission/metadata/runtime records and constructed metric/invocation
+projections are eligible for publication. Raw staging files are never copied as
+a directory. The producer checks every selected file and relative path for known
+private identifiers, including observed digests. A failed check
+blocks publication of that staged tree. Failed or interrupted scopes never publish
+their staged tree. Runtime Pod records are constructed from approved configuration
+and readiness fields; controller captures retain only resource identity because
+their desired configuration is already recorded in the verified submission.
+Raw annotations, conditions and diagnostic messages are omitted, not rewritten.
+Persistent restricted hosted diagnostic storage must be provisioned separately;
+the temporary staging tree does not provide persistent retention.
+
+Hosted workload proof uses **`private-invocation-v1`** at
+`artifacts/<harness>-invocation.json` under each benchmark step. It records the
+validated concurrency levels parsed from the actual generated Job and that Job's
+original-byte checksum. It does not claim to reproduce the full command or publish
+endpoint-bearing Job specs. The importer cross-checks these levels against the
+pinned workload selection and KPI attribution before assigning completeness.
 
 The importer independently checks the tested recipe/override binding, placeholder
 bundles, and withheld runtime IDs. Private Deployment evidence comes from the
@@ -118,7 +157,9 @@ establish that hub secrets or target pull credentials are provisioned.
 ## Move to GA
 
 Replace the binding with the public GA image, remove `image_env`, and provide
-fresh image-bound engine metadata:
+fresh image-bound engine metadata and `image_usage`. Changing an override's image
+binding discards inherited engine and usage metadata; custom images need a fresh
+nonempty usage note and an explicit image-bound engine declaration:
 
 ```yaml
 image_visibility: public

@@ -362,9 +362,14 @@ def render_recipe(
         pinned_ref = platform_entry.get("pinned_manifest")
         if pinned_ref:
             from private_images import binding
-            override = ((load_yaml_file(recipe_path.parent / platform_entry['overrides']) or {})
-                        if platform_entry.get('overrides') else {})
-            if binding(serving, override).get('image_visibility') == 'private':
+            try:
+                override = ((load_yaml_file(recipe_path.parent / platform_entry['overrides']) or {})
+                            if platform_entry.get('overrides') else {})
+                private = binding(serving, override).get('image_visibility') == 'private'
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                errors.append(f'{recipe_path}: cannot resolve pinned image binding: {exc}')
+                continue
+            if private:
                 errors.append(f'{recipe_path}: private images require template rendering, not pinned manifests')
                 continue
             pinned_path = recipe_path.parent / pinned_ref
@@ -389,7 +394,11 @@ def render_recipe(
 
         mode = serving.get("parallelism", {}).get("mode", "")
 
-        effective_serving = merge_overrides(serving, {})
+        try:
+            effective_serving = merge_overrides(serving, {})
+        except ValueError as exc:
+            errors.append(f'{recipe_path}: cannot resolve image binding: {exc}')
+            continue
         overrides_ref = platform_entry.get("overrides")
         if overrides_ref:
             overrides_path = recipe_path.parent / overrides_ref
@@ -448,10 +457,9 @@ def render_recipe(
         if effective_serving.get('image_visibility') == 'private':
             from private_images import replace_serving_images
             try:
-                for document in yaml.safe_load_all(rendered):
-                    if document:
-                        replace_serving_images(document, effective_serving['image'], effective_serving['image'])
-            except ValueError:
+                documents = [document for document in yaml.safe_load_all(rendered) if document]
+                replace_serving_images(documents, effective_serving['image'], effective_serving['image'])
+            except (ValueError, yaml.YAMLError):
                 policy_errors.append('private image serving containers must retain their public placeholder')
         if policy_errors:
             errors.extend(policy_errors)

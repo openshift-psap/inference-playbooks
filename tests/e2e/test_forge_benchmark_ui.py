@@ -60,7 +60,8 @@ def test_private_image_qualification_is_visible_beside_results(benchmark_page):
     benchmark_page.evaluate('(item) => { document.getElementById("app").replaceChildren(renderBenchmark({validation: {}, evidence: [item]})); }', item)
     expect(benchmark_page.locator('.evidence-qualification')).to_be_visible()
     expect(benchmark_page.locator('.evidence-qualification')).to_contain_text('private pre-release image')
-    assert not benchmark_page.locator('.evidence-detail').get_attribute('open')
+    assert benchmark_page.locator('.evidence-detail').get_attribute('open') is None
+    expect(benchmark_page.locator('.benchmark-run .evidence-qualification')).to_be_visible()
     assert 'sha256:' not in benchmark_page.locator('#app').inner_text()
 
 

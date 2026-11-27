@@ -161,6 +161,14 @@ def private_bundle_intake(bundle_intake):
     commit_evidence(repo)
     revision = git(repo, 'rev-parse', 'HEAD')
     for key in list(artifacts):
+        if key.endswith(('/guidellm-job.yaml', '/aiperf-job.yaml')):
+            from forge_workload_contract import invocation_levels
+            harness = key.rsplit('/', 1)[1].removesuffix('-job.yaml')
+            raw_job = artifacts[key].encode()
+            output = key.rsplit('/src/', 1)[0] + f'/artifacts/{harness}-invocation.json'
+            artifacts[output] = json.dumps({'contract': 'private-invocation-v1', 'harness': harness,
+                'source_sha256': 'sha256:' + hashlib.sha256(raw_job).hexdigest(),
+                'concurrencies': invocation_levels(yaml.safe_load(raw_job), harness)})
         if key.endswith('.pods.yaml'):
             pods = yaml.safe_load(artifacts[key])
             sanitize(pods)

@@ -42,7 +42,10 @@ def apply_ci_placement(metadata, config, deployment):
         return
     recorded = metadata.get('ci_node_selector')
     mode = 'private-image-override' if version == 3 else 'ci-node-selector-override'
-    if version == 3 and metadata.get('submission_mode') == mode and not recorded and not selector:
+    if (version == 3 and metadata.get('submission_mode') == mode
+            and recorded in (None, {}) and selector in (None, {})
+            and (recorded is None or isinstance(recorded, dict))
+            and (selector is None or isinstance(selector, dict))):
         return
     if (metadata.get('submission_mode') != mode or
             not isinstance(recorded, dict) or not recorded or any(

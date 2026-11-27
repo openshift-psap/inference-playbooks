@@ -5,8 +5,10 @@ import copy
 import re
 
 ENV_NAME = re.compile(r'^[A-Z_][A-Z0-9_]*$')
+RESERVED_ENV = {'KUBECONFIG', 'ARTIFACT_DIR', 'PATH', 'PYTHONPATH', 'HOME',
+                'FORGE_HOME', 'FORGE_ROOT', 'FORGE_FOREIGN_TESTING_REPO_PATH', 'CLUSTERLESS_MODE'}
 IMAGE_REF = re.compile(r'^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/'
-                       r'[a-z0-9]+(?:[._/-]+[a-z0-9]+)*'
+                       r'[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*'
                        r'(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?'
                        r'(?:@sha256:[a-f0-9]{64})?$')
 SERVERS = {'vllm', 'vllm-leader', 'vllm-worker', 'main'}
@@ -20,7 +22,8 @@ def binding(serving, overrides=None):
     visibility = source.get('image_visibility', 'public')
     if visibility == 'private':
         name = source.get('image_env', '')
-        if not isinstance(name, str) or not ENV_NAME.fullmatch(name) or 'image' in source:
+        if (not isinstance(name, str) or not ENV_NAME.fullmatch(name)
+                or name in RESERVED_ENV or 'image' in source):
             raise ValueError('private image requires image_env and prohibits literal image')
         return {'image_visibility': 'private', 'image_env': name}
     if visibility != 'public' or 'image_env' in source or not source.get('image'):
@@ -94,17 +97,23 @@ def replace_serving_images(document, expected, replacement):
 
 
 def private_tokens(image, digests=()):
-    """Include registry/repository/tag fragments, not only the complete reference."""
+    """Backup checks for image references, registry/repository identity and digests.
+
+    Bare tags are not identifiers in arbitrary text (e.g. apps/v1 or the private
+    withholding marker). Diagnostic text is excluded by the export builders.
+    """
     repository, _, digest = image.partition('@')
     last = repository.rsplit('/', 1)[-1]
     tag = last.split(':', 1)[1] if ':' in last else ''
     repository = repository.rsplit(':', 1)[0] if tag else repository
-    tokens = {v for v in (image, repository, repository.split('/')[0], tag, digest, *digests) if v}
+    registry = repository.split('/')[0]
+    tokens = {v for v in (image, repository, registry, registry.split(':')[0],
+                         repository.split('/', 1)[1], digest, *digests) if v}
     return tokens | {v.removeprefix('sha256:') for v in tokens if v.startswith('sha256:')}
 
 
 def assert_no_private_tokens(files, tokens):
-    for raw in files.values():
+    for raw in (*files.keys(), *files.values()):
         text = raw.decode('utf-8') if isinstance(raw, bytes) else str(raw)
         if any(token in text for token in tokens):
             raise ValueError('private image identifier remains in public export')
@@ -113,7 +122,7 @@ def assert_no_private_tokens(files, tokens):
 def observed_digest(status, private=False):
     value = status.get('imageID', '')
     if private:
-        if value != 'private':
+        if value != 'private' or 'image' in status:
             raise ValueError('private runtime image identity must be withheld')
         return None
     match = re.fullmatch(r'(?:\S+@)?(sha256:[a-f0-9]{64})', value)
@@ -124,16 +133,44 @@ def observed_digest(status, private=False):
 
 def sanitize_runtime(runtime, selected, actual_image):
     """Call only after checking actual runtime identity, before public serialization."""
-    result = copy.deepcopy(runtime)
+    # These records are constructed by the runner from the committed submission,
+    # admission decisions and harness invocation. Never admit arbitrary new runtime
+    # fields merely because a producer added them.
+    result = {key: copy.deepcopy(runtime[key]) for key in (
+        'launch', 'environment', 'uid_admission', 'input_transport',
+        'harness_invocation', 'command', 'native_exports') if key in runtime}
     placeholder = public_image(selected)
     digests = set()
     result['launch'] = replace_serving_images(result['launch'], actual_image, placeholder)
     for key in ('pods_before', 'pods_after'):
+        result[key] = public_pods(runtime[key])
         result[key] = replace_serving_images(result[key], actual_image, placeholder)
         for pod in result[key]['items']:
             for status in pod['status']['containerStatuses']:
                 if status['name'] in SERVERS:
                     digests.add(observed_digest(status))
                     status['imageID'] = 'private'
+                    status.pop('image', None)
     result['image_visibility'] = 'private'
     return result, private_tokens(actual_image, digests)
+
+
+def public_pods(pods):
+    """Construct runtime evidence; resource metadata and diagnostic text stay private."""
+    items = []
+    for pod in pods['items']:
+        spec = pod['spec']
+        containers = [{key: copy.deepcopy(container[key]) for key in (
+            'name', 'image', 'command', 'args', 'env', 'resources',
+            'volumeMounts', 'securityContext') if key in container}
+            for container in spec['containers'] if container.get('name') in SERVERS]
+        names = {container['name'] for container in containers}
+        items.append({'kind': 'Pod', 'spec': {
+            'containers': containers,
+            **{key: copy.deepcopy(spec[key]) for key in (
+                'volumes', 'securityContext', 'serviceAccountName') if key in spec}},
+            'status': {'containerStatuses': [
+                {key: copy.deepcopy(status[key]) for key in ('name', 'ready', 'imageID') if key in status}
+                for status in pod.get('status', {}).get('containerStatuses', [])
+                if status.get('name') in names]}})
+    return {'kind': 'List', 'items': items}
