@@ -31,7 +31,7 @@ python3 tools/validate.py --current
 ```
 
 The default runner is the published Linux AMD64 image
-**`quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2`**. You do not need to
+**`ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2`**. You do not need to
 build or publish an image. Preparation reads the release's immutable digest from
 [`benchmarks/runner/release.json`](../benchmarks/runner/release.json), not from a
 moving tag. The launcher pulls that digest when you run the package; anonymous
@@ -314,17 +314,17 @@ under durable retention, not an expiring intake policy.
 
 ### Supported inputs and evidence limits
 
-- Last published runner release: `quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2`,
+- Default runner release: `ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2`,
   pinned in host-side `benchmarks/runner/release.json` to
-  `sha256:4b8dc7e0d2f05a40949992a322a103e6650ad9136616edd60ab26e55b811ce88`.
-  The image records source commit `92c37ef84658daf997df2000c403a4abca8a033f`.
+  `sha256:3d7fe6b9fc240e2633da17da682e6b9964af5fd8cb99bb23c1ab5609af56e397`.
+  The index selects native Linux AMD64 and ARM64 images built from source commit
+  `1535e9dce4ee619e83fe846b0da6c57beda519da`.
   Release metadata is recorded after publication; it is not embedded into its
-  own image. This older image uses Forge `df3c14a5eab5e8f502402f51c48765b35067fca8`
-  and cannot execute packages prepared with the new pin. Default container
-  preparation rejects this mismatch until the trusted-main GHCR release workflow
-  publishes a new candidate and its verified metadata is adopted in a follow-up PR.
-  During that interval use an explicitly published, matching `--runner-image`
-  override or native macOS mode. Existing packages retain their original pin.
+  own image. Container-mode requests capture the index digest; native macOS
+  requests use the pinned downloads below. Existing packages retain their original pin.
+  Both architectures passed secret scans, public/private harness import proofs,
+  and failure-cleanup checks in
+  [release run 46114191322](https://github.com/openshift-psap/inference-playbooks/actions/runs/46114191322).
 - Current runner source: Python 3.12, OpenShift CLI 4.19.0, Forge PR #322 commit
   `6a6165c63b480b58955b98d6a213716e4d92e87a`, published
   on `thameem-abbas/forge` branch `feat/combined-temp`. Archives/base image are pinned and
@@ -662,8 +662,8 @@ authorization or network failure is never treated as a free tag.
 To publish, merge the release tooling to `main`, then dispatch the workflow
 with the target version and `confirm=publish`. Download the candidate artifact,
 review it, and update `benchmarks/runner/release.json` through a normal pull
-request. Until that reviewed change lands, contributors continue to use the
-recorded v0.1.2 AMD64 digest.
+request. The committed release metadata selects the default; preparation rejects
+a release whose Forge pin differs from the current runner source.
 
 ##### Nightly runner channel
 

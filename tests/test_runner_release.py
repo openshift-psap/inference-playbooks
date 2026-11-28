@@ -90,13 +90,8 @@ def write_platforms(root: Path):
 # Release metadata contract -------------------------------------------------
 
 def test_existing_v1_release_remains_valid():
-    release = json.loads(RELEASE.read_text())
-    assert release['schema_version'] == 1
-    # Schema v1 remains supported, but a new pin requires a new publication.
-    if release['forge_revision'] != FORGE_REVISION:
-        with pytest.raises(ReleaseError, match='different Forge revision'):
-            validate_release(release)
-    release['forge_revision'] = FORGE_REVISION
+    release = release_v2(schema_version=1)
+    del release['platforms']
     normalized = validate_release(release)
     assert normalized['image'] == release['image'] and normalized['platforms'] == {}
 
