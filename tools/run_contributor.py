@@ -207,17 +207,23 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
     if selected.get('image_visibility') == 'private':
         if actual_image is None:
             raise ValueError('private execution image must be resolved before instrumentation')
-        original_submission = phase.checked_submission
-        def checked_private_submission(*args, **kwargs):
-            # Verify the committed source/submission first; substitute only the
-            # declared serving image in the objects consumed by Forge's raw POST.
-            documents = original_submission(*args, **kwargs)
-            return [replace_serving_images(doc, public_image(selected), actual_image) for doc in documents]
-        phase.checked_submission = checked_private_submission
+        class ContributorPrivateImage(phase.PrivateImage):
+            @classmethod
+            def load(cls, binding, *, public_images=()):
+                if binding != selected:
+                    raise ValueError('Forge private binding differs from the contributor request')
+                return cls(binding, actual_image, public_images=public_images)
+
+            def artifact_scope(self):
+                # Forge artifacts remain restricted local diagnostics. The
+                # contributor exporter below owns typed projection and scanning.
+                return nullcontext()
+
+        phase.PrivateImage = ContributorPrivateImage
     created_resources = []
     original_create = phase._create_checked_bundle
-    def create(src, namespace, metadata, created):
-        original_create(src, namespace, metadata, created)
+    def create(src, namespace, metadata, created, **kwargs):
+        original_create(src, namespace, metadata, created, **kwargs)
         created_resources.extend(created)
     phase._create_checked_bundle = create
 

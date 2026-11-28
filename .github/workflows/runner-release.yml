@@ -127,6 +127,9 @@ jobs:
             python3 tests/contributor_import_smoke.py --engine docker \
               --image "$IMAGE_ID" \
               --arch "${{ matrix.arch }}" --workload "$workload"
+            python3 tests/contributor_import_smoke.py --engine docker \
+              --image "$IMAGE_ID" \
+              --arch "${{ matrix.arch }}" --workload "$workload" --private
           done
       - name: Exercise Forge failure finalizers in the frozen image
         run: |

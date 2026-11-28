@@ -18,8 +18,9 @@ from forge_model_identity import kpi_labels, validate_model_identity
 from normalize_kpis import normalize
 from recipe_evidence import load_unique_yaml, load_unique_yaml_all
 
-FORGE_REVISION = 'df3c14a5eab5e8f502402f51c48765b35067fca8'
-NAMESPACE_ONLY_FORGE_REVISIONS = frozenset({FORGE_REVISION, '93b85db135425516eb000de62d2483c62cdacacc'})
+FORGE_REVISION = '6a6165c63b480b58955b98d6a213716e4d92e87a'
+NAMESPACE_ONLY_FORGE_REVISIONS = frozenset({FORGE_REVISION, 'df3c14a5eab5e8f502402f51c48765b35067fca8',
+                                         '93b85db135425516eb000de62d2483c62cdacacc'})
 LEGACY_FORGE_REVISION = '768a285851ade70d0d5737f9bd90564350410469'
 MAX_FILES = 1024
 IMAGE = r'[^\s/@]+(?:/[^\s/@]+)+@sha256:[a-f0-9]{64}'

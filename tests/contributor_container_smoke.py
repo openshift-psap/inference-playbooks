@@ -22,8 +22,8 @@ import yaml
 
 TOOLS_ROOT = Path(os.environ.get('TOOLS_ROOT', '/opt/playbooks/tools'))
 FORGE_ROOT = Path(os.environ.get('FORGE_ROOT', '/opt/forge'))
-sys.path.insert(0, str(TOOLS_ROOT))
 sys.path.insert(0, str(FORGE_ROOT / 'projects/inference_playbooks/orchestration'))
+sys.path.insert(0, str(TOOLS_ROOT))
 import run_contributor as runner
 from contributor_bundle import FORGE_REVISION, WORKLOADS, checksum, json_bytes, json_load, read_archive
 
@@ -79,11 +79,13 @@ def run(request, inputs, output, manifest, tool):
         if resource == 'deployments.apps':
             return state.get('deployment') if kwargs.get('name') else {'items': []}
         if resource == 'replicasets.apps':
-            return {'metadata': {'name': 'fixture-rs', 'namespace': 'benchmark', 'uid': 'fixture-rs-uid',
+            return {'apiVersion': 'apps/v1', 'kind': 'ReplicaSet',
+                    'metadata': {'name': 'fixture-rs', 'namespace': 'benchmark', 'uid': 'fixture-rs-uid',
                     'ownerReferences': [{'apiVersion': 'apps/v1', 'kind': 'Deployment', 'name': 'test',
                                          'uid': 'fixture-deployment-uid', 'controller': True}]}}
         assert resource == 'pods', resource
-        pod = {'metadata': {'name': 'fixture-pod', 'namespace': 'benchmark',
+        pod = {'apiVersion': 'v1', 'kind': 'Pod',
+               'metadata': {'name': 'fixture-pod', 'namespace': 'benchmark',
                             'ownerReferences': [{'apiVersion': 'apps/v1', 'kind': 'ReplicaSet',
                                                  'name': 'fixture-rs', 'uid': 'fixture-rs-uid', 'controller': True}]},
                'spec': state['deployment']['spec']['template']['spec'],

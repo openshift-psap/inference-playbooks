@@ -16,8 +16,8 @@ import urllib.request
 import venv
 from pathlib import Path, PurePosixPath
 
-FORGE_REVISION = 'df3c14a5eab5e8f502402f51c48765b35067fca8'
-FORGE_SHA256 = 'af97c678b08cd802d2aeafed6e238a228f1de525977c7c5c80bdfcd5eec3f47e'
+FORGE_REVISION = '6a6165c63b480b58955b98d6a213716e4d92e87a'
+FORGE_SHA256 = '611e915b8deb908b36006b1fad39631493ecc5f8d8a824b2e116397f9cb643d2'
 OC_VERSION = '4.19.0'
 OC_SHA256 = 'b58c16cd2a7be6253c74f7727871e816dc8bcba1969cc3848e1727d2cb6a93ce'
 PROXY_VARIABLES = ('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy')

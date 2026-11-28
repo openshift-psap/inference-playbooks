@@ -5,7 +5,7 @@ FROM docker.io/library/python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c10
 
 LABEL org.opencontainers.image.source="https://github.com/openshift-psap/inference-playbooks" \
       org.opencontainers.image.description="Standalone contributor Forge runner; no artifact uploads" \
-      dev.inference-playbooks.forge-revision="df3c14a5eab5e8f502402f51c48765b35067fca8"
+      dev.inference-playbooks.forge-revision="6a6165c63b480b58955b98d6a213716e4d92e87a"
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp USER=contributor \
     PYTHONPATH=/opt/forge:/opt/playbooks/tools PATH=/opt/forge/bin:$PATH
@@ -34,9 +34,9 @@ RUN set -eux; \
 # The Forge archive is fixed and verified before extraction. No moving refs.
 RUN python - <<'PY'
 import hashlib, io, pathlib, tarfile, urllib.request
-revision = 'df3c14a5eab5e8f502402f51c48765b35067fca8'
+revision = '6a6165c63b480b58955b98d6a213716e4d92e87a'
 url = 'https://codeload.github.com/thameem-abbas/forge/tar.gz/' + revision
-expected = 'af97c678b08cd802d2aeafed6e238a228f1de525977c7c5c80bdfcd5eec3f47e'
+expected = '611e915b8deb908b36006b1fad39631493ecc5f8d8a824b2e116397f9cb643d2'
 with urllib.request.urlopen(url, timeout=120) as response:
     data = response.read()
 assert hashlib.sha256(data).hexdigest() == expected, 'archive checksum mismatch'

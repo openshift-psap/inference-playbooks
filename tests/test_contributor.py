@@ -70,7 +70,7 @@ def evidence(source, tmp_path):
 
 def test_prepare_is_pinned_scoped_and_portable(evidence, tmp_path):
     repo, root, request, files, bundle, digest = evidence
-    assert request['forge_revision'] == 'df3c14a5eab5e8f502402f51c48765b35067fca8'
+    assert request['forge_revision'] == '6a6165c63b480b58955b98d6a213716e4d92e87a'
     launcher = (tmp_path / 'package/run.sh').read_text()
     assert '--user "$(id -u):$(id -g)"' in launcher
     assert request['runner_image'] in launcher
@@ -373,7 +373,7 @@ def test_pin_is_consistent_with_image_and_guide():
     assert f'forge-revision="{FORGE_REVISION}"' in containerfile
     assert f"revision = '{FORGE_REVISION}'" in containerfile
     assert macos_bootstrap.FORGE_REVISION == FORGE_REVISION
-    assert macos_bootstrap.FORGE_SHA256 == 'af97c678b08cd802d2aeafed6e238a228f1de525977c7c5c80bdfcd5eec3f47e'
+    assert macos_bootstrap.FORGE_SHA256 == '611e915b8deb908b36006b1fad39631493ecc5f8d8a824b2e116397f9cb643d2'
     assert macos_bootstrap.OC_VERSION == '4.19.0'
     assert macos_bootstrap.OC_SHA256 == 'b58c16cd2a7be6253c74f7727871e816dc8bcba1969cc3848e1727d2cb6a93ce'
     assert FORGE_REVISION in (REPO / 'docs/contributor-benchmarks.md').read_text()
@@ -383,8 +383,13 @@ def test_published_runner_default_matches_release_metadata():
     release = json_load(preparation.RELEASE_FILE.read_bytes())
     assert release['version'] == 'v0.1.2'
     assert release['tag'] == 'quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2'
-    assert release['forge_revision'] == FORGE_REVISION
-    assert preparation.released_runner_image() == release['image']
+    if release['forge_revision'] == FORGE_REVISION:
+        assert preparation.released_runner_image() == release['image']
+    else:
+        # Pin updates precede trusted-main publication. Never pair the new
+        # request revision with an older published runner during that interval.
+        with pytest.raises(ValueError, match='different Forge revision'):
+            preparation.released_runner_image()
     assert release['image'].startswith('quay.io/rh-ee-thibrahi/inference-playbooks-runner@sha256:')
     assert release['image'].split('@', 1)[1] in (REPO / 'docs/contributor-benchmarks.md').read_text()
 
@@ -394,6 +399,7 @@ def test_published_runner_default_matches_release_metadata():
                                      ('forge_revision', '0' * 40), ('source_revision', None)])
 def test_published_runner_default_rejects_inconsistent_metadata(tmp_path, monkeypatch, key, value):
     release = json_load(preparation.RELEASE_FILE.read_bytes())
+    release['forge_revision'] = FORGE_REVISION
     release[key] = value
     path = tmp_path / 'release.json'
     path.write_bytes(json_bytes(release))
@@ -405,6 +411,11 @@ def test_published_runner_default_rejects_inconsistent_metadata(tmp_path, monkey
 @pytest.mark.parametrize('override', [False, True])
 def test_prepare_cli_uses_published_digest_unless_overridden(source, tmp_path, monkeypatch, override):
     repo, root, _ = source
+    release = json_load(preparation.RELEASE_FILE.read_bytes())
+    release['forge_revision'] = FORGE_REVISION
+    release_path = tmp_path / 'release.json'
+    release_path.write_bytes(json_bytes(release))
+    monkeypatch.setattr(preparation, 'RELEASE_FILE', release_path)
     output = tmp_path / 'cli-package'
     arguments = ['prepare_contributor.py', str((root / 'recipe.yaml').relative_to(repo)),
                  '--repo', str(repo), '--stack', 'vllm', '--version', 'v0.24.0',

@@ -314,16 +314,20 @@ under durable retention, not an expiring intake policy.
 
 ### Supported inputs and evidence limits
 
-- Default runner release: `quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2`,
+- Last published runner release: `quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2`,
   pinned in host-side `benchmarks/runner/release.json` to
   `sha256:4b8dc7e0d2f05a40949992a322a103e6650ad9136616edd60ab26e55b811ce88`.
   The image records source commit `92c37ef84658daf997df2000c403a4abca8a033f`.
   Release metadata is recorded after publication; it is not embedded into its
-  own image. Container-mode requests capture this digest; native macOS requests
-  record their runner mode and use the pinned downloads described below.
-- Default runner: Linux AMD64, Python 3.12, OpenShift CLI 4.19.0, Forge cleanup fix
-  `df3c14a5eab5e8f502402f51c48765b35067fca8`, based on PR #322 and published
-  on `thameem-abbas/forge` branch `fix/guidellm-failure-cleanup`. Archives/base image are pinned and
+  own image. This older image uses Forge `df3c14a5eab5e8f502402f51c48765b35067fca8`
+  and cannot execute packages prepared with the new pin. Default container
+  preparation rejects this mismatch until the trusted-main GHCR release workflow
+  publishes a new candidate and its verified metadata is adopted in a follow-up PR.
+  During that interval use an explicitly published, matching `--runner-image`
+  override or native macOS mode. Existing packages retain their original pin.
+- Current runner source: Python 3.12, OpenShift CLI 4.19.0, Forge PR #322 commit
+  `6a6165c63b480b58955b98d6a213716e4d92e87a`, published
+  on `thameem-abbas/forge` branch `feat/combined-temp`. Archives/base image are pinned and
   checksummed; Python dependencies are hash-locked.
 - Runner image architectures: one Containerfile builds `linux/amd64` and
   `linux/arm64` from the same digest-pinned base and the same hash-locked
