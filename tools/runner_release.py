@@ -25,6 +25,13 @@ REVISION = re.compile(r'[a-f0-9]{40}')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 REPOSITORY = re.compile(r'[^\s/@]+(?:/[^\s/@]+)+')
 ARCHITECTURES = ('amd64', 'arm64')
+DOCUMENTATION = ('https://github.com/openshift-psap/inference-playbooks/'
+                 'blob/main/docs/contributor-benchmarks.md')
+PACKAGE_ANNOTATIONS = {
+    'org.opencontainers.image.description':
+        'Standalone contributor Forge runner; no artifact uploads. Runner guide: ' + DOCUMENTATION,
+    'org.opencontainers.image.documentation': DOCUMENTATION,
+}
 MANIFEST_TYPES = frozenset({
     'application/vnd.oci.image.manifest.v1+json',
     'application/vnd.docker.distribution.manifest.v2+json',
@@ -306,10 +313,17 @@ def assemble(repository: str, version: str, platforms_dir: Path, source_revision
     tag = repository + ':' + version
     guard_tag(tag, engine, run)
     children = [repository + '@' + platforms[arch]['manifest_digest'] for arch in ARCHITECTURES]
-    _run([engine, 'buildx', 'imagetools', 'create', '-t', tag, *children], run)
+    # GHCR reads multi-arch descriptions from the index, not child config labels.
+    annotations = [arg for key, value in PACKAGE_ANNOTATIONS.items()
+                   for arg in ('--annotation', f'index:{key}={value}')]
+    _run([engine, 'buildx', 'imagetools', 'create', '-t', tag, *annotations, *children], run)
     index = _run([engine, 'buildx', 'imagetools', 'inspect', tag, '--raw'], run)
     index_digest = digest_of(index)
     verify_index(index, index_digest, platforms)
+    published_annotations = json_load(index).get('annotations', {})
+    if not isinstance(published_annotations, dict) or any(
+            published_annotations.get(key) != value for key, value in PACKAGE_ANNOTATIONS.items()):
+        raise ReleaseError('published index is missing runner documentation annotations')
     child_documents = {}
     for arch in ARCHITECTURES:
         child = _run([engine, 'buildx', 'imagetools', 'inspect',

@@ -21,7 +21,7 @@ import prepare_contributor as preparation
 from contributor_bundle import FORGE_REVISION, json_bytes
 from contributor_fixtures import HARNESS_IMAGES, build_source_repo
 from prepare_contributor import prepare
-from runner_release import (ARCHITECTURES, ReleaseError, assemble, guard_tag, release_document,
+from runner_release import (ARCHITECTURES, PACKAGE_ANNOTATIONS, ReleaseError, assemble, guard_tag, release_document,
                             validate_platform_record, validate_release, verify_child, verify_index,
                             verify_published)
 
@@ -240,6 +240,9 @@ def fixture_release(tmp_path):
         target.joinpath('digests.json').write_bytes(json_bytes(records[arch]))
     index = index_document({arch: records[arch]['manifest_digest'] for arch in ARCHITECTURES})
     engine = FakeEngine(index, {references[arch]: children[arch] for arch in ARCHITECTURES})
+    document = json.loads(engine.index)
+    document['annotations'] = dict(PACKAGE_ANNOTATIONS)
+    engine.index = json_bytes(document)
     return engine, records
 
 
@@ -255,7 +258,22 @@ def test_assemble_publishes_verified_children_and_records_candidate(tmp_path):
     assert document['source_revision'] == '5' * 40
     create = next(call for call in engine.calls if call[3] == 'create')
     assert create[4:6] == ['-t', REPOSITORY + ':v0.2.0']
-    assert all('@sha256:' in reference for reference in create[6:])
+    assert all('@sha256:' in reference for reference in create[-2:])
+    for key, value in PACKAGE_ANNOTATIONS.items():
+        assert f'index:{key}={value}' in create
+
+
+@pytest.mark.parametrize('key', list(PACKAGE_ANNOTATIONS))
+def test_missing_documentation_metadata_prevents_candidate_and_nightly_promotion(tmp_path, key):
+    engine, _ = fixture_release(tmp_path)
+    document = json.loads(engine.index)
+    del document['annotations'][key]
+    engine.index = json_bytes(document)
+    with pytest.raises(ReleaseError, match='documentation annotations'):
+        assemble(REPOSITORY, NIGHTLY, tmp_path / 'platforms', '5' * 40,
+                 tmp_path / 'dist', run=engine, nightly=True)
+    assert not (tmp_path / 'dist/release.json').exists()
+    assert not any(REPOSITORY + ':nightly' in call for call in engine.calls)
 
 
 def test_assemble_refuses_to_overwrite_an_existing_release_tag(tmp_path):

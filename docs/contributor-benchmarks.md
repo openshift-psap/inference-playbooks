@@ -665,6 +665,24 @@ review it, and update `benchmarks/runner/release.json` through a normal pull
 request. The committed release metadata selects the default; preparation rejects
 a release whose Forge pin differs from the current runner source.
 
+##### Package documentation
+
+The runner image labels and multi-architecture index annotations identify this
+guide with `org.opencontainers.image.documentation`. The description also includes
+the full guide URL: [GitHub documents](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images)
+displaying `org.opencontainers.image.description`, but not the documentation key
+or a configurable package README. Multi-architecture descriptions must be on the
+index; child image labels alone are insufficient. Assembly verifies both index
+annotations before recording a candidate or promoting the nightly alias.
+
+After publishing a release containing this change, open the
+[package page](https://github.com/openshift-psap/inference-playbooks/pkgs/container/inference-playbooks-runner)
+and its new version page. Check that the description shows “Runner guide” and
+the URL above, and verify whether GitHub renders that URL as a clickable link.
+Registry annotation verification does not prove GitHub UI rendering. Record the
+published tag and page-check result in issue #148 before closing it; if the URL
+is plain text, the clickable-link acceptance criterion still needs resolution.
+
 ##### Nightly runner channel
 
 The same platform gates run daily at **03:23 UTC** and on explicit dispatch:
