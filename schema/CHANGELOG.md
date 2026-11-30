@@ -1,5 +1,15 @@
 # Schema changelog
 
+## Native local AIPerf replay
+
+- Benchmark-run v2 `local-aiperf` now requires a versioned `local_aiperf`
+  normalization contract, tested platform, command, provenance qualification,
+  and export-derived workload snapshot. Validation replays checksummed native
+  exports. Existing open submissions must migrate via `import_local_aiperf.py`;
+  there are no such records on main at introduction. Other evidence sources
+  are unchanged. Expected concurrency coverage does not grant validation or
+  promote recipe maturity. See `docs/local-aiperf-evidence.md`.
+
 ## Contributor Forge evidence
 
 - Benchmark-run v2 accepts `evidence_source: contributor-forge` with explicit

@@ -1,5 +1,9 @@
 # Portable contributor benchmarks
 
+For already-collected native AIPerf exports outside this runner, use the separate
+[manual AIPerf intake](local-aiperf-evidence.md) workflow. It retains `local-aiperf`
+attribution and does not require a fabricated contributor-runner bundle.
+
 See the [Gemma/GuideLLM execution example](#contributor-benchmark-execution-example)
 for commands, configuration details, and troubleshooting.
 
