@@ -28,8 +28,6 @@ def import_run(repo, path, *, apply=False, reviewed=False):
     run = copy.deepcopy(load_yaml(path))
     if run.get('evidence_source') != 'local-aiperf' or run.get('harness') != 'aiperf':
         raise ValueError('expected local-aiperf evidence with aiperf harness')
-    if run.get('environment', {}).get('image_visibility') == 'private':
-        raise ValueError('private-image exports require the supported sanitized Forge/contributor workflow')
     recipe_path = path.parent.parent.parent / 'recipe.yaml'
     recipe = load_yaml(recipe_path)
     if (run['recipe_id'] != recipe['recipe_id']

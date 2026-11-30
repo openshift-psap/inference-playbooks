@@ -8,7 +8,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from import_local_aiperf import import_run
-from local_aiperf import json_load, normalize, replay_run
+from local_aiperf import checksum, json_load, normalize, replay_run
 from validate import validate_benchmark_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,9 +94,14 @@ def test_duplicate_and_mixed_workload():
 
 
 def test_strict_json():
-    for text in ('{"x": 1, "x": 2}', '{"x": NaN}'):
+    for text in ('{"x": 1, "x": 2}', '{"x": NaN}', '{"x": 1e999}', '{"x": -1e999}'):
         with pytest.raises(ValueError):
             json_load(text)
+
+
+def test_finite_json_floats_are_preserved():
+    assert json_load('{"duration": 3.6e3, "ratio": 0.95, "offset": -0.25}') == {
+        'duration': 3600.0, 'ratio': 0.95, 'offset': -0.25}
 
 
 @pytest.fixture
@@ -168,3 +173,38 @@ def test_conflicting_import_never_overwrites(staged):
     with pytest.raises(ValueError, match='existing result differs'):
         import_run(repo, path, apply=True, reviewed=True)
     assert (path.parent / 'result.json').read_text() == '{}'
+
+
+def test_overflow_in_workload_is_rejected_by_import_and_validation(staged):
+    repo, path, _ = staged
+    import_run(repo, path, apply=True, reviewed=True)
+    raw_path = path.parent / 'raw/c4.json'
+    document = export()
+    document['input_config']['phases'][0]['duration'] = 'overflow'
+    raw = json.dumps(document).replace('"overflow"', '1e999').encode()
+    raw_path.write_bytes(raw)
+    metadata = yaml.safe_load(path.read_text())
+    metadata['artifacts'][0].update(checksum=checksum(raw), size_bytes=len(raw))
+    path.write_text(yaml.safe_dump(metadata))
+    with pytest.raises(ValueError, match='non-finite JSON number'):
+        import_run(repo, path)
+    errors, _ = validate_benchmark_run(repo, path, metadata)
+    assert any('non-finite JSON number' in error for error in errors)
+
+
+@pytest.mark.parametrize('visibility', [None, 'public', 'private'])
+def test_visibility_policy_is_shared_by_import_and_validation(staged, visibility):
+    repo, path, _ = staged
+    import_run(repo, path, apply=True, reviewed=True)
+    metadata = yaml.safe_load(path.read_text())
+    if visibility is not None:
+        metadata['environment']['image_visibility'] = visibility
+    path.write_text(yaml.safe_dump(metadata))
+    if visibility == 'private':
+        with pytest.raises(ValueError, match='private-image exports'):
+            import_run(repo, path)
+        errors, _ = validate_benchmark_run(repo, path, metadata)
+        assert any('private-image exports' in error for error in errors)
+    else:
+        assert import_run(repo, path)['applied'] is False
+        assert validate_benchmark_run(repo, path, metadata)[0] == []

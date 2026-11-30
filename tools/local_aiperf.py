@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 
 from normalize_kpis import number
@@ -32,7 +33,13 @@ def json_load(data):
     def invalid(value):
         raise ValueError(f'non-finite JSON constant: {value}')
 
-    return json.loads(data, object_pairs_hook=pairs, parse_constant=invalid)
+    def finite_float(value):
+        result = float(value)
+        if not math.isfinite(result):
+            raise ValueError(f'non-finite JSON number: {value}')
+        return result
+
+    return json.loads(data, object_pairs_hook=pairs, parse_constant=invalid, parse_float=finite_float)
 
 
 def checksum(data):
@@ -173,6 +180,8 @@ def normalize(documents, run, accelerator_key):
 
 def replay_inputs(repo, path, run):
     """Verify every local artifact; raw-output artifacts are native JSON exports."""
+    if run.get('environment', {}).get('image_visibility') == 'private':
+        raise ValueError('private-image exports require the supported sanitized Forge/contributor workflow')
     documents, seen = [], set()
     for artifact in run['artifacts']:
         name = artifact.get('path')
