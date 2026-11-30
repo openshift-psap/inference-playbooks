@@ -16,7 +16,7 @@ function modelEntries() { return CATALOG.entries.filter(entry => entry.model_id 
 function currentView() { return modelEntries().find(entry => entry.id === state.entryId); }
 function platformKey(entry) { return `${entry.platform.stack} ${entry.platform.version}`; }
 function workloadLabel(value) {
-  return { 'guidellm-8k1k': '8k/1k', 'aiperf-agentx-128k': 'Agentic workload (128K)', 'aiperf-agentx-unlimited-context': 'Agentic workload (unlimited)' }[value] || value;
+  return { 'guidellm-8k1k': '8k/1k', 'aiperf-agentx-128k': 'Agentic workload (128K)', 'aiperf-agentx-1m': 'Agentic workload (1M)', 'aiperf-agentx-unlimited-context': 'Agentic workload (unlimited)' }[value] || value;
 }
 function recipeLabel(entry) {
   const accelerators = entry.hardware.data.accelerators;
@@ -55,12 +55,16 @@ function renderRecipeTechnical(entry) {
   return technical;
 }
 function workloadGroup(key) {
-  return { 'guidellm-8k1k': '8k1k', 'IP-8k/1k': '8k1k', 'aiperf-agentx-128k': 'agentic', 'aiperf-agentx-unlimited-context': 'agentic' }[key] || null;
+  return { 'guidellm-8k1k': '8k1k', 'IP-8k/1k': '8k1k', 'aiperf-agentx-128k': 'agentic', 'aiperf-agentx-1m': 'agentic', 'aiperf-agentx-unlimited-context': 'agentic' }[key] || null;
 }
 function evidenceWorkloads(item, entry) {
   if (item.run.platform?.stack !== entry.platform.stack || item.run.platform?.version !== entry.platform.version) return [];
   // Contributor bundles record one workload; Forge snapshots include all harnesses.
   const workload = item.run.workload;
+  if (item.run.evidence_source === 'local-aiperf') {
+    // Native snapshot controls grouping; a handwritten profile cannot confer coverage.
+    return item.run.harness === 'aiperf' && workload?.input_config?.scenario === 'agentx' ? ['agentic'] : [];
+  }
   const workloads = item.run.evidence_source === 'contributor-forge'
     ? (workload?.harness === item.run.harness ? [workload] : [])
     : (workload?.expectations?.workloads || []);
@@ -499,6 +503,34 @@ function harnessHeader(key, raw) {
   return section;
 }
 
+function testedPlatform(run) {
+  const platform = run.platform || run.environment?.platform;
+  return platform ? `${platform.stack} ${platform.version}` : null;
+}
+function testedImage(run) {
+  if (run.environment?.image_visibility === 'private') return 'Withheld (private pre-release image)';
+  return run.environment?.image || run.environment?.image_reference;
+}
+function renderManualEvidence(item, entry) {
+  const fragment = document.createDocumentFragment();
+  let qualification = 'Manually collected AIPerf — contributor-controlled evidence, not independent validation. Full-sweep describes declared concurrency coverage only.';
+  if (entry.validation.run_id !== item.run.run_id) qualification += ' Historical evidence; equivalence to the selected serving configuration has not been established.';
+  fragment.append(node('p', qualification, 'evidence-qualification'));
+  if (item.run.environment?.qualification) fragment.append(node('p', item.run.environment.qualification, 'evidence-qualification'));
+  const datasets = item.run.workload?.input_config?.datasets || [];
+  const caps = datasets.map((dataset, index) => [
+    `Context cap — ${dataset.name || dataset.dataset || `dataset ${index + 1}`}`,
+    dataset.max_context_length == null ? 'Not recorded (not assumed unlimited)' : `${dataset.max_context_length.toLocaleString('en-US')} tokens`
+  ]);
+  fragment.append(table(['Recorded manual run', 'Value'], [
+    ['Workload profile', item.run.workload?.profile],
+    ['Tested platform', testedPlatform(item.run)],
+    ['Tested engine', item.run.environment?.vllm_version],
+    ['Tested image', testedImage(item.run)],
+    ...(caps.length ? caps : [['Context cap', 'Not recorded (not assumed unlimited)']])
+  ]));
+  return fragment;
+}
 function renderEvidenceDetail(item, entry) {
   const detail = document.createDocumentFragment();
   const environment = item.run.environment || {};
@@ -524,8 +556,8 @@ function renderEvidenceDetail(item, entry) {
     ]));
   }
   details.append(table(['Original run attribution', 'Value'], [
-    ['Platform', environment.platform ? `${environment.platform.stack} ${environment.platform.version}` : null],
-    ['Engine', environment.vllm_version], ['Image', environment.image],
+    ['Platform', testedPlatform(item.run)],
+    ['Engine', environment.vllm_version], ['Image', testedImage(item.run)],
     ['Hardware profile', item.run.hardware_profile], ['Profile revision when tested', item.run.hardware_profile_revision],
     ['Scope', item.run.deployment_scope]
   ]));
@@ -559,6 +591,7 @@ function renderBenchmark(entry) {
     // Distinct runs/workloads are not points on one performance curve.
     for (const item of items) {
       const runSection = node('section', null, 'benchmark-run');
+      if (item.run.evidence_source === 'local-aiperf') runSection.append(renderManualEvidence(item, entry));
       if (item.run.environment?.image_visibility === 'private') {
         runSection.append(node('p', 'Results collected using a private pre-release image. Image identity is withheld.', 'evidence-qualification'));
       }

@@ -97,6 +97,22 @@ The command does not commit, push, or open a PR.
   is required. Altering both artifacts and metadata can still forge evidence:
   review and contributor attribution remain essential.
 
+## Dashboard presentation
+
+Manual runs display a contributor-controlled qualification, the recorded workload
+profile, tested platform/engine/image and each dataset's context cap above their
+charts. Missing caps are shown as not recorded, not assumed unlimited. Source
+prose is inert text. A full-sweep label describes declared concurrency coverage
+only and does not grant a validation badge.
+
+The Agentic filter recognizes the native snapshot's `scenario: agentx`, including
+custom capped profile names. Evidence still requires an exact recorded
+stack/version match to the selected entry under workload filtering. Historical
+development-image runs attached to a release-image recipe remain visible under
+All workloads with their original attribution and an equivalence caveat; they
+are not relabelled as release-platform measurements. Charts use the recorded
+concurrencies, not a fixed list.
+
 ## Migrating historical local-aiperf records
 
 There are no local-aiperf runs on main when this contract is introduced. Open

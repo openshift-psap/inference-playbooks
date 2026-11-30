@@ -114,3 +114,59 @@ def test_provenance_links_and_no_cross_run_sweep(benchmark_page):
     item['run']['forge']['mlflow_tracking_uri'] = 'https://user:password@mlflow.example'
     benchmark_page.evaluate('(item) => { document.getElementById("app").replaceChildren(renderEvidenceDetail(item, {validation: {}})); }', item)
     expect(benchmark_page.locator('a')).to_have_count(0)
+
+
+def manual_entry():
+    platform = {'stack': 'vllm', 'version': '0.33.0rc1.dev573'}
+    return {'id': 'manual', 'model_id': 'synthetic', 'validation': {}, 'maturity': 'contributed',
+            'platform': platform, 'workload_profile': 'aiperf-agentx-1m', 'evidence': [{
+                'run': {'run_id': 'manual-agentx', 'evidence_source': 'local-aiperf', 'harness': 'aiperf',
+                        'platform': platform, 'environment': {
+                            'vllm_version': platform['version'], 'image_reference': 'example.org/vllm:historical',
+                            'qualification': 'Historical development image; digest not recorded. <b>untrusted</b>'},
+                        'workload': {'profile': 'aiperf-agentx-1m', 'input_config': {'scenario': 'agentx',
+                                     'datasets': [{'name': 'main', 'max_context_length': 1048576}]}}},
+                'result': {'metrics': {'output_tok_s': 1600}, 'completeness': 'partial', 'sweep': [
+                    {'concurrency': c, 'output_tok_s': c * 10} for c in (160, 3, 17)]}}]}
+
+
+def test_manual_run_filter_charts_and_visible_provenance(benchmark_page):
+    page = benchmark_page
+    entry = manual_entry()
+    page.evaluate('entry => { window.testEntry = entry; state.filters = {workload: "agentic"}; document.getElementById("app").replaceChildren(renderBenchmark(entry)); }', entry)
+    expect(page.locator('.benchmark-run')).to_have_count(1)
+    expect(page.locator('.evidence-qualification').first).to_contain_text('Manually collected AIPerf')
+    expect(page.get_by_text('Historical development image; digest not recorded. <b>untrusted</b>', exact=True)).to_be_visible()
+    expect(page.locator('.benchmark-run b')).to_have_count(0)
+    expect(page.get_by_text('1,048,576 tokens', exact=False)).to_be_visible()
+    expect(page.get_by_text('vllm 0.33.0rc1.dev573', exact=True).first).to_be_visible()
+    expect(page.get_by_text('example.org/vllm:historical', exact=True).first).to_be_visible()
+    assert page.locator('.evidence-detail').get_attribute('open') is None
+    assert page.evaluate('chartConfigs[0].data.labels') == ['3', '17', '160']
+    expect(page.locator('.stat-card')).to_contain_text('at C=160')
+    expect(page.locator('.benchmark-run > h3')).to_have_text('manual-agentx · partial')
+    page.get_by_text('Run: manual-agentx', exact=True).click()
+    expect(page.locator('.evidence-detail')).to_contain_text('vllm 0.33.0rc1.dev573')
+    expect(page.locator('.evidence-detail')).to_contain_text('example.org/vllm:historical')
+
+
+def test_manual_historical_platform_is_not_relabelled_by_filter(benchmark_page):
+    page = benchmark_page
+    entry = manual_entry()
+    entry['platform'] = {'stack': 'vllm', 'version': 'v0.34.0'}
+    page.evaluate('entry => { window.testEntry = entry; state.filters = {}; document.getElementById("app").replaceChildren(renderBenchmark(entry)); }', entry)
+    expect(page.get_by_text('vllm 0.33.0rc1.dev573', exact=True).first).to_be_visible()
+    expect(page.locator('.benchmark-run > .evidence-qualification').first).to_contain_text('not independent validation')
+    expect(page.locator('.benchmark-run > .evidence-qualification').first).to_contain_text('equivalence')
+    page.evaluate('state.filters = {workload: "agentic"}; document.getElementById("app").replaceChildren(renderBenchmark(testEntry))')
+    expect(page.get_by_text('No benchmark evidence identified for this workload and platform', exact=True)).to_be_visible()
+
+
+def test_manual_unknown_cap_and_full_sweep_do_not_imply_validation(benchmark_page):
+    entry = manual_entry()
+    entry['evidence'][0]['run']['workload']['input_config']['datasets'] = [{'name': 'main'}]
+    entry['evidence'][0]['result']['completeness'] = 'full-sweep'
+    benchmark_page.evaluate('entry => document.getElementById("app").replaceChildren(renderBenchmark(entry))', entry)
+    expect(benchmark_page.get_by_text('Not recorded', exact=False).first).to_be_visible()
+    expect(benchmark_page.locator('.evidence-qualification').first).to_contain_text('coverage')
+    expect(benchmark_page.locator('.status-badge--verified')).to_have_count(0)
