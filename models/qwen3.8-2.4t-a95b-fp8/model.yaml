@@ -1,0 +1,13 @@
+schema_version: 2
+model_id: qwen3.8-2.4t-a95b-fp8
+name: Qwen3.8-2.4T-A95B-FP8
+family: Qwen
+parameters: 2.4T total / 95B active
+huggingface_id: Qwen/Qwen3.8-2.4T-A95B-FP8
+license: qwen3.8-max
+access: {gated: false}
+source: huggingface
+model_type: qwen3_5_moe_text
+architectures: [Qwen3_5MoeForCausalLM]
+quantizations:
+  - {name: FP8, huggingface_id: Qwen/Qwen3.8-2.4T-A95B-FP8}

@@ -1,0 +1,14 @@
+schema_version: 1
+profile:
+  label: Qwen3.8 FP8 PP2 × TP8 — capacity blocked
+  headline: Planned two-node, 16-H200 RHOAI 3.6 stretch target; FP8 weights exceed aggregate GPU memory.
+  specs:
+    - {label: Parallelism, source: 'recipe.yaml#/serving/parallelism'}
+    - {label: Hardware per node, source: 'hardware_profile#/accelerators'}
+known_issues:
+  - issue: The checkpoint requires 145.29 GiB of weight storage per GPU under an ideal 16-way split, exceeding H200 capacity before runtime overhead.
+    impact: The requested fully GPU-resident PP2 × TP8 deployment cannot fit; rendering is blocked.
+    mitigation: Agree a memory strategy before implementation. See the model README for pinned evidence. Offloading, precision or hardware changes are not yet approved.
+  - issue: RHOAI runtime compatibility and the installable PP prerequisite are not validated for this model.
+    impact: Selecting hardware and an engine declaration does not establish successful deployment or inference.
+    mitigation: After resolving capacity, adapt the Kimi PP prerequisite and storage/resource overlay, then validate loading, inference and exact-platform benchmark evidence.

@@ -1,0 +1,42 @@
+schema_version: 4
+recipe_id: qwen3.8-2.4t-a95b-fp8-rhoai
+model_id: qwen3.8-2.4t-a95b-fp8
+platforms:
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
+    blocked: true
+    reason: >-
+      The pinned checkpoint has 2496066252544 bytes of weights, averaging
+      145.29 GiB per GPU across 16 GPUs before runtime overhead; it cannot fit
+      fully GPU-resident on two eight-H200 nodes. A memory strategy and runtime
+      compatibility must be agreed and validated before rendering or deployment.
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-roce-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: pp2-tp8
+optimization_intent: baseline
+maturity: day-zero
+quantization: FP8
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+  image_usage: {kind: default, variant: cuda}
+  engine:
+    name: vllm
+    version: 0.31.0+rhaiv.5
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+    source: https://github.com/neuralmagic/nm-vllm-ent/tree/v0.31.0%2Brhaiv.5
+  model: Qwen/Qwen3.8-2.4T-A95B-FP8
+  parallelism: {mode: tp+pp, tp: 8, pp: 2}
+  resources:
+    requests: {cpu: '32', memory: 512Gi, composite.dra.io/gpu-nic-pair: '8'}
+    limits: {memory: 512Gi, composite.dra.io/gpu-nic-pair: '8'}
+  port: 8000
+  args:
+    - {flag: --revision, value: 20eb193648df645e73f4572dbf53df50cb4d9fdd, required: true, why: Pin the checkpoint used for the memory-capacity assessment.}
+    - {flag: --kv-cache-dtype, value: fp8, required: true, why: FP8 KV baseline; runtime compatibility remains unverified.}
+deployment:
+  scope: multi-node
+  storage:
+    type: hostpath
+    why: Planned node-local checkpoint staging as in the Kimi-K3 H200 target; mounting and capacity must be finalized with the approved memory strategy before unblocking.
+notes: guides/notes.yaml
