@@ -21,11 +21,8 @@ spec:
             name: hf-token
       - name: VLLM_ADDITIONAL_ARGS
         value: --revision 46a050bec13002ad29ee795c16e61cf4fa3c4a9c --dtype bfloat16
-          --kv-cache-dtype auto --max-model-len 32768 --max-num-seqs 32 --max-num-batched-tokens
-          8192 --gpu-memory-utilization 0.90 --limit-mm-per-prompt '{"image":0,"video":0}'
-          --kernel-config '{"enable_flashinfer_autotune":false}' --no-enable-prefix-caching
-          --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm47
-          --speculative-config '{"method":"mtp","num_speculative_tokens":3}'
+          --kv-cache-dtype fp8 --limit-mm-per-prompt '{"image":0,"video":0}' --enable-auto-tool-choice
+          --tool-call-parser glm47 --reasoning-parser glm47 --speculative-config '{"method":"mtp","num_speculative_tokens":3}'
       - name: HOME
         value: /tmp
       - name: HF_HOME
