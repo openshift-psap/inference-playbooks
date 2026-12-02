@@ -23,7 +23,7 @@ decisions:
       See https://github.com/vllm-project/vllm/releases/tag/v0.29.0 and
       https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py.
   - subjects: [platform scope]
-    why: This contribution targets standalone vLLM only. RHOAI deployment is explicitly out of scope and must be introduced through a separate recipe and review.
+    why: The original standalone vLLM platform is retained. The RHOAI 3.6 refresh requires the separately installed PP config and deployment checks in guides/rhoai-3.6.md; existing evidence does not validate that platform.
 known_issues:
   - issue: The selected CUDA 13.0 image requires an r580+ NVIDIA driver on both nodes.
     impact: An incompatible host driver can prevent GPU initialization.
@@ -36,7 +36,7 @@ known_issues:
   - issue: The submitted GID setting may not match the target cluster's RoCE configuration.
     impact: Incorrect device or GID selection can prevent inter-node communication.
     mitigation: Verify the allocated RDMA devices and GID value on both nodes and confirm RDMA connectivity before starting the serving group.
-  - issue: The serving image uses a versioned tag rather than an immutable digest.
+  - issue: The standalone vLLM serving image uses a versioned tag rather than an immutable digest.
     impact: Tag changes or different node caches can select different executable images across roles or restarts.
     mitigation: Resolve and pin the image digest before deployment and record it with benchmark evidence.
   - issue: The selected image's startup with the namespace-assigned non-root UID needs confirmation.
@@ -49,6 +49,7 @@ known_issues:
     impact: The source sweep's input distribution does not represent the selected workload.
     mitigation: Run the target workload and commit its exact harness configuration, prompt provenance, raw output, and normalized results.
 quickstart:
+  - {step: RHOAI 3.6, detail: "Follow guides/rhoai-3.6.md to install the PP prerequisite config before applying the RHOAI manifest. Runtime and feature validation are pending."}
   - step: Prepare
     detail: >-
       Install the LeaderWorkerSet controller and composite DRA GPU/NIC-pair

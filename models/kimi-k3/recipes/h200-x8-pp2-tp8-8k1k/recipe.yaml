@@ -5,6 +5,9 @@ platforms:
   - stack: vllm
     version: v0.29.0
     overrides: platforms/vllm-v0.29.0.yaml
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
 hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-roce-r1.yaml
 workload_profile: guidellm-8k1k
 deployment_mode: pp2-tp8

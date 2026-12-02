@@ -1,0 +1,71 @@
+# Install separately after substituting ONLY CONFIG_PREFIX and CONTROLLER_NAMESPACE.
+# Follows the GLM-5.2 PP prerequisite; scoped to non-disaggregated PP on vLLM 0.31.
+# Images and model-specific arguments are supplied by the LLMInferenceService.
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceServiceConfig
+metadata:
+  name: ${CONFIG_PREFIX}config-llm-worker-pipeline-parallel
+  namespace: ${CONTROLLER_NAMESPACE}
+  annotations:
+    serving.kserve.io/well-known-config: 'true'
+spec:
+  model:
+    uri: ''
+  template:
+    containers:
+      - name: main
+        command:
+          - /bin/bash
+          - -c
+          - |
+            eval "exec vllm serve /mnt/models \
+              --served-model-name '{{ .Spec.Model.Name }}' 'publishers/{{ .ObjectMeta.Namespace }}/models/{{ .Spec.Model.Name }}' \
+              --port 8000 \
+              --root-path /{{ .ObjectMeta.Namespace }}/{{ .ObjectMeta.Name }} \
+              --tensor-parallel-size {{ or .Spec.Parallelism.Tensor 1 }} \
+              --pipeline-parallel-size {{ or .Spec.Parallelism.Pipeline 1 }} \
+              --nnodes {{ or .Spec.Parallelism.Pipeline 1 }} \
+              --node-rank 0 --master-addr 0.0.0.0 \
+              {{ if .GlobalConfig.EnableTLS }}--enable-ssl-refresh --ssl-certfile /var/run/kserve/tls/tls.crt --ssl-keyfile /var/run/kserve/tls/tls.key{{ end }} \
+              ${VLLM_ADDITIONAL_ARGS} $@"
+          - --
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8000
+            scheme: '{{ if .GlobalConfig.EnableTLS }}HTTPS{{else}}HTTP{{end}}'
+          periodSeconds: 10
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+            scheme: '{{ if .GlobalConfig.EnableTLS }}HTTPS{{else}}HTTP{{end}}'
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+            scheme: '{{ if .GlobalConfig.EnableTLS }}HTTPS{{else}}HTTP{{end}}'
+        volumeMounts:
+          - {name: tls-certs, mountPath: /var/run/kserve/tls, readOnly: true}
+    volumes:
+      - name: tls-certs
+        secret:
+          secretName: '{{ ChildName .ObjectMeta.Name `-kserve-self-signed-certs` }}'
+  worker:
+    containers:
+      - name: main
+        command:
+          - /bin/bash
+          - -c
+          - |
+            eval "exec vllm serve /mnt/models \
+              --served-model-name '{{ .Spec.Model.Name }}' 'publishers/{{ .ObjectMeta.Namespace }}/models/{{ .Spec.Model.Name }}' \
+              --port 8000 \
+              --tensor-parallel-size {{ or .Spec.Parallelism.Tensor 1 }} \
+              --pipeline-parallel-size {{ or .Spec.Parallelism.Pipeline 1 }} \
+              --nnodes {{ or .Spec.Parallelism.Pipeline 1 }} \
+              --node-rank ${LWS_WORKER_INDEX} --master-addr ${LWS_LEADER_ADDRESS} \
+              --headless \
+              ${VLLM_ADDITIONAL_ARGS} $@"
+          - --
