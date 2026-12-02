@@ -115,6 +115,13 @@
     "role_block": {
       "type": "object",
       "properties": {
+        "parallelism": {
+          "$ref": "#/$defs/serving/properties/parallelism"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
         "args": {
           "type": "array",
           "items": {"$ref": "#/$defs/serving/properties/args/items"}
@@ -213,7 +220,10 @@
           "type": "object",
           "properties": {
             "strategy": {"type": "string"},
-            "values": {"type": "string", "pattern": "^config/.*\\.ya?ml$"}
+            "values": {"type": "string", "pattern": "^config/.*\\.ya?ml$"},
+            "scheduler": {"type": "object", "description": "RHOAI P/D: the LLMInferenceService spec.router.scheduler, as given."},
+            "route": {"type": "object", "description": "RHOAI P/D: the LLMInferenceService spec.router.route, as given."},
+            "gateway": {"type": "object", "description": "RHOAI P/D: the LLMInferenceService spec.router.gateway, as given."}
           }
         },
         "args": {

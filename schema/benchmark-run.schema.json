@@ -10,6 +10,19 @@
   "properties": {
     "schema_version": {"enum": [1, 2]},
     "evidence_source": {"enum": ["forge-kpis", "contributor-forge", "local-guidellm", "local-aiperf"]},
+    "local_aiperf": {
+      "type": "object",
+      "required": ["normalizer_version"],
+      "properties": {
+        "normalizer_version": {"const": 1},
+        "expected_concurrencies": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "integer", "minimum": 1},
+          "description": "Contributor-declared planned coverage, not execution attestation or workload approval. Omit if unknown."
+        }
+      },
+      "additionalProperties": false
+    },
     "contributor": {
       "type": "object",
       "description": "Contributor bundle integrity, not independent execution attestation. Replay inputs live in request.json and runtime.json.",
@@ -55,6 +68,20 @@
     }
   },
   "allOf": [
+    {"if": {"properties": {"evidence_source": {"const": "local-aiperf"}}, "required": ["evidence_source"]},
+     "then": {"required": ["local_aiperf", "platform", "environment", "workload", "command"],
+       "properties": {
+         "schema_version": {"const": 2}, "harness": {"const": "aiperf"},
+         "command": {"type": "string", "pattern": "\\S"},
+         "environment": {"required": ["qualification"], "properties": {
+           "qualification": {"type": "string", "pattern": "\\S"}}},
+         "workload": {"required": ["profile", "input_config", "aiperf_version", "concurrencies"],
+           "properties": {"profile": {"type": "string", "pattern": "\\S"},
+             "input_config": {"type": "object"}, "aiperf_version": {"type": "string", "minLength": 1},
+             "concurrencies": {"type": "array", "minItems": 1, "uniqueItems": true,
+               "items": {"type": "integer", "minimum": 1}}}, "additionalProperties": false}
+       }},
+     "else": {"properties": {"local_aiperf": false}}},
     {"if": {"properties": {"evidence_source": {"const": "contributor-forge"}}, "required": ["evidence_source"]},
      "then": {"required": ["contributor", "platform", "environment", "workload", "command"],
               "properties": {"schema_version": {"const": 2},
