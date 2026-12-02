@@ -131,6 +131,19 @@ class SanitizeNameTests(unittest.TestCase):
 class BuildContextTests(unittest.TestCase):
     """Test template context building."""
 
+    def test_rhoai_single_node_dp_launches_all_local_expert_ranks(self):
+        recipe = make_recipe(stack="rhoai", version="3.6", mode="dp", dp=8,
+                             args=[{"flag": "--enable-expert-parallel"}])
+        context = build_template_context(recipe, {}, None)
+        manifest = yaml.safe_load(render_template(select_template("rhoai", "dp"), context))
+        self.assertEqual(manifest["kind"], "LLMInferenceService")
+        self.assertEqual(manifest["spec"]["parallelism"], {"tensor": 1, "data": 8, "dataLocal": 8})
+        self.assertNotIn("worker", manifest["spec"])
+        container = manifest["spec"]["template"]["containers"][0]
+        self.assertEqual(container["resources"]["requests"]["nvidia.com/gpu"], "8")
+        args = shlex.split(next(e["value"] for e in container["env"] if e["name"] == "VLLM_ADDITIONAL_ARGS"))
+        self.assertEqual(args, ["--data-parallel-size", "8", "--data-parallel-size-local", "8", "--enable-expert-parallel"])
+
     def test_basic_tp_context(self):
         recipe = make_recipe(tp=1)
         context = build_template_context(recipe, {}, None)

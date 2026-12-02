@@ -5,6 +5,9 @@ platforms:
   - stack: vllm
     version: v0.31.0
     overrides: platforms/vllm-v0.31.0.yaml
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
 hardware_profile: hardware-profiles/coreweave-h200-sxm-8x-2tib-r1.yaml
 workload_profile: aiperf-agentx-128k
 deployment_mode: dep8-mtp3-hisparse
