@@ -1,5 +1,26 @@
 # Schema changelog
 
+## Native local AIPerf replay
+
+- Benchmark-run v2 `local-aiperf` now requires a versioned `local_aiperf`
+  normalization contract, tested platform, command, provenance qualification,
+  and export-derived workload snapshot. Validation replays checksummed native
+  exports. Existing open submissions must migrate via `import_local_aiperf.py`;
+  there are no such records on main at introduction. Other evidence sources
+  are unchanged. Expected concurrency coverage does not grant validation or
+  promote recipe maturity. See `docs/local-aiperf-evidence.md`.
+
+## RHOAI prefill/decode
+
+- `serving.prefill` / `serving.decode` role blocks accept `parallelism` and
+  `replicas`. On RHOAI a P/D recipe renders one LLMInferenceService: decode is
+  its main template, prefill its `prefill` block. Roles render tensor
+  parallelism only; `pp` or `dp` above 1 is refused.
+- `serving.router` accepts `scheduler`, `route` and `gateway`, passed as given
+  to the LLMInferenceService router (empty means the RHOAI preset).
+  `router.values` configures the standalone llm-d router and is refused for an
+  LLMInferenceService.
+
 ## Contributor Forge evidence
 
 - Benchmark-run v2 accepts `evidence_source: contributor-forge` with explicit

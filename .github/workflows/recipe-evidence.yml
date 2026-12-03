@@ -108,6 +108,10 @@ jobs:
           --require-converted-raw
           --base "$BASE"
           --head "$HEAD"
+      - name: Test native AIPerf normalization and offline replay
+        run: |
+          python3 -m pip install pytest==8.3.4
+          python3 -m pytest tests/test_local_aiperf.py -q
 
   affected-recipes:
     needs: hardware-profiles

@@ -996,6 +996,7 @@ def test_preserve_probe_accepts_platform_uid_when_no_uid_was_authored(source):
 def test_launcher_mounts_only_selected_kubeconfig(evidence, tmp_path):
     import json
     import os
+    import shlex
     _, _, request, _, _, _ = evidence
     credentials = tmp_path / 'shared configs'
     credentials.mkdir()
@@ -1006,9 +1007,10 @@ def test_launcher_mounts_only_selected_kubeconfig(evidence, tmp_path):
     tools = tmp_path / 'fake-tools'
     tools.mkdir()
     engine = tools / 'podman'
-    engine.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\n'
-                      + 'if sys.argv[1:2] == ["info"]:\n    raise SystemExit(0)\n'
-                      + 'Path(' + repr(str(capture)) + ').write_text(json.dumps(sys.argv[1:]))\n')
+    capture_script = ('import json,sys\nfrom pathlib import Path\n'
+                      'if sys.argv[1:2] == ["info"]:\n    raise SystemExit(0)\n'
+                      f'Path({str(capture)!r}).write_text(json.dumps(sys.argv[1:]))\n')
+    engine.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-c', capture_script]) + ' "$@"\n')
     engine.chmod(0o755)
     environment = {**os.environ, 'CONTAINER_ENGINE': str(engine)}
     subprocess.run([str(tmp_path / 'package/run.sh'), str(selected), 'context', 'benchmark',

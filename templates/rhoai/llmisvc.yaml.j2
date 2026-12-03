@@ -20,11 +20,12 @@ spec:
               secretKeyRef:
                 name: hf-token
                 key: HF_TOKEN
+          {# RHOAI evals this into the vllm serve command line, so each value is shell-quoted. #}
           - name: VLLM_ADDITIONAL_ARGS
             value: >-
 {% for arg in args %}
 {% if arg.value is defined and arg.value is not none %}
-              {{ arg.flag }} {{ arg.value }}
+              {{ arg.flag }} {{ arg.value | string | shellquote }}
 {% else %}
               {{ arg.flag }}
 {% endif %}

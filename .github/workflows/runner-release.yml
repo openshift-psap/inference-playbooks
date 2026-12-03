@@ -190,7 +190,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Install release tooling dependencies
-        run: python3 -m pip install -r tools/requirements.txt
+        run: |
+          python3 -m pip install -r tools/requirements.txt pytest==8.3.4
+          curl --fail --silent --show-error --location \
+            https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64 \
+            -o "$RUNNER_TEMP/regctl"
+          echo "3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc  $RUNNER_TEMP/regctl" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/regctl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Verify OCI index assembly with Docker and OCI child manifests
+        run: python3 -m pytest tests/test_runner_release_oci.py -q
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: platform-*-${{ github.run_attempt }}
