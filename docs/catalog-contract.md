@@ -107,6 +107,14 @@ run/result content and metadata remain attached; all normalized
 metrics, units, statistics, zero/null values and unfamiliar fields are retained.
 No measurements are parsed from display prose or old catalog rows.
 
+Manual `local-aiperf` evidence is grouped as Agentic from its export-derived
+`workload.input_config.scenario: agentx`, with the same exact recorded platform
+matching as other evidence under workload filtering. The 1M recipe profile is
+also an Agentic selection target. Manual source qualification, actual tested
+platform/engine/image and dataset context caps appear above charts. Unknown caps
+are not presented as unlimited; historical results never inherit the selected
+recipe's runtime attribution. See [manual AIPerf evidence](local-aiperf-evidence.md).
+
 Maturity is independent of engine compatibility. A badge requires validated or
 production maturity, a resolved selected engine, and applicable evidence with:
 

@@ -164,7 +164,7 @@ def main():
     reference, attribution = request_runner_image(engine, args.image)
 
     with tempfile.TemporaryDirectory(prefix='contributor-import-') as temporary:
-        work = Path(temporary)
+        work = Path(temporary).resolve()
         repo, root, _ = build_source_repo(work, private=args.private)
         package = work / 'package'
         request = prepare(repo, 'models/test/recipes/test-recipe/recipe.yaml', 'vllm', 'v0.24.0',

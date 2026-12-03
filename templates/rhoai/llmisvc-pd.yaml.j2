@@ -1,0 +1,78 @@
+{% macro role_template(role) %}
+    containers:
+      - name: main
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: HF_TOKEN
+          # RHOAI evals this into the vllm serve command line, so each value is shell-quoted.
+          - name: VLLM_ADDITIONAL_ARGS
+            value: >-
+{% for arg in role.args %}
+{% if arg.value is defined and arg.value is not none %}
+              {{ arg.flag }} {{ arg.value | string | shellquote }}
+{% else %}
+              {{ arg.flag }}
+{% endif %}
+{% endfor %}
+{% for e in env %}
+{% if e.value is defined %}
+          - name: {{ e.name }}
+            value: {{ e.value | string | tojson }}
+{% elif e.value_from is defined %}
+          - name: {{ e.name }}
+            valueFrom: {{ e.value_from | tojson }}
+{% endif %}
+{% endfor %}
+        resources:
+          requests:
+            cpu: "{{ resources.requests.cpu | default('8') }}"
+            memory: {{ resources.requests.memory | default('32Gi') }}
+            nvidia.com/gpu: "{{ role.gpu_count }}"
+          limits:
+            memory: {{ resources.limits.memory | default('64Gi') }}
+            nvidia.com/gpu: "{{ role.gpu_count }}"
+        startupProbe:
+          httpGet:
+            path: /health
+            port: {{ port }}
+          failureThreshold: 720
+          periodSeconds: 10
+{% if role.tp > 1 %}
+        volumeMounts:
+          - name: dshm
+            mountPath: /dev/shm
+    volumes:
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 4Gi
+{% endif %}
+{% endmacro %}
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: {{ name }}
+spec:
+  model:
+    uri: pvc://{{ pvc_name }}
+    name: {{ model }}
+  storageInitializer:
+    enabled: false
+  replicas: {{ roles.decode.replicas }}
+  parallelism:
+    tensor: {{ roles.decode.tp }}
+  template:
+{{ role_template(roles.decode) }}
+  prefill:
+    replicas: {{ roles.prefill.replicas }}
+    parallelism:
+      tensor: {{ roles.prefill.tp }}
+    template:
+{{ role_template(roles.prefill) | indent(2, true) }}
+  router:
+    scheduler: {{ router.scheduler | default({}) | tojson }}
+    route: {{ router.route | default({}) | tojson }}
+    gateway: {{ router.gateway | default({}) | tojson }}

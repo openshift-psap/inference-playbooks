@@ -285,6 +285,12 @@ target definitions, current authentication, and reviewed sync instructions.
 
 ### Choose the evidence workflow
 
+- **Manual native AIPerf exports:** stage sanitized exports and a run record, then
+  use `tools/import_local_aiperf.py` (dry-run default; `--apply --reviewed` after
+  review). Local validation replays `local-aiperf` records from checksummed native
+  exports. Preserve tested runtime attribution and unknown provenance; this does
+  not promote maturity. See [manual AIPerf intake](docs/local-aiperf-evidence.md).
+
 - **Forge, after merge:** `benchmark-ingest.yml` selects the latest trusted
   successful report, routes it to the approved report workspace, and opens or
   updates a separate evidence PR. Post-merge imports are additive; publication
