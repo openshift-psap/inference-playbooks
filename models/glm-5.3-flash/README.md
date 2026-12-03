@@ -60,6 +60,9 @@ Repository-wide recipe naming improvements are tracked in
 Run the candidates sequentially on the assigned node, leaving the other node for
 independent refreshes. Use the same checkpoint, selected engine, workload definition
 and concurrency points. Capture health, errors, TTFT, inter-token latency, throughput
-and memory through the supported benchmark harness and importer. Scale each service
-to zero and wait for its pods to disappear between runs. Use the existing evidence
-workflow to attach reviewed results to each candidate PR before choosing a winner.
+and memory through the supported benchmark harness and importer. Before a Forge
+run, delete the smoke-test LLMInferenceService `glm-5-3-flash-h200-x8-mtp3` if it
+exists and wait for the object and its pods to disappear. Scaling to zero leaves
+the object behind, which Forge refuses to overwrite. Preserve the model PVC and
+retained result PVCs. Use the existing evidence workflow to attach reviewed
+results to each candidate PR before choosing a winner.

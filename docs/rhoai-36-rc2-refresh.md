@@ -11,8 +11,10 @@ release candidates. These observations are not GA certification or benchmark evi
   `spec.template.nodeSelector`. Leave the other node available for independent
   refreshes. This is placement, not an exclusive reservation.
 - Check current node readiness and GPU allocations before each run. Execute
-  candidates sequentially; scale each LLMInferenceService to zero and wait for
-  its pod to disappear before starting the next.
+  candidates sequentially; delete each smoke-test LLMInferenceService and wait
+  for it and its pods to disappear before starting the next. Scaling to zero
+  leaves the object behind and blocks Forge's create-only serving deployment.
+  Keep the model PVC and retained result PVCs.
 - Use a model PVC local to the selected node. On the tested cluster,
   `lvms-vg-gpu` uses XFS and `WaitForFirstConsumer`; pin the initial copy Job
   with a node selector so provisioning occurs on the intended node. Do not use
