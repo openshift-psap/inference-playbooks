@@ -1,0 +1,26 @@
+# The current template does not shell-quote JSON values. Keep this shell-quoted
+# override equivalent to serving.args. Other env/resources remain inherited.
+- op: replace
+  path: /spec/model/uri
+  value: pvc://glm53-flash-model/GLM-5.3-Flash
+- op: replace
+  path: /spec/storageInitializer/enabled
+  value: true
+- op: test
+  path: /spec/template/containers/0/env/1/name
+  value: VLLM_ADDITIONAL_ARGS
+- op: replace
+  path: /spec/template/containers/0/env/1/value
+  value: >-
+    --revision 46a050bec13002ad29ee795c16e61cf4fa3c4a9c
+    --dtype bfloat16 --kv-cache-dtype fp8
+    --limit-mm-per-prompt '{"image":0,"video":0}'
+    --enable-auto-tool-choice
+    --tool-call-parser glm47 --reasoning-parser glm47
+- op: add
+  path: /spec/template/containers/0/resources/limits/cpu
+  value: '32'
+# Inherit the controller's TLS-aware handler rather than forcing HTTP.
+- op: replace
+  path: /spec/template/containers/0/startupProbe
+  value: {failureThreshold: 240, periodSeconds: 10}
