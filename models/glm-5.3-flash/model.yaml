@@ -1,0 +1,14 @@
+schema_version: 2
+model_id: glm-5.3-flash
+name: GLM-5.3-Flash
+family: GLM
+parameters: 321B
+huggingface_id: zai-org/GLM-5.3-Flash
+license: mit
+source: huggingface
+model_type: glm5_next
+architectures:
+  - Glm5NextForConditionalGeneration
+quantizations:
+  - name: FP8
+    huggingface_id: zai-org/GLM-5.3-Flash
