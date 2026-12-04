@@ -8,10 +8,14 @@ This adds an LLMInferenceService platform for the existing **two-node PP2 × TP8
 resources, paired GPU/NIC requests and node-local checkpoint. The original
 standalone vLLM platform and its benchmark records remain unchanged.
 
-The platform declares and pins the public CUDA image with `0.31.0+rhaiv.5`
-observed during GLM-5.3-Flash RHOAI 3.6 RC2 smoke checks. This does not establish
-final-GA attribution or Kimi compatibility. Existing evidence is for standalone
-vLLM; new RHOAI deployment, feature and benchmark validation is pending.
+The [platform override](../platforms/rhoai-3.6.yaml) declares and pins the public
+CUDA image and engine version observed during GLM-5.3-Flash RHOAI 3.6 RC2 smoke
+checks, and links to the engine source. This does not establish
+final-GA attribution or Kimi compatibility. Existing
+[GuideLLM](../results/forge-4537ff42bbeb4b0d986e3fc225f20fbf-guidellm/run.yaml) and
+[AIPerf](../results/forge-4537ff42bbeb4b0d986e3fc225f20fbf-aiperf/run.yaml)
+evidence is for standalone vLLM; new RHOAI deployment, feature and benchmark
+validation is pending.
 
 ## Install the PP prerequisite
 
@@ -42,15 +46,21 @@ It is a temporary prerequisite, not shipped RHOAI PP support. Track
 
 ## Deploy and validate
 
-- Prepare matching checkpoint revisions under
-  `/var/mnt/nvme-cache/model-cache/Kimi-K3` on both nodes. This refresh retains the
-  existing recipe's external checkpoint preparation; no new revision is claimed.
-- Provide eight `composite.dra.io/gpu-nic-pair` devices and 512 GiB memory on each
-  node, plus the existing RoCE and admission prerequisites. The retained UID
-  `1000770000` and hostPath access must be allowed in the selected namespace.
+- Prepare matching checkpoint revisions on both nodes at the `models` volume's
+  `hostPath.path` configured by the [RHOAI overlay](../config/rhoai.yaml).
+  This retains the [recipe's](../recipe.yaml) external checkpoint preparation
+  (`deployment.storage`); no new revision is claimed.
+- Provide the per-role resources declared in the [recipe](../recipe.yaml)
+  (`serving.resources`) and overridden by the [RHOAI overlay](../config/rhoai.yaml).
+  Check the effective `spec.template` and `spec.worker` container `resources`,
+  `securityContext.runAsUser`, and `volumes` in the
+  [RHOAI manifest](../manifests/rhoai-3.6/llminferenceservice.yaml).
+  Retain the existing RoCE and admission prerequisites; the configured UID and
+  hostPath access must be allowed in the selected namespace.
 - Provide registry pull credentials. The local checkpoint does not need an
   HF-token secret or PVC download.
-- Apply `manifests/rhoai-3.6/llminferenceservice.yaml` from this recipe directory.
+- Apply the [RHOAI manifest](../manifests/rhoai-3.6/llminferenceservice.yaml)
+  from this recipe directory.
 - Verify the controller selects the installed PP preset, launches leader rank 0
   and worker rank 1 with PP2/TP8, and both roles use the declared image. Check
   readiness, inference and existing feature/flag compatibility before benchmarking.

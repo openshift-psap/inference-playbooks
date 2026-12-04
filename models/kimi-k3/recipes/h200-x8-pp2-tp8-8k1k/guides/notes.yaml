@@ -49,8 +49,9 @@ known_issues:
     impact: The source sweep's input distribution does not represent the selected workload.
     mitigation: Run the target workload and commit its exact harness configuration, prompt provenance, raw output, and normalized results.
 quickstart:
-  - {step: RHOAI 3.6, detail: "Follow guides/rhoai-3.6.md to install the PP prerequisite config before applying the RHOAI manifest. Runtime and feature validation are pending."}
-  - step: Prepare
+  - {step: Choose platform, detail: "Follow only the deployment path for your platform: RHOAI 3.6 or standalone vLLM."}
+  - {step: RHOAI 3.6, detail: "Follow guides/rhoai-3.6.md to install the PP prerequisite config, then apply manifests/rhoai-3.6/llminferenceservice.yaml instead of the standalone vLLM manifest. Runtime and feature validation are pending."}
+  - step: Prepare standalone vLLM
     detail: >-
       Install the LeaderWorkerSet controller and composite DRA GPU/NIC-pair
       driver; verify both local NVMe model caches, matching checkpoint revisions,
@@ -59,5 +60,5 @@ quickstart:
       emptyDir caches with the assigned SCC.
   - {step: Network, detail: Verify allocated RDMA devices and target-cluster GID settings symmetrically; see recipe.yaml and the referenced hardware profile.}
   - {step: Render, detail: Run tools/render.py for this recipe; config/ is an overlay and must not be applied directly.}
-  - {step: Deploy, detail: "Apply manifests/vllm-v0.29.0/leaderworkerset.yaml. The LWS controller creates the headless Service for leader/worker rendezvous; the recipe does not create an HTTP Service."}
+  - {step: Deploy standalone vLLM, detail: "For standalone vLLM only, apply manifests/vllm-v0.29.0/leaderworkerset.yaml. The LWS controller creates the headless Service for leader/worker rendezvous; the recipe does not create an HTTP Service."}
   - {step: Verify, detail: "Port-forward the leader pod's port 8000, wait for leader health, and query /v1/models. Confirm real-checkpoint loading before benchmarking and recording sanitized artifacts. Use guides/validation.md for the promotion reviewer checklist."}
