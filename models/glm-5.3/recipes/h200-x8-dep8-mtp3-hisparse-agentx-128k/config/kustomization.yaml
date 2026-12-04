@@ -4,6 +4,13 @@ resources:
   - ../manifests/vllm-v0.31.0/deployment.yaml
 patches:
   - path: shm.yaml
+    target:
+      kind: Deployment
+      name: glm-5-3-dep8-mtp3-hisparse
+  - path: rhoai.yaml
+    target:
+      kind: LLMInferenceService
+      name: glm-5-3-dep8-mtp3-hisparse
   # Let OpenShift assign the namespace UID under restricted-v2.
   - target:
       group: apps

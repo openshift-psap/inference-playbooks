@@ -48,6 +48,7 @@ TEMPLATE_MAP: dict[tuple[str, str], str] = {
     ("vllm", "pp"): "vllm/lws.yaml.j2",
     ("vllm", "tp+pp"): "vllm/lws.yaml.j2",
     ("rhoai", "tp"): "rhoai/llmisvc.yaml.j2",
+    ("rhoai", "dp"): "rhoai/llmisvc.yaml.j2",
     ("rhoai", "pp"): "rhoai/llmisvc-pp.yaml.j2",
     ("rhoai", "tp+pp"): "rhoai/llmisvc-pp.yaml.j2",
     ("rhoai", "pd"): "rhoai/llmisvc-pd.yaml.j2",
@@ -60,6 +61,7 @@ COMPONENT_KIND: dict[tuple[str, str], str] = {
     ("vllm", "pp"): "LeaderWorkerSet",
     ("vllm", "tp+pp"): "LeaderWorkerSet",
     ("rhoai", "tp"): "LLMInferenceService",
+    ("rhoai", "dp"): "LLMInferenceService",
     ("rhoai", "pp"): "LLMInferenceService",
     ("rhoai", "tp+pp"): "LLMInferenceService",
     ("rhoai", "pd"): "LLMInferenceService",
@@ -435,6 +437,10 @@ def render_recipe(
             continue
 
         mode = serving_mode(serving)
+
+        if stack == "rhoai" and mode == "dp" and recipe.get("deployment", {}).get("scope") != "single-node":
+            errors.append(f"{recipe_path}: RHOAI DP rendering currently supports single-node scope only")
+            continue
 
         try:
             effective_serving = merge_overrides(serving, {})

@@ -11,6 +11,10 @@ spec:
   replicas: {{ replicas }}
   parallelism:
     tensor: {{ tp }}
+{% if mode == "dp" %}
+    data: {{ dp }}
+    dataLocal: {{ dp }}
+{% endif %}
   template:
     containers:
       - name: main
@@ -23,6 +27,10 @@ spec:
           {# RHOAI evals this into the vllm serve command line, so each value is shell-quoted. #}
           - name: VLLM_ADDITIONAL_ARGS
             value: >-
+{% if mode == "dp" %}
+              {# The single-node controller preset only translates tensor parallelism. #}
+              --data-parallel-size {{ dp }} --data-parallel-size-local {{ dp }}
+{% endif %}
 {% for arg in args %}
 {% if arg.value is defined and arg.value is not none %}
               {{ arg.flag }} {{ arg.value | string | shellquote }}
