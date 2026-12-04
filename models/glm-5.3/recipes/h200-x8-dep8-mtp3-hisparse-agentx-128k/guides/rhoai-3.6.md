@@ -4,25 +4,34 @@ Related: [model target #120](https://github.com/openshift-psap/inference-playboo
 [release overview #126](https://github.com/openshift-psap/inference-playbooks/issues/126).
 
 This platform adds an LLMInferenceService for the existing single-node DP8/EP8,
-MTP3 and HiSparse configuration. Serving flags, eight-H200 topology, CPU/memory
-budgets and 192 GiB shared memory are retained. The standalone vLLM platform and
-its benchmark records remain unchanged.
+MTP3 and HiSparse configuration. Serving flags, topology and CPU/memory budgets
+come from the [recipe](../recipe.yaml) (`serving`); shared memory is configured
+in the [RHOAI overlay](../config/rhoai.yaml) (`dshm.emptyDir.sizeLimit`).
+The standalone vLLM platform and its benchmark records remain unchanged.
 
-The platform override declares the public CUDA image and `0.31.0+rhaiv.5` engine
-observed during the GLM-5.3-Flash RHOAI 3.6 RC2 smoke checks. The overlay pins that
-same image. This is not final-GA attribution or validation of GLM-5.3 on this
-runtime. Existing benchmark evidence applies to standalone vLLM, not RHOAI 3.6.
+The [platform override](../platforms/rhoai-3.6.yaml) declares the public CUDA image
+and engine observed during the
+[GLM-5.3-Flash RHOAI 3.6 RC2 smoke checks](https://github.com/openshift-psap/inference-playbooks/blob/718551fd032b98cfd7da15f75af0b320557e6946/docs/rhoai-36-rc2-refresh.md#smoke-acceptance-and-runtime-attribution).
+The [overlay](../config/rhoai.yaml) pins that same image. These smoke observations
+are not final-GA attribution or validation of GLM-5.3 on this runtime.
+Existing [GuideLLM](../results/forge-ec1618e0f96e4719a2af4e9b23341ebe-guidellm/run.yaml)
+and [AIPerf](../results/forge-ec1618e0f96e4719a2af4e9b23341ebe-aiperf/run.yaml)
+benchmark evidence applies to standalone vLLM, not RHOAI 3.6.
 
 ## Deployment
 
-- Install RHOAI 3.6 with LLMInferenceService support and reserve one eight-H200
-  node with at least 1500 GiB allocatable memory.
+- Install RHOAI 3.6 with LLMInferenceService support and reserve a node matching
+  the [recipe's hardware profile](../../../../../hardware-profiles/coreweave-h200-sxm-8x-2tib-r1.yaml)
+  with capacity for `serving.resources`, including the memory limit.
+  Check effective container resources and shared-memory volume settings in the
+  [RHOAI manifest](../manifests/rhoai-3.6/llminferenceservice.yaml).
 - Prepare namespace-local `model-pvc` with the pinned checkpoint's **model files
   at the PVC root**, rather than only a Hugging Face cache hierarchy. The RHOAI
   PVC initializer mounts these files at `/mnt/models`; verify revision and files
   before deployment. The standalone platform's cache layout is not sufficient.
 - Provide the namespace's `hf-token` secret and registry pull credentials.
-- Apply `manifests/rhoai-3.6/llminferenceservice.yaml` from this recipe directory.
+- Apply the [RHOAI manifest](../manifests/rhoai-3.6/llminferenceservice.yaml)
+  from this recipe directory.
 
 The single-node controller preset translates tensor parallelism only, so the
 renderer additionally passes DP size/local-size through `VLLM_ADDITIONAL_ARGS`.
