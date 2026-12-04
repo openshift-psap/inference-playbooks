@@ -1,0 +1,77 @@
+---
+schema_version: 2
+evidence_source: local-aiperf
+run_id: agentx-20261127-glm53-p1d1-pcp4-dcp4-dep8-mtp-aiperf
+recipe_id: glm-5.3-gb200-x16-p1d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m
+deployment_scope: multi-node
+hardware_profile: hardware-profiles/oci-gb200-4x-rack3-r1.yaml
+hardware_profile_revision: 1
+platform:
+  stack: vllm
+  version: 0.34.1rc1.dev100+gc2cc003c5
+harness: aiperf
+result: result.json
+command: 'AgentX orchestrator-run; per concurrency AIPerf 1.0.9 profile command: aiperf
+  profile --url ''<redacted endpoint>'' --model ''RedHatAI/GLM-5.3-NVFP4'' --tokenizer
+  ''RedHatAI/GLM-5.3-NVFP4'' --concurrency <selected concurrency> --benchmark-duration
+  3600 --public-dataset ''semianalysis_cc_traces_weka_062126'' --random-seed 42 --max-context-length
+  1048576 --tokenizer-trust-remote-code --failed-request-threshold 0.1 --warmup-grace-period
+  1800 --agentic-warmup-grace-period 1800 --output-artifact-dir ''<redacted output
+  path>''.'
+environment:
+  model: RedHatAI/GLM-5.3-NVFP4
+  image_reference: vllm/vllm-openai:nightly-c2cc003c5b644095cabcd5212d2967546ce344f8
+  vllm_version: 0.34.1rc1.dev100+gc2cc003c5
+  image_digest_recorded: false
+  deployment_configuration: 'Disaggregated P1D1: prefill PCP4/DCP4 with DP2/EP8 and
+    MTP1; decode DEP8 with MTP3; BLHNC KV layout, precise prefix routing, FlashInfer
+    autotune, 576 GiB prefill CPU/P2P offload per engine; 16k prefill max batch and
+    4k long-prefill threshold.'
+  speculative_configs:
+    prefill:
+      method: mtp
+      num_speculative_tokens: 1
+      draft_sample_method: probabilistic
+    decode:
+      method: mtp
+      num_speculative_tokens: 3
+      draft_sample_method: probabilistic
+  evidence_image_note: This measured image differs from the recipe image docker.io/vllm/vllm-openai:v0.34.0;
+    this evidence does not validate the release image.
+workload:
+  profile: aiperf-agentx-unlimited-context
+  scenario: agentx
+  dataset: semianalysis_cc_traces_weka_062126
+  dataset_entries: 393
+  random_seed: 42
+  max_context_length: 1048576
+  requested_duration_seconds_per_concurrency: 3600
+  concurrencies:
+  - 64
+  - 80
+  - 96
+  aiperf_version: 1.0.9
+  start_time: '2026-11-27T12:48:28.107501'
+  end_time: '2026-11-27T17:50:53.844815'
+  source_run_label: Disagg · PCP4/DCP4 + DP2/EP8 prefill → DP8/EP8 decode · MTP1/3
+    · vLLM nightly c2cc · BLHNC KV-cache layout · 16k max batch / 4k long-prefill
+    · precise cache · FlashInfer autotune · 576 GiB prefill CPU/P2P
+artifacts:
+- type: raw-output
+  path: raw/aiperf-c64.json
+  checksum: sha256:8a83aadb7a3ca3b989759b590bd2b847270cbde881e94c6b929ef15c044e85fc
+  size_bytes: 44052
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
+- type: raw-output
+  path: raw/aiperf-c80.json
+  checksum: sha256:eb38bca33f7b92398a7b59b815d47ae150477d765f6c0578962f1dafc7894eaa
+  size_bytes: 47417
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
+- type: raw-output
+  path: raw/aiperf-c96.json
+  checksum: sha256:db200b884300951d711165c868e90f9acd177a09fff4d82687cecb2a9c73ec2f
+  size_bytes: 44290
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.

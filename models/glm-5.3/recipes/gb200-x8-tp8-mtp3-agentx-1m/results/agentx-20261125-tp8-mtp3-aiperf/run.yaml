@@ -1,0 +1,75 @@
+---
+schema_version: 2
+evidence_source: local-aiperf
+run_id: agentx-20261125-glm53-tp8-mtp3-aiperf
+recipe_id: glm-5.3-gb200-x8-tp8-mtp3-agentx-1m
+deployment_scope: multi-node
+hardware_profile: hardware-profiles/oci-gb200-4x-rack3-r1.yaml
+hardware_profile_revision: 1
+platform:
+  stack: vllm
+  version: 0.33.0rc1.dev573+g40941f2c4
+harness: aiperf
+result: result.json
+command: 'AgentX orchestrator-run; per concurrency AIPerf 1.0.9 profile command: aiperf
+  profile --url ''<redacted endpoint>'' --model ''RedHatAI/GLM-5.3-NVFP4'' --tokenizer
+  ''RedHatAI/GLM-5.3-NVFP4'' --concurrency <selected concurrency> --benchmark-duration
+  3600 --public-dataset ''semianalysis_cc_traces_weka_062126'' --random-seed 42 --max-context-length
+  1048576 --tokenizer-trust-remote-code --failed-request-threshold 0.1 --warmup-grace-period
+  1800 --agentic-warmup-grace-period 1800 --output-artifact-dir ''<redacted output
+  path>''.'
+environment:
+  model: RedHatAI/GLM-5.3-NVFP4
+  image_reference: quay.io/rh-ee-imarkov/vllm-openai:40941f2c4ba96fba0a7e282a5355e89cd74d9ac5
+  vllm_version: 0.33.0rc1.dev573+g40941f2c4
+  image_digest_recorded: false
+  deployment_configuration: Multi-node aggregated TP8, two four-GPU GB200 nodes; MTP3
+    with probabilistic draft sampling.
+  speculative_config:
+    method: mtp
+    num_speculative_tokens: 3
+    draft_sample_method: probabilistic
+  evidence_image_note: This measured image differs from the recipe image docker.io/vllm/vllm-openai:v0.34.0;
+    this evidence does not validate the release image.
+workload:
+  profile: aiperf-agentx-unlimited-context
+  scenario: agentx
+  dataset: semianalysis_cc_traces_weka_062126
+  dataset_entries: 393
+  random_seed: 42
+  max_context_length: 1048576
+  requested_duration_seconds_per_concurrency: 3600
+  concurrencies:
+  - 1
+  - 4
+  - 8
+  - 12
+  aiperf_version: 1.0.9
+  start_time: '2026-11-24T23:59:39.441322'
+  end_time: '2026-11-25T04:33:44.476222'
+  source_run_label: Aggregated TP8 · MTP3 · probabilistic draft
+artifacts:
+- type: raw-output
+  path: raw/aiperf-c1.json
+  checksum: sha256:e4910a9b18fb8d6cc343b379243c96485d9e0a7e272865e1954eb011873e72ff
+  size_bytes: 43304
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
+- type: raw-output
+  path: raw/aiperf-c4.json
+  checksum: sha256:3afdcbe671a79b98db0c41da290ec6623e3044a0ce6331f4ab48ea31c9d87b94
+  size_bytes: 46841
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
+- type: raw-output
+  path: raw/aiperf-c8.json
+  checksum: sha256:25dfbc340c091e74805bb66573dafd134224341c8e7510a7f0d803e9c7f1d581
+  size_bytes: 43731
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
+- type: raw-output
+  path: raw/aiperf-c12.json
+  checksum: sha256:cf465ecd366ead5cda6f343b46ff7d222834c78a6c8c02ea2525b8952d3ebf55
+  size_bytes: 43965
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.

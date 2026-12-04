@@ -1,0 +1,70 @@
+---
+schema_version: 2
+evidence_source: local-aiperf
+run_id: agentx-20261128-glm53-dp2-tp4-dcp4-mtp3-aiperf
+recipe_id: glm-5.3-gb200-x8-dp2-tp4-dcp4-mtp3-agentx-1m
+deployment_scope: multi-node
+hardware_profile: hardware-profiles/oci-gb200-4x-rack3-r1.yaml
+hardware_profile_revision: 1
+platform:
+  stack: vllm
+  version: 0.34.1rc1.dev100+gc2cc003c5
+harness: aiperf
+result: result.json
+command: 'AgentX orchestrator-run; per concurrency AIPerf 1.0.9 profile command: aiperf
+  profile --url ''<redacted endpoint>'' --model ''RedHatAI/GLM-5.3-NVFP4'' --tokenizer
+  ''RedHatAI/GLM-5.3-NVFP4'' --concurrency <selected concurrency> --benchmark-duration
+  3600 --public-dataset ''semianalysis_cc_traces_weka_062126'' --random-seed 42 --max-context-length
+  1048576 --tokenizer-trust-remote-code --failed-request-threshold 0.1 --warmup-grace-period
+  1800 --agentic-warmup-grace-period 1800 --output-artifact-dir ''<redacted output
+  path>''.'
+environment:
+  model: RedHatAI/GLM-5.3-NVFP4
+  image_reference: vllm/vllm-openai:nightly-c2cc003c5b644095cabcd5212d2967546ce344f8
+  vllm_version: 0.34.1rc1.dev100+gc2cc003c5
+  image_digest_recorded: false
+  deployment_configuration: Two independent TP4/DCP4 model instances (DP2 total),
+    MTP3, precise prefix-cache routing, 500 GiB CPU KV offload per engine, FlashInfer
+    autotune.
+  speculative_config:
+    method: mtp
+    num_speculative_tokens: 3
+    draft_sample_method: probabilistic
+  evidence_image_note: This measured image differs from the recipe image docker.io/vllm/vllm-openai:v0.34.0;
+    this evidence does not validate the release image.
+workload:
+  profile: aiperf-agentx-unlimited-context
+  scenario: agentx
+  dataset: semianalysis_cc_traces_weka_062126
+  dataset_entries: 393
+  random_seed: 42
+  max_context_length: 1048576
+  requested_duration_seconds_per_concurrency: 3600
+  concurrencies:
+  - 16
+  - 24
+  - 32
+  aiperf_version: 1.0.9
+  start_time: '2026-11-28T12:58:08.287817'
+  end_time: '2026-11-28T16:19:17.504286'
+  source_run_label: Aggregated DP2 · TP4/DCP4 · MTP3 · precise prefix-cache routing
+    · FlashInfer autotune · 500 GiB CPU KV offload per engine · vLLM nightly Nov 25
+artifacts:
+- type: raw-output
+  path: raw/aiperf-c16.json
+  checksum: sha256:b9bbeff446fdfd85e77ea5bcd28524b0a1658ea1abee195ae8f8d4f30791c6b4
+  size_bytes: 45249
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
+- type: raw-output
+  path: raw/aiperf-c24.json
+  checksum: sha256:05f3f176054f3f797400e55726a12b7db18e2719e75a26c5790622277a162437
+  size_bytes: 45288
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
+- type: raw-output
+  path: raw/aiperf-c32.json
+  checksum: sha256:1f84d036ecd073959871697a52cd35043454df9750451c0f292b8f59132dedc7
+  size_bytes: 45443
+  description: Sanitized AIPerf metrics export; aggregate metrics retained, internal
+    endpoint and temporary output path removed.
