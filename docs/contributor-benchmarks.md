@@ -663,6 +663,18 @@ reference that config digest. `runner_release.py guard-tag` fails closed when
 the registry does not positively report that a tag is absent, so an
 authorization or network failure is never treated as a free tag.
 
+Index creation uses checksum-pinned `regctl` v0.11.7 to select the OCI index
+media type explicitly. This allows documentation annotations even when Docker
+publishes Docker schema-2 child manifests. The child manifests and image configs
+are not converted: their recorded digests remain authoritative. Docker Buildx
+still reads back the published index and copies its verified digest to the
+nightly alias. `regctl` reuses the workflow's Docker registry login.
+
+With `regctl` on `PATH`, run `python3 -m pytest tests/test_runner_release_oci.py -q`
+to exercise real index creation in a temporary local OCI layout with Docker,
+OCI, and mixed child formats. The assembly job runs this offline regression
+before publication.
+
 To publish, merge the release tooling to `main`, then dispatch the workflow
 with the target version and `confirm=publish`. Download the candidate artifact,
 review it, and update `benchmarks/runner/release.json` through a normal pull
