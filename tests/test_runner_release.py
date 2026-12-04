@@ -21,7 +21,7 @@ import prepare_contributor as preparation
 from contributor_bundle import FORGE_REVISION, json_bytes
 from contributor_fixtures import HARNESS_IMAGES, build_source_repo
 from prepare_contributor import prepare
-from runner_release import (ARCHITECTURES, PACKAGE_ANNOTATIONS, ReleaseError, assemble, guard_tag, release_document,
+from runner_release import (ARCHITECTURES, PACKAGE_ANNOTATIONS, ReleaseError, _run, assemble, guard_tag, release_document,
                             validate_platform_record, validate_release, verify_child, verify_index,
                             verify_published)
 
@@ -216,6 +216,8 @@ class FakeEngine:
 
     def __call__(self, argv, **kwargs):
         self.calls.append(argv)
+        if argv[:3] == ['regctl', 'index', 'create']:
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
         if argv[:4] == ['docker', 'buildx', 'imagetools', 'inspect'] and argv[-1] != '--raw':
             if self.tag_exists:
                 return SimpleNamespace(returncode=0, stdout=b'{}', stderr=b'')
@@ -256,11 +258,12 @@ def test_assemble_publishes_verified_children_and_records_candidate(tmp_path):
     assert (tmp_path / 'dist/index.json').read_bytes() == engine.index
     assert document['platforms']['amd64']['image'].endswith(records['amd64']['manifest_digest'])
     assert document['source_revision'] == '5' * 40
-    create = next(call for call in engine.calls if call[3] == 'create')
-    assert create[4:6] == ['-t', REPOSITORY + ':v0.2.0']
-    assert all('@sha256:' in reference for reference in create[-2:])
+    create = next(call for call in engine.calls if call[:3] == ['regctl', 'index', 'create'])
+    assert create[3:6] == [REPOSITORY + ':v0.2.0', '--media-type', INDEX_TYPE]
+    assert create[-4:] == ['--digest', records['amd64']['manifest_digest'],
+                           '--digest', records['arm64']['manifest_digest']]
     for key, value in PACKAGE_ANNOTATIONS.items():
-        assert f'index:{key}={value}' in create
+        assert f'{key}={value}' in create
 
 
 @pytest.mark.parametrize('key', list(PACKAGE_ANNOTATIONS))
@@ -284,13 +287,38 @@ def test_assemble_refuses_to_overwrite_an_existing_release_tag(tmp_path):
                  tmp_path / 'dist', run=engine)
 
 
+@pytest.mark.parametrize('diagnostic,expected', [
+    (b'ERROR: annotations are not supported for Docker manifest lists',
+     'use an OCI index'),
+    (b'unknown registry failure', 'exit 1'),
+])
+def test_container_failure_identifies_operation_without_disclosing_output(diagnostic, expected):
+    result = SimpleNamespace(returncode=1, stdout=b'secret-output',
+                             stderr=diagnostic + b' https://user:password@private.invalid')
+    with pytest.raises(ReleaseError) as caught:
+        _run(['docker', 'buildx', 'imagetools', 'create', '-t', 'private.invalid/image'],
+             lambda *args, **kwargs: result)
+    message = str(caught.value)
+    assert 'docker buildx imagetools create' in message
+    assert expected in message
+    assert all(secret not in message for secret in ('secret-output', 'password', 'private.invalid'))
+
+
+def test_index_creation_failure_does_not_disclose_target_or_registry_output():
+    result = SimpleNamespace(returncode=1, stdout=b'', stderr=b'password=secret')
+    with pytest.raises(ReleaseError) as caught:
+        _run(['regctl', 'index', 'create', 'private.invalid/image:tag'],
+             lambda *args, **kwargs: result)
+    assert str(caught.value) == 'container tool failed: regctl index create (exit 1)'
+
+
 def test_assemble_fails_closed_when_tag_state_cannot_be_confirmed(tmp_path):
     write_platforms(tmp_path / 'platforms')
     engine = FakeEngine(b'', {}, tag_error=b'denied: requested access is denied')
     with pytest.raises(ReleaseError, match='cannot confirm the tag is absent'):
         assemble(REPOSITORY, 'v0.2.0', tmp_path / 'platforms', '5' * 40,
                  tmp_path / 'dist', run=engine)
-    assert not any(call[3] == 'create' for call in engine.calls)
+    assert not any(call[:3] == ['regctl', 'index', 'create'] for call in engine.calls)
 
 
 @pytest.mark.parametrize('message', [
@@ -348,7 +376,8 @@ def test_nightly_promotes_only_verified_digest_and_keeps_stable_metadata_strict(
     engine, records = fixture_release(tmp_path)
     summary = assemble(REPOSITORY, NIGHTLY, tmp_path / 'platforms', '5' * 40,
                        tmp_path / 'dist', run=engine, nightly=True)
-    creates = [call for call in engine.calls if call[3] == 'create']
+    creates = [call for call in engine.calls
+               if call[:3] == ['regctl', 'index', 'create'] or call[3] == 'create']
     assert len(creates) == 2
     assert creates[-1][4:] == ['-t', REPOSITORY + ':nightly', summary['release']['image']]
     promotion = json.loads((tmp_path / 'dist/nightly-promotion.json').read_text())

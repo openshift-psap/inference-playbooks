@@ -244,7 +244,12 @@ def release_document(repository: str, version: str, index_digest: str, platforms
 def _run(argv, run):
     result = run(argv, capture_output=True)
     if result.returncode:
-        raise ReleaseError(f'container tool failed: {" ".join(argv[:3])}')
+        # Emit only locally constructed diagnostics, never raw registry output.
+        operation = ' '.join(argv[:4] if argv[1:3] == ['buildx', 'imagetools'] else argv[:3])
+        reason = ''
+        if 'annotations are not supported for docker manifest lists' in _message(result):
+            reason = '; use an OCI index for annotations'
+        raise ReleaseError(f'container tool failed: {operation} (exit {result.returncode}){reason}')
     return result.stdout
 
 
@@ -291,6 +296,20 @@ def load_platforms(platforms_dir: Path) -> dict:
     return records
 
 
+def publish_index(tag: str, platforms: dict, run=subprocess.run) -> None:
+    """Create an annotated OCI index without converting its child manifests."""
+    children = [arg for arch in ARCHITECTURES
+                for arg in ('--digest', platforms[arch]['manifest_digest'])]
+    # GHCR reads descriptions from the index. Buildx chooses a Docker manifest
+    # list for Docker children and rejects annotations. An explicit OCI index
+    # supports either child format without rewriting the scanned image configs
+    # or the already verified child manifests. regctl uses the Docker login.
+    annotations = [arg for key, value in PACKAGE_ANNOTATIONS.items()
+                   for arg in ('--annotation', f'{key}={value}')]
+    _run(['regctl', 'index', 'create', tag,
+          '--media-type', 'application/vnd.oci.image.index.v1+json', *annotations, *children], run)
+
+
 def assemble(repository: str, version: str, platforms_dir: Path, source_revision: str,
              output: Path, engine: str = 'docker', run=subprocess.run, *, nightly: bool = False) -> dict:
     """Publish the index from verified child manifests and record candidate metadata.
@@ -312,11 +331,7 @@ def assemble(repository: str, version: str, platforms_dir: Path, source_revision
                      source_revision, nightly=nightly)
     tag = repository + ':' + version
     guard_tag(tag, engine, run)
-    children = [repository + '@' + platforms[arch]['manifest_digest'] for arch in ARCHITECTURES]
-    # GHCR reads multi-arch descriptions from the index, not child config labels.
-    annotations = [arg for key, value in PACKAGE_ANNOTATIONS.items()
-                   for arg in ('--annotation', f'index:{key}={value}')]
-    _run([engine, 'buildx', 'imagetools', 'create', '-t', tag, *annotations, *children], run)
+    publish_index(tag, platforms, run)
     index = _run([engine, 'buildx', 'imagetools', 'inspect', tag, '--raw'], run)
     index_digest = digest_of(index)
     verify_index(index, index_digest, platforms)
