@@ -1,4 +1,4 @@
-# Keep the existing node-local checkpoint and paired-device allocation.
+# Use controller-managed LocalModelCache storage and paired-device allocation.
 - op: add
   path: /spec/template/containers/0/image
   value: &image registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
@@ -7,7 +7,13 @@
   value: *image
 - op: replace
   path: /spec/model/uri
-  value: hf://moonshotai/Kimi-K3
+  # Without a matching LocalModelCache, change this to pvc://<fast-rwx-pvc>/<model-path>.
+  # Prepopulate the same checkpoint on a fast ReadWriteMany PVC in the serving
+  # namespace so both PP nodes can read it; keep model-artifact attachment enabled.
+  value: hf://moonshotai/Kimi-K3:f831ab66814297da540d832a5235f8e904f29d06
+# Cache-backed PVC injection requires the model-artifact attachment path.
+- op: remove
+  path: /spec/storageInitializer
 - op: add
   path: /spec/template/serviceAccountName
   value: default
@@ -16,16 +22,10 @@
   value: default
 - op: add
   path: /spec/template/securityContext
-  value: {runAsNonRoot: true, runAsUser: 1000770000}
+  value: {runAsNonRoot: true}
 - op: add
   path: /spec/worker/securityContext
-  value: {runAsNonRoot: true, runAsUser: 1000770000}
-- op: add
-  path: /spec/template/containers/0/securityContext
-  value: {runAsUser: 1000770000}
-- op: add
-  path: /spec/worker/containers/0/securityContext
-  value: {runAsUser: 1000770000}
+  value: {runAsNonRoot: true}
 - op: replace
   path: /spec/template/containers/0/resources
   value: &resources
@@ -45,17 +45,24 @@
   path: /spec/template/containers/0/env/0
 - op: remove
   path: /spec/worker/containers/0/env/0
-- op: replace
+- op: add
+  path: /spec/template/containers/0/env/-
+  value: {name: HF_MODULES_CACHE, value: /tmp/huggingface/modules}
+- op: add
+  path: /spec/worker/containers/0/env/-
+  value: {name: HF_MODULES_CACHE, value: /tmp/huggingface/modules}
+- op: add
+  path: /spec/template/containers/0/env/-
+  value: {name: TIKTOKEN_CACHE_DIR, value: /tmp/tiktoken-cache}
+- op: add
+  path: /spec/worker/containers/0/env/-
+  value: {name: TIKTOKEN_CACHE_DIR, value: /tmp/tiktoken-cache}
+# Let the controller inject the cache-backed model volume and mount for each role.
+- op: remove
   path: /spec/template/volumes/1
-  value: &models
-    name: models
-    hostPath: {path: /var/mnt/nvme-cache/model-cache/Kimi-K3, type: Directory}
-- op: replace
+- op: remove
   path: /spec/worker/volumes/1
-  value: *models
-- op: add
-  path: /spec/template/containers/0/volumeMounts/1/readOnly
-  value: true
-- op: add
-  path: /spec/worker/containers/0/volumeMounts/1/readOnly
-  value: true
+- op: remove
+  path: /spec/template/containers/0/volumeMounts/1
+- op: remove
+  path: /spec/worker/containers/0/volumeMounts/1

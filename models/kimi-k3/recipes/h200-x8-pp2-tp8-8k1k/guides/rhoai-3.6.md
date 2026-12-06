@@ -5,7 +5,8 @@ Related: [model target #124](https://github.com/openshift-psap/inference-playboo
 
 This adds an LLMInferenceService platform for the existing **two-node PP2 × TP8
 (16 H200 GPUs total)** configuration. It preserves the serving flags, per-pod
-resources, paired GPU/NIC requests and node-local checkpoint. The original
+resources and paired GPU/NIC requests, using controller-managed LocalModelCache
+storage for the pinned checkpoint. The original
 standalone vLLM platform and its benchmark records remain unchanged.
 
 The [platform override](../platforms/rhoai-3.6.yaml) declares and pins the public
@@ -46,19 +47,24 @@ It is a temporary prerequisite, not shipped RHOAI PP support. Track
 
 ## Deploy and validate
 
-- Prepare matching checkpoint revisions on both nodes at the `models` volume's
-  `hostPath.path` configured by the [RHOAI overlay](../config/rhoai.yaml).
-  This retains the [recipe's](../recipe.yaml) external checkpoint preparation
-  (`deployment.storage`); no new revision is claimed.
+- Prepare a LocalModelCache on both target nodes with the exact source URI
+  `hf://moonshotai/Kimi-K3:f831ab66814297da540d832a5235f8e904f29d06`,
+  matching the [RHOAI overlay](../config/rhoai.yaml). Wait for both copies to be
+  downloaded before serving. Allow at least 1.56 TB per node for the checkpoint,
+  plus headroom and space for other cached models.
+- The controller injects the cache-backed model volume and mount into both roles.
+  Do not disable `storageInitializer`: that also bypasses cache-volume attachment.
+  No manual model hostPath, fixed UID, or model PVC name is supplied in this
+  platform. The standalone platform retains its existing hostPath configuration.
 - Provide the per-role resources declared in the [recipe](../recipe.yaml)
   (`serving.resources`) and overridden by the [RHOAI overlay](../config/rhoai.yaml).
   Check the effective `spec.template` and `spec.worker` container `resources`,
-  `securityContext.runAsUser`, and `volumes` in the
+  security context and volumes in the
   [RHOAI manifest](../manifests/rhoai-3.6/llminferenceservice.yaml).
-  Retain the existing RoCE and admission prerequisites; the configured UID and
-  hostPath access must be allowed in the selected namespace.
-- Provide registry pull credentials. The local checkpoint does not need an
-  HF-token secret or PVC download.
+  Retain the existing RoCE and admission prerequisites. OpenShift assigns the
+  non-root UID; cached files must be readable by that UID.
+- Provide registry pull credentials and any credentials required by cache download
+  jobs. The serving containers do not reference an HF-token secret.
 - Apply the [RHOAI manifest](../manifests/rhoai-3.6/llminferenceservice.yaml)
   from this recipe directory.
 - Verify the controller selects the installed PP preset, launches leader rank 0

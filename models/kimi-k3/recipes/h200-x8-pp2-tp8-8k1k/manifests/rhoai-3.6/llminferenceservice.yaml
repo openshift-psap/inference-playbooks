@@ -5,13 +5,11 @@ metadata:
 spec:
   model:
     name: /models/Kimi-K3
-    uri: hf://moonshotai/Kimi-K3
+    uri: hf://moonshotai/Kimi-K3:f831ab66814297da540d832a5235f8e904f29d06
   parallelism:
     pipeline: 2
     tensor: 8
   replicas: 1
-  storageInitializer:
-    enabled: false
   template:
     containers:
     - env:
@@ -38,6 +36,10 @@ spec:
         value: /tmp
       - name: XDG_CACHE_HOME
         value: /home/nobody/.cache
+      - name: HF_MODULES_CACHE
+        value: /tmp/huggingface/modules
+      - name: TIKTOKEN_CACHE_DIR
+        value: /tmp/tiktoken-cache
       image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
       name: main
       readinessProbe:
@@ -50,30 +52,20 @@ spec:
           composite.dra.io/gpu-nic-pair: "8"
           cpu: "32"
           memory: 512Gi
-      securityContext:
-        runAsUser: 1000770000
       startupProbe:
         failureThreshold: 1440
         periodSeconds: 10
       volumeMounts:
       - mountPath: /dev/shm
         name: dshm
-      - mountPath: /mnt/models
-        name: models
-        readOnly: true
     securityContext:
       runAsNonRoot: true
-      runAsUser: 1000770000
     serviceAccountName: default
     volumes:
     - emptyDir:
         medium: Memory
         sizeLimit: 16Gi
       name: dshm
-    - hostPath:
-        path: /var/mnt/nvme-cache/model-cache/Kimi-K3
-        type: Directory
-      name: models
   worker:
     containers:
     - env:
@@ -100,6 +92,10 @@ spec:
         value: /tmp
       - name: XDG_CACHE_HOME
         value: /home/nobody/.cache
+      - name: HF_MODULES_CACHE
+        value: /tmp/huggingface/modules
+      - name: TIKTOKEN_CACHE_DIR
+        value: /tmp/tiktoken-cache
       image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
       name: main
       resources:
@@ -110,24 +106,14 @@ spec:
           composite.dra.io/gpu-nic-pair: "8"
           cpu: "32"
           memory: 512Gi
-      securityContext:
-        runAsUser: 1000770000
       volumeMounts:
       - mountPath: /dev/shm
         name: dshm
-      - mountPath: /mnt/models
-        name: models
-        readOnly: true
     securityContext:
       runAsNonRoot: true
-      runAsUser: 1000770000
     serviceAccountName: default
     volumes:
     - emptyDir:
         medium: Memory
         sizeLimit: 16Gi
       name: dshm
-    - hostPath:
-        path: /var/mnt/nvme-cache/model-cache/Kimi-K3
-        type: Directory
-      name: models
