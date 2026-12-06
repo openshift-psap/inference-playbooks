@@ -48,8 +48,8 @@ It is a temporary prerequisite, not shipped RHOAI PP support. Track
 ## Deploy and validate
 
 - Prepare a LocalModelCache on both target nodes with the exact source URI
-  `hf://moonshotai/Kimi-K3:f831ab66814297da540d832a5235f8e904f29d06`,
-  matching the [RHOAI overlay](../config/rhoai.yaml). Wait for both copies to be
+  configured by the `/spec/model/uri` patch in the
+  [RHOAI overlay](../config/rhoai.yaml). Wait for both copies to be
   downloaded before serving. Allow at least 1.56 TB per node for the checkpoint,
   plus headroom and space for other cached models.
 - The controller injects the cache-backed model volume and mount into both roles.
