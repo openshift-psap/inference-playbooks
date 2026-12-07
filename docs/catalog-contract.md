@@ -217,6 +217,32 @@ remain byte-preserved under each recipe's `raw-manifest/`. They are intake
 provenance, not current measurements. Only the operational Docker Hub image
 references were fully qualified; runtime configuration remains unchanged.
 
+## Dashboard-wide search
+
+Search mounts only after the full catalog loads and contains at least 10 distinct
+model IDs. Below that threshold (or on load failure), it occupies no layout space
+and contributes no focus target or accessibility-tree entry. Model-local filters
+and repeated recipe/platform projections do not change this gate.
+
+Matching is case-insensitive substring matching across model names/IDs, recipe
+IDs and source-authored profile labels/headlines, GPU models, platform stacks and
+versions, workload IDs/display labels, and deployment scope. Search uses catalog
+metadata, independently of configuration filters. Empty/whitespace queries show
+no list; Clear and Escape reset the query and return focus to the input.
+
+Results count models and unique `(model_id, recipe_id)` recipes separately.
+Each recipe groups its matching actual platform entries; a platform query only
+offers matching entries. Blocked entries remain inspectable and are labelled.
+Model-only entries remain discoverable. Results use native links and Tab/Enter,
+visible focus, and live result-count updates. Normal selection reuses
+`chooseModel`, resets configuration filters and opens Configuration, takes
+precedence over featured defaults, pushes a history entry and focuses the selected
+recipe/model control. Modified link clicks retain native browser behavior.
+Refresh and back/forward use the existing exact-entry URL resolver.
+
+The Workloads reference page has no inert search placeholder; discovery is on
+the model catalog. Contributor-label discovery semantics remain owned by #173.
+
 ## Local preview
 
 ```sh
