@@ -18,6 +18,7 @@ from urllib.parse import quote
 import yaml
 
 from constraints import load_constraints, validate_recipe_against_constraints
+from comparison import comparison_run, metric_definitions
 from engine_versions import compare_versions, engine_errors, load_engine_index, resolve_engine
 from recipe_evidence import load_unique_yaml_all
 from render import COMPONENT_KIND, build_template_context, merge_overrides
@@ -287,6 +288,7 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
         models[model["model_id"]] = {"id": model["model_id"], "name": model["name"], "metadata": model,
                                    "source": source_link(repo, path, build), "entry_ids": []}
     entries = []
+    comparison_runs = {}
     identities, run_ids = set(), set()
     for path in sorted(repo.glob("models/*/recipes/*/recipe.yaml")):
         recipe = load_yaml(path)
@@ -338,6 +340,12 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
             evidence.append({"run": run, "result": result, "source": source_link(repo, run_path, build),
                              "result_source": source_link(repo, result_path, build),
                              "run_body": run_path.read_text(), "result_body": result_path.read_text()})
+            artifact_sources = []
+            for artifact in run["artifacts"]:
+                source = (source_link(repo, required_path(run_path.parent, artifact["path"]), build)
+                          if artifact.get("path") else {"url": artifact.get("uri")})
+                artifact_sources.append({**artifact, "source": source})
+            comparison_runs[run["run_id"]] = comparison_run(recipe["model_id"], evidence[-1], artifact_sources)
         for platform in recipe["platforms"]:
             identity = [recipe["model_id"], recipe["recipe_id"], platform["stack"], platform["version"]]
             entry_id = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
@@ -390,7 +398,19 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
     for entry in entries:
         entry["evidence"] = [{**item, "attribution": evidence_attribution(entry, item, identities)}
                              for item in entry["evidence"]]
+        for item in entry["evidence"]:
+            comparison = comparison_runs[item["run"]["run_id"]]
+            comparison["entry_ids"].append(entry["id"])
+            if comparison["evidence_ref"] is None:
+                comparison["evidence_ref"] = {"entry_id": entry["id"], "run_id": comparison["id"]}
+                attribution = item["attribution"]
+                # Only entry-independent recorded facts belong in canonical attribution.
+                comparison["tested"].update(platform=attribution["tested_platform"],
+                                            engine=attribution["tested_engine"])
+                comparison["sources"]["tested_revision"] = attribution["tested_revision_source"]
     catalog = {"schema_version": SCHEMA_VERSION, "build": build, "models": list(models.values()), "entries": entries}
+    catalog["comparison"] = {"version": 1, "metrics": metric_definitions(),
+                             "runs": [comparison_runs[key] for key in sorted(comparison_runs)]}
     if "featured" in settings:
         featured = settings["featured"]
         catalog["featured"] = featured

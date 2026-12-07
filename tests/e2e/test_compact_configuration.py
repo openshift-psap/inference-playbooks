@@ -1,4 +1,6 @@
 """Viewport acceptance and singleton version metadata for compact configuration."""
+import copy
+
 import pytest
 from playwright.sync_api import expect
 
@@ -6,6 +8,15 @@ from playwright.sync_api import expect
 @pytest.mark.parametrize('model,count', [('kimi-k3', 1), ('gemma-4', 3)])
 @pytest.mark.parametrize('width,height', [(1678, 909), (839, 909), (390, 844)])
 def test_configuration_geometry(page, served, model, count, width, height):
+    # The above-the-fold budget assumes one row of five model cards. Keep that
+    # fixture stable as the catalog grows; test_model_card_layout separately
+    # exercises larger catalogs and verifies that all choices wrap visibly.
+    payload = copy.deepcopy(served[1])
+    model_ids = {'gemma-4', 'glm-5.2', 'glm-5.3', 'kimi-k3', 'qwen3-235b-a22b'}
+    payload['models'] = [item for item in payload['models'] if item['id'] in model_ids]
+    payload['entries'] = [entry for entry in payload['entries'] if entry['model_id'] in model_ids]
+    assert len(payload['models']) == 5
+    page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.set_viewport_size({'width': width, 'height': height})
     page.goto(f'{served[0]}?model={model}')
     expect(page.locator('.recipe-option')).to_have_count(count)

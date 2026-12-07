@@ -3,14 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Hub Model Overview</title>
+  <title>Model catalog | Inference Playbooks</title>
+  <link rel="icon" href="assets/branding/favicon.ico" sizes="any">
+  <link rel="icon" href="assets/branding/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="assets/branding/inference-playbooks-favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="nav">
+    <a href="index.html" class="nav__brand">
+      <img src="assets/branding/inference-playbooks-logo-dark.svg" alt="" width="40" height="40">
+      <span>Inference Playbooks</span>
+    </a>
     <nav aria-label="Primary" class="nav__links">
       <a href="index.html" aria-current="page" class="nav__link nav__link--active">Model catalog</a>
       <a href="workloads.html" class="nav__link">Workloads</a>
+      <a href="compare.html" class="nav__link">Compare</a>
     </nav>
     <div style="flex:1"></div>
     <div id="catalog-search" hidden></div>
@@ -27,6 +35,9 @@
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"
           integrity="sha384-vsrfeLOOY6KuIYKDlmVH5UiBmgIdB1oEf7p01YgWHuqmOHfZr374+odEv96n9tNC" crossorigin="anonymous"></script>
+  <script src="comparison.js"></script>
+  <script src="comparison-selection.js"></script>
+  <script src="evidence-attribution.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
