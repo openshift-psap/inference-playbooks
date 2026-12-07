@@ -270,16 +270,23 @@ function renderSelectors() {
   result.append(models);
   result.append(node('p', 'Choose a workload, then hardware and deployment scope. Workload names describe source benchmark profiles, not maximum runtime guarantees.'));
   const entries = modelEntries();
-  result.append(filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
+  const filters = node('div', null, 'configuration-filters');
+  filters.append(
+    filterOptions('workload', 'Workload', [['', 'All'], ['8k1k', '8k/1k'], ['agentic', 'Agentic workload']]),
+    filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'H200', 'H100'].map(value => [value, value])]),
+    filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
+    filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
   const family = state.filters.platform || '';
   const versions = family ? [...new Set(entries.filter(entry => dimension(entry, 'platform') === family).map(entry => entry.platform.version))].sort(compareVersions) : [];
-  result.append(filterOptions('version', 'Version', [['', 'All versions'], ...versions.map(value => [value, value])], !versions.length));
+  if (versions.length === 1) {
+    const version = node('div', null, 'version-metadata');
+    version.append(node('strong', 'Version'), node('span', versions[0]));
+    filters.append(version);
+  } else {
+    filters.append(filterOptions('version', 'Version', [['', 'All versions'], ...versions.map(value => [value, value])], !versions.length));
+  }
+  result.append(filters);
   if (family && !versions.length) result.append(node('p', 'No versions are available for this platform family and model.', 'platform-unavailable'));
-  result.append(filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'H200', 'H100'].map(value => [value, value])]));
-  const pair = node('div', null, 'filter-pair');
-  pair.append(filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
-    filterOptions('workload', 'Workload', [['', 'All'], ['8k1k', '8k/1k'], ['agentic', 'Agentic workload']]));
-  result.append(pair);
   const labels = [...new Set(entries.flatMap(entry => entry.custom_labels || []))].sort();
   if (labels.length) result.append(filterOptions('custom_label', 'Contributor labels', [['', 'All'], ...labels.map(value => [value, value])]));
   const matches = matchingEntries();
@@ -301,7 +308,7 @@ function renderSelectors() {
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
-        node('span', platformKey(entry), 'recipe-option__platform'), badges);
+        node('span', `${platformKey(entry)} · Engine: ${entry.engine.version || 'Unknown'}`, 'recipe-option__platform'), badges);
       if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       recipes.append(label);
     }

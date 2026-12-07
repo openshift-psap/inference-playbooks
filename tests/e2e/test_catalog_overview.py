@@ -18,7 +18,7 @@ def test_compact_header_and_layout_hooks(page, served, model):
     expect(meta).to_contain_text(f"Recipe maturity: {entry['maturity']}")
     expect(meta).to_contain_text(f"Engine: {entry['engine']['version'] or 'Unknown'} ({entry['engine']['source'] or 'unresolved'})")
     assert page.locator('.catalog-layout').get_attribute('style') is None
-    assert page.locator('.filter-pair > fieldset').evaluate_all('(els) => els.map(el => el.dataset.filter)') == ['scope', 'workload']
+    assert page.locator('.configuration-filters > fieldset').evaluate_all('(els) => els.map(el => el.dataset.filter)') == ['workload', 'gpu_model', 'scope', 'platform', 'version']
     expect(page.get_by_role('button', name='Quick start', exact=True)).to_be_visible()
 
 

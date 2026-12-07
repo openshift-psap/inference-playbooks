@@ -71,7 +71,11 @@ Platform is a separate always-visible family selector: All, vLLM,
 RHOAI / RHAII, and llm-d. Version uses dependent selection toggles indexed only from
 actual entries for the selected model and platform family, not the engine
 release index. It is disabled for All platforms or a family with no available
-versions. Changing family resets only the version criterion; other filters
+versions. A selected family with exactly one available version shows that exact
+version as metadata rather than a redundant radio group. This does not set an
+implicit version filter; multiple versions retain All versions and exact-version
+radios. Availability is model/family-wide, independent of other strict filters.
+Changing family resets only the version criterion; other filters
 remain strict. Family grouping is presentation only: original stack/version
 identities, artifacts, and evidence attribution are unchanged.
 Version toggles sort numerically by major/minor/patch, with numbered EA
@@ -79,8 +83,20 @@ releases before GA of the same release. Exact source labels remain distinct;
 opaque labels use a deterministic fallback. Display ordering is not evidence
 of engine compatibility. The read-only setup tab is titled Configuration.
 
-The catalog uses the available viewport width, with Scope and Workload grouped
-side by side on desktop. HF organization, recipe maturity, and engine provenance
+Model-choice cards have consistent bounded widths: 240px above the mobile
+breakpoint, 280px at viewport widths of 1440px and above, and the available
+single-column width at 600px or less. Names and IDs wrap without truncation;
+card height grows with content. Recipe cards retain their separate wrapping grid.
+
+The catalog uses the available viewport width, with Workload/GPU model/Scope in
+the first desktop filter row and Platform/Version in the second. At widths of
+1000px or less these groups stack in the same reading and native keyboard order.
+Recipe choices retain wrapping cards with workload, declared GPUs per replica,
+platform/engine, scope and maturity; contributor labels retain their
+declared-characteristics qualification.
+At 1678×909, Kimi K3's tabs and beginning of active content fit without scrolling;
+839×909 half-desktop and 390×844 mobile views wrap without horizontal overflow.
+HF organization, recipe maturity, and engine provenance
 are presented compactly without hiding validation attribution. Scope and
 maturity appear as text badges; declared maturity does not establish applicable
 benchmark evidence. Quick start is always visible: sourced steps are shown when

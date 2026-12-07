@@ -1,0 +1,56 @@
+"""Viewport acceptance and singleton version metadata for compact configuration."""
+import pytest
+from playwright.sync_api import expect
+
+
+@pytest.mark.parametrize('model,count', [('kimi-k3', 1), ('gemma-4', 3)])
+@pytest.mark.parametrize('width,height', [(1678, 909), (839, 909), (390, 844)])
+def test_configuration_geometry(page, served, model, count, width, height):
+    page.set_viewport_size({'width': width, 'height': height})
+    page.goto(f'{served[0]}?model={model}')
+    expect(page.locator('.recipe-option')).to_have_count(count)
+    page.evaluate('document.fonts.ready')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    fields = page.locator('.configuration-filters > fieldset')
+    boxes = fields.evaluate_all('els => els.map(el => el.getBoundingClientRect().toJSON())')
+    if width == 1678:
+        assert boxes[0]['top'] == boxes[1]['top'] == boxes[2]['top']
+        assert boxes[3]['top'] >= max(box['bottom'] for box in boxes[:3])
+        assert boxes[3]['top'] == boxes[4]['top']
+        assert page.locator('.tabs').bounding_box()['y'] + page.locator('.tabs').bounding_box()['height'] < height
+        # A meaningful beginning of active content, not just its border.
+        assert page.locator('.panel h2').first.bounding_box()['y'] + 40 < height
+    else:
+        assert all(right['top'] >= left['bottom'] for left, right in zip(boxes, boxes[1:]))
+    assert page.locator('.filter-option').evaluate_all('''els => els.every(el => {
+        const box = el.getBoundingClientRect();
+        return box.height >= 32 && box.width >= 32 && el.scrollWidth <= el.clientWidth;
+    })''')
+    assert page.locator('.recipe-option').evaluate_all('''els => els.every(el =>
+        el.scrollWidth <= el.clientWidth && [...el.children].every(child =>
+            child.scrollWidth <= child.clientWidth))''')
+
+
+def test_single_version_metadata_preserves_selection_and_navigation(page, served):
+    page.goto(f'{served[0]}?model=kimi-k3')
+    selected = page.locator('input[name="catalog-recipe"]:checked').input_value()
+    platform = page.get_by_role('radiogroup', name='Platform', exact=True)
+    platform.get_by_role('radio', name='vLLM', exact=True).check()
+    expect(page.get_by_role('radiogroup', name='Version', exact=True)).to_have_count(0)
+    entry = next(entry for entry in served[1]['entries'] if entry['id'] == selected)
+    expect(page.locator('.version-metadata')).to_have_text('Version' + entry['platform']['version'])
+    assert page.evaluate("state.filters.version") == ''
+    page.keyboard.press('Tab')
+    expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()
+    expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(selected)
+    scope = page.get_by_role('radiogroup', name='Scope', exact=True)
+    scope.get_by_role('radio', name='Single-node', exact=True).check()
+    expect(page.locator('.recipe-option')).to_have_count(0)
+    expect(page.locator('.version-metadata')).to_contain_text(entry['platform']['version'])
+    platform.get_by_role('radio', name='All', exact=True).check()
+    expect(page.get_by_role('radiogroup', name='Version', exact=True).get_by_role('radio')).to_be_disabled()
+    expect(scope.get_by_role('radio', name='Single-node', exact=True)).to_be_checked()
+    page.goto(f'{served[0]}?model=gemma-4')
+    page.go_back()
+    expect(page.locator('input[name="catalog-model"]:checked')).to_have_value('kimi-k3')
+    expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(selected)
