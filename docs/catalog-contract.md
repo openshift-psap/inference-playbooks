@@ -150,6 +150,39 @@ run/result content and metadata remain attached; all normalized
 metrics, units, statistics, zero/null values and unfamiliar fields are retained.
 No measurements are parsed from display prose or old catalog rows.
 
+Each entry's evidence item adds an `attribution` object without changing the
+recorded run/result or their raw bodies:
+
+- `run_id`, `tested_platform` (exact stack/version or null), `origin`
+  (`same-platform`, `other-platform`, `unknown`) and `origin_reason`.
+  Top-level run identity takes precedence; complete legacy `environment.platform`
+  is used when absent. Conflicting or incomplete identities fail closed.
+- `origin_entry_id` points to an existing current entry for the same model/recipe
+  and recorded platform, or is null. This is navigation, not historical proof.
+- `tested_engine` and `engine_relation` retain same/earlier/later engine
+  attribution, or `unknown` when versions cannot be compared.
+- `configuration` contains `state` (`proven`, `unproven`, `mismatch`) and `reason`.
+  Proof requires the same concrete checkpoint/workload/runtime gates and exact
+  snapshot equality used by badges, independently of maturity, engine/image
+  identity or which run wins the badge.
+- `run_source`, `result_source`, `tested_revision_source`,
+  `tested_manifest_source` and `source_note` preserve source distinctions.
+  A recorded Forge tested SHA links to that repository revision, never the build
+  SHA. Exact historical manifest paths are not established by current paths;
+  the manifest link remains null with an explicit limitation. Dirty previews
+  retain local run/result paths; recorded tested revision links remain historical.
+
+Before each run's numbers/charts, show “Measured on …”. Other-platform runs add
+“The selected platform, …, was not benchmarked by this run”, plus a panel-top
+notice. Unknown identities get an explicit qualification. These are recorded
+measurements, never “derived” or “expected” performance. Configuration caveats,
+manual/contributor qualifications, private pre-release status and recorded engine
+differences remain visible independently. Multiple runs are assessed separately;
+the badge-winning run does not determine another run's applicability.
+Workload filtering still requires exact recorded top-level platform identity.
+PR #44 owns adapting catalog/UI consumption to its future platform-local
+verification contract; this attribution addition does not alter evidence ingestion.
+
 Manual `local-aiperf` evidence is grouped as Agentic from its export-derived
 `workload.input_config.scenario: agentx`, with the same exact recorded platform
 matching as other evidence under workload filtering. The 1M recipe profile is
