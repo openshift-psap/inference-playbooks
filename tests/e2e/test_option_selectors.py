@@ -29,7 +29,7 @@ def test_fixed_groups_always_visible_on_single_recipe_models(page, served, model
     page.goto(f'{served[0]}?model={model}')
     for label, options in OPTIONS.items():
         expect(group(page, label)).to_be_visible()
-        assert group(page, label).locator('label span').all_text_contents() == options
+        assert group(page, label).locator('label > span:first-of-type').all_text_contents() == options
         for option in options:
             expect(group(page, label).get_by_role('radio', name=option, exact=True)).to_be_visible()
         expect(group(page, label).get_by_role('radio', name='All', exact=True)).to_be_checked()
@@ -85,14 +85,13 @@ def test_gpu_explicit_model_only_no_phantom_and_strict_recovery(page, served):
     synthetic(page, served)
     choose(page, 'GPU model', 'H200')
     assert recipe_values(page) == ['option-0', 'option-3']
-    choose(page, 'GPU model', 'B300')
-    expect(page.locator('.recipe-option')).to_have_count(0)
-    expect(page.locator('.banner')).to_contain_text('No recipes match')
-    assert page.evaluate('state.entryId') is None
+    expect(group(page, 'GPU model').get_by_role('radio', name='B300', exact=True)).to_be_disabled()
     assert_single_checked(page)
     choose(page, 'Scope', 'Multi-node')
     choose(page, 'GPU model', 'B200')
     expect(page.locator('.recipe-option')).to_have_count(0)
+    expect(page.locator('.banner')).to_contain_text('No recipes match')
+    assert page.evaluate('state.entryId') is None
     expect(group(page, 'Scope').get_by_role('radio', name='Multi-node', exact=True)).to_be_checked()
     choose(page, 'Scope', 'All')
     assert recipe_values(page) == ['option-2']
@@ -104,17 +103,22 @@ def test_gpu_explicit_model_only_no_phantom_and_strict_recovery(page, served):
 
 def test_keyboard_focus_restored_through_no_results_and_group_order(page, served):
     synthetic(page, served)
+    choose(page, 'Scope', 'Multi-node')
     page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='All', exact=True).focus()
     page.keyboard.press('Tab')
     expect(group(page, 'GPU model').get_by_role('radio', name='All', exact=True)).to_be_focused()
     page.keyboard.press('ArrowRight')
-    b300 = group(page, 'GPU model').get_by_role('radio', name='B300', exact=True)
-    expect(b300).to_be_checked()
-    expect(b300).to_be_focused()
-    expect(b300).to_have_attribute('data-focus-key', 'filter:gpu_model:B300')
+    b200 = group(page, 'GPU model').get_by_role('radio', name='B200', exact=True)
+    expect(b200).to_be_checked()
+    expect(b200).to_be_focused()
+    expect(b200).to_have_attribute('data-focus-key', 'filter:gpu_model:B200')
+    expect(page.locator('.recipe-option')).to_have_count(0)
     page.keyboard.press('ArrowLeft')
     expect(group(page, 'GPU model').get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.locator('.recipe-option')).to_have_count(2)
+    choose(page, 'Scope', 'All')
     expect(page.locator('.recipe-option')).to_have_count(4)
+    group(page, 'GPU model').get_by_role('radio', name='All', exact=True).focus()
     page.keyboard.press('Tab')
     expect(group(page, 'Scope').get_by_role('radio', name='All', exact=True)).to_be_focused()
     page.keyboard.press('ArrowRight')

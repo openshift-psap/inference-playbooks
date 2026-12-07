@@ -63,6 +63,7 @@ def test_long_recipe_text_and_strict_empty_filters_fit(page, served, width):
         entry['id'] = f'layout-recipe-{index}'
         entry['scope'] = scope
         entry['workload_profile'] = long_text + str(index)
+        entry['evidence'] = []
         entries.append(entry)
     payload['entries'] = entries
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
@@ -72,11 +73,11 @@ def test_long_recipe_text_and_strict_empty_filters_fit(page, served, width):
     expect(page.locator('.recipe-options')).to_contain_text(long_text)
     assert_contained(page)
     scope = page.get_by_role('radiogroup', name='Scope', exact=True)
-    gpu = page.get_by_role('radiogroup', name='GPU model', exact=True)
+    workload = page.get_by_role('radiogroup', name='Workload', exact=True)
     scope.get_by_role('radio', name='Single-node', exact=True).check()
-    gpu.get_by_role('radio', name='B300', exact=True).check()
+    workload.get_by_role('radio', name='8k/1k', exact=True).check()
     expect(page.locator('.recipe-option')).to_have_count(0)
     expect(scope.get_by_role('radio', name='Single-node', exact=True)).to_be_checked()
-    expect(gpu.get_by_role('radio', name='B300', exact=True)).to_be_checked()
+    expect(workload.get_by_role('radio', name='8k/1k', exact=True)).to_be_checked()
     expect(page.locator('.banner')).to_have_text('No recipes match this model and selection.')
     assert_contained(page)

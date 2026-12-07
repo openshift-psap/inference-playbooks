@@ -37,8 +37,12 @@ GPU model (All/B300/B200/H200/H100) are always-visible radio-button options.
 All includes every matching value; it does not select multiple recipe boxes.
 Agentic workload groups both the 128K and unlimited AgentX profiles. GPU
 matching uses the hardware profile's explicit accelerator model, not a path or
-grouping key. An option without matching recipes shows the empty state, rather
-than implying an available deployment.
+grouping key. GPUs without any recipe for the selected model remain visible but
+disabled, with an associated “No recipe available” explanation. Availability
+includes blocked entries and is independent of the selected recipe and all other
+filters; All stays enabled even for models without recipes. This describes recipe
+existence, not hardware compatibility or deployability. An enabled GPU can still
+produce an empty state when combined with other strict filters.
 
 Platform is a separate always-visible family selector: All, vLLM,
 RHOAI / RHAII, and llm-d. Version uses dependent selection toggles indexed only from

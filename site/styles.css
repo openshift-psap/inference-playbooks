@@ -506,6 +506,11 @@ code {
   cursor: not-allowed;
 }
 
+.filter-option-description {
+  color: #6A6E73;
+  font-size: 0.75rem;
+}
+
 .filter-options:disabled .filter-option {
   color: #8A8D90;
   background: #F5F5F5;

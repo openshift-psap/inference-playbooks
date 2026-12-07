@@ -133,15 +133,23 @@ function filterOptions(key, label, options, disabled = false) {
   group.append(node('legend', label));
   for (const [value, text] of options) {
     const selected = (state.filters[key] || '') === value;
-    const unavailable = key === 'platform' && value !== '' && !modelEntries().some(entry => dimension(entry, 'platform') === value);
+    const unavailable = ['platform', 'gpu_model'].includes(key) && value !== '' && !modelEntries().some(entry => dimension(entry, key) === value);
     const option = node('label', null, `filter-option${selected ? ' filter-option--selected' : ''}${unavailable ? ' filter-option--unavailable' : ''}`);
     const radio = node('input');
     radio.type = 'radio'; radio.name = `catalog-filter-${key}`; radio.value = value; radio.checked = selected;
     radio.disabled = unavailable;
-    if (unavailable) option.title = 'No recipes for this platform family and selected model.';
+    if (unavailable && key === 'platform') option.title = 'No recipes for this platform family and selected model.';
     radio.dataset.focusKey = `filter:${key}:${value}`;
     radio.addEventListener('change', () => { if (!radio.disabled && !group.disabled) selectFilter(key, radio.value); });
-    option.append(radio, node('span', text)); group.append(option);
+    option.append(radio, node('span', text));
+    if (unavailable && key === 'gpu_model') {
+      const description = node('span', 'No recipe available', 'filter-option-description');
+      description.id = `filter-${key}-${value}-description`;
+      radio.setAttribute('aria-label', text);
+      radio.setAttribute('aria-describedby', description.id);
+      option.append(description);
+    }
+    group.append(option);
   }
   return group;
 }
@@ -650,8 +658,8 @@ function render() {
   const focusKey = app.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
   function restoreFocus() {
     if (!focusKey) return;
-    const controls = [...app.querySelectorAll('[data-focus-key]')];
-    // A removed tab returns to Configure; a removed control returns to the selected recipe
+    const controls = [...app.querySelectorAll('[data-focus-key]')].filter(control => !control.matches(':disabled'));
+    // A removed tab returns to Configure; a removed or disabled control returns to the selected recipe
     // or the selected model radio. Do not steal focus on initial load or from outside the app.
     const target = controls.find(control => control.dataset.focusKey === focusKey)
       || (focusKey.startsWith('tab:') && controls.find(control => control.dataset.focusKey === 'tab:config'))

@@ -53,14 +53,18 @@ def test_disabled_label_click_inert_keyboard_skips_and_model_switch_updates(page
 
 
 def test_other_filters_no_results_do_not_disable_supported_platform(page, served):
+    payload = copy.deepcopy(served[1])
+    for entry in payload['entries']:
+        entry['scope'] = 'single-node'
+    page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.goto(f'{served[0]}?model=glm-5.2')
-    page.get_by_role('radiogroup', name='GPU model').get_by_role('radio', name='B300', exact=True).check()
+    page.get_by_role('radiogroup', name='Scope').get_by_role('radio', name='Multi-node', exact=True).check()
     expect(page.locator('.recipe-option')).to_have_count(0)
     expect(platform(page, 'vLLM')).to_be_enabled()
     expect(platform(page, 'RHOAI / RHAII')).to_be_enabled()
     platform(page, 'vLLM').check()
     expect(page.locator('.recipe-option')).to_have_count(0)
-    expect(page.get_by_role('radiogroup', name='GPU model').get_by_role('radio', name='B300', exact=True)).to_be_checked()
+    expect(page.get_by_role('radiogroup', name='Scope').get_by_role('radio', name='Multi-node', exact=True)).to_be_checked()
     expect(platform(page, 'vLLM')).to_be_enabled()
     expect(platform(page, 'RHOAI / RHAII')).to_be_enabled()
 
