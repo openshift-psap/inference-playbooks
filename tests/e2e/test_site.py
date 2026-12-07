@@ -82,7 +82,8 @@ def test_hostile_text_and_exact_copy_download(page, served, tmp_path):
     page.add_init_script("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => {window.copiedText = text;}}});")
     intercepted(page, served, payload, entry)
     expect(page.locator('.model-card')).to_contain_text('<img src=x')
-    assert page.locator('img').count() == 0
+    # Catalog text must not create images; the static navigation has a logo.
+    assert page.locator('#app img').count() == 0
     assert page.locator('a[href^="javascript:"]').count() == 0
     assert page.evaluate('window.PWNED') is None
     drawer = page.locator('.drawer').first
