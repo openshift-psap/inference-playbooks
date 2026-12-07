@@ -1,7 +1,7 @@
 # Use controller-managed LocalModelCache storage and paired-device allocation.
 - op: add
   path: /spec/template/containers/0/image
-  value: &image registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+  value: &image registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
 - op: add
   path: /spec/worker/containers/0/image
   value: *image

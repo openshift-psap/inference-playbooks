@@ -1,7 +1,7 @@
-image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
 image_usage: {kind: default, variant: cuda}
 engine:
   name: vllm
-  version: 0.31.0+rhaiv.5
-  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
-  source: https://github.com/neuralmagic/nm-vllm-ent/tree/v0.31.0%2Brhaiv.5
+  version: 0.31.0+rhaiv.8
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  source: https://github.com/neuralmagic/nm-vllm-ent/tree/v0.31.0%2Brhaiv.8
