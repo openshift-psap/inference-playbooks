@@ -12,7 +12,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools'))
-from catalog import build_catalog, build_identity, canonical, site_settings, validation_badge
+from catalog import build_catalog, build_identity, canonical, site_settings, validation_badge, evidence_attribution
 from render import render_recipe
 
 BUILD = {'source_sha': 'a' * 40, 'dirty': False}
@@ -299,6 +299,74 @@ def test_badges_preserve_cross_stack_attribution_and_earlier_engine():
     entry['engine']['version'] = '0.25.0'
     badge = validation_badge(entry, evidence)
     assert badge['state'] == 'earlier-engine' and badge['tested_engine'] == '0.24.0'
+
+
+@pytest.mark.parametrize('origin', ['same', 'stack', 'version', 'legacy', 'missing', 'conflicting', 'incomplete'])
+@pytest.mark.parametrize('proof', ['proven', 'unproven', 'mismatch'])
+def test_per_run_attribution_is_independent_and_preserves_evidence(origin, proof):
+    entry, evidence = synthetic_evidence()
+    item = evidence[0]
+    run = item['run']
+    platform = copy.deepcopy(entry['platform'])
+    if origin == 'stack':
+        platform['stack'] = 'other'
+    if origin == 'version':
+        platform['version'] = 'different'
+    run['platform'] = platform
+    run['environment']['platform'] = copy.deepcopy(platform)
+    if origin == 'legacy':
+        del run['platform']
+    elif origin == 'missing':
+        del run['platform']
+        del run['environment']['platform']
+    elif origin == 'conflicting':
+        run['environment']['platform']['version'] = 'conflict'
+    elif origin == 'incomplete':
+        run['platform'] = {'stack': platform['stack']}
+    if proof == 'unproven':
+        del run['environment']['catalog_compatibility']
+    elif proof == 'mismatch':
+        run['environment']['catalog_compatibility']['parallelism'] = {'tp': 999}
+    entry['maturity'] = 'contributed'
+    entry['validation'] = {'run_id': 'another-run'}
+    run['environment']['image_visibility'] = 'private'
+    run['forge'] = {'tested_revision': 'f' * 40}
+    item['source'] = {'path': 'results/run.yaml', 'url': None}
+    original = copy.deepcopy(item)
+    origin_id = json.dumps([entry['model_id'], entry['recipe_id'], platform['stack'], platform['version']], separators=(',', ':'))
+    result = evidence_attribution(entry, item, {origin_id})
+    expected = 'unknown' if origin in ('missing', 'conflicting', 'incomplete') else 'other-platform' if origin in ('stack', 'version') else 'same-platform'
+    assert result['origin'] == expected
+    assert result['configuration']['state'] == proof
+    if proof == 'unproven':
+        assert result['configuration']['reason'] == 'Configuration comparison metadata was not recorded for this run.'
+    assert result['origin_entry_id'] == (None if expected == 'unknown' else origin_id)
+    assert result['tested_manifest_source'] is None
+    assert result['tested_revision_source']['url'].endswith('/tree/' + 'f' * 40)
+    assert result['run_source']['url'] is None
+    assert 'image' not in json.dumps(result)
+    assert item == original
+    assert evidence_attribution(entry, item, set())['origin_entry_id'] is None
+    assert result['engine_relation'] == 'same-engine'
+    entry['engine']['version'] = '0.25.0'
+    assert evidence_attribution(entry, item, set())['engine_relation'] == 'earlier-engine'
+
+
+def test_catalog_projection_attribution_does_not_mutate_recorded_runs():
+    entries = catalog()['entries']
+    for entry in entries:
+        for item in entry['evidence']:
+            assert 'attribution' not in item['run']
+            assert item['run'] == yaml.safe_load(item['run_body'])
+            assert item['result'] == json.loads(item['result_body'])
+            assert item['attribution']['run_id'] == item['run']['run_id']
+            for other in entries:
+                if other is entry:
+                    continue
+                for peer in other['evidence']:
+                    if peer['run']['run_id'] == item['run']['run_id']:
+                        assert peer is not item
+                        assert peer['attribution'] is not item['attribution']
 
 
 @pytest.mark.parametrize('failure', ['unknown-engine', 'opaque-engine', 'config-mismatch', 'no-model-revision', 'no-digest', 'unvalidated'])

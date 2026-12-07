@@ -674,8 +674,42 @@ function harnessHeader(key, raw) {
 }
 
 function testedPlatform(run) {
-  const platform = run.platform || run.environment?.platform;
-  return platform ? `${platform.stack} ${platform.version}` : null;
+  const primary = run.platform, legacy = run.environment?.platform;
+  const complete = platform => platform?.stack && platform?.version;
+  if (primary && legacy && (!complete(primary) || !complete(legacy) || primary.stack !== legacy.stack || primary.version !== legacy.version)) return null;
+  const platform = primary || legacy;
+  return complete(platform) ? `${platform.stack} ${platform.version}` : null;
+}
+function renderAttribution(item, entry) {
+  const block = node('div', null, 'evidence-attribution');
+  const attribution = item.attribution;
+  const platform = attribution?.tested_platform;
+  const label = platform ? `${platform.stack} ${platform.version}` : testedPlatform(item.run);
+  const origin = attribution?.origin || 'unknown';
+  let text = origin === 'unknown'
+    ? `Tested platform unknown or conflicting; these numbers cannot be attributed to the selected configuration. ${attribution?.origin_reason || ''}`
+    : `Measured on ${label}.`;
+  if (origin === 'other-platform') text += ` The selected platform, ${entry.platform.stack} ${entry.platform.version}, was not benchmarked by this run.`;
+  block.append(node('p', text));
+  const config = attribution?.configuration;
+  if (config?.state !== 'proven') block.append(node('p', config?.reason || 'Equivalence to the selected current configuration has not been established.'));
+  if (item.run.evidence_source === 'contributor-forge') block.append(node('p', 'Contributor-controlled evidence, not independent validation.'));
+  const testedEngine = attribution?.tested_engine || item.run.environment?.vllm_version;
+  if (testedEngine && attribution?.engine_relation !== 'same-engine') {
+    const prefix = attribution?.engine_relation === 'earlier-engine' ? 'Measured on earlier engine' : 'Recorded engine';
+    block.append(node('p', `${prefix}: vLLM ${testedEngine}; selected engine: ${entry.engine?.version || 'unknown'}.`));
+  }
+  block.append(sourceLink(attribution?.run_source || item.source, 'Run source'), node('span', ' · '),
+    sourceLink(attribution?.result_source || item.result_source, 'Result source'));
+  if (attribution?.tested_revision_source) block.append(node('span', ' · '), sourceLink(attribution.tested_revision_source, 'Tested recipe revision'));
+  block.append(node('p', attribution?.source_note || 'Exact tested manifest link is unavailable.'));
+  if (attribution?.origin_entry_id) {
+    const link = node('a', 'Browse originating platform (current configuration)');
+    const query = new URLSearchParams({model: entry.model_id, entry: attribution.origin_entry_id});
+    link.href = `?${query}`;
+    block.append(link);
+  }
+  return block;
 }
 function testedImage(run) {
   if (run.environment?.image_visibility === 'private') return 'Withheld (private pre-release image)';
@@ -684,7 +718,7 @@ function testedImage(run) {
 function renderManualEvidence(item, entry) {
   const fragment = document.createDocumentFragment();
   let qualification = 'Manually collected AIPerf — contributor-controlled evidence, not independent validation. Full-sweep describes declared concurrency coverage only.';
-  if (entry.validation.run_id !== item.run.run_id) qualification += ' Historical evidence; equivalence to the selected serving configuration has not been established.';
+  if (!item.attribution) qualification += ' Historical evidence; equivalence to the selected serving configuration has not been established.';
   fragment.append(node('p', qualification, 'evidence-qualification'));
   if (item.run.environment?.qualification) fragment.append(node('p', item.run.environment.qualification, 'evidence-qualification'));
   const datasets = item.run.workload?.input_config?.datasets || [];
@@ -731,7 +765,7 @@ function renderEvidenceDetail(item, entry) {
     ['Hardware profile', item.run.hardware_profile], ['Profile revision when tested', item.run.hardware_profile_revision],
     ['Scope', item.run.deployment_scope]
   ]));
-  if (entry.validation.run_id !== item.run.run_id) details.append(node('p', 'Historical evidence for this recipe; equivalence to the selected serving configuration has not been established.'));
+  if (item.attribution?.configuration.state !== 'proven') details.append(node('p', item.attribution?.configuration.reason || 'Historical evidence for this recipe; equivalence to the selected serving configuration has not been established.'));
   details.append(table(['Metric', 'Value / explicit units and statistics'], Object.entries(item.result.metrics)));
   if (item.run.command) details.append(drawer('benchmark-command.sh', item.run.command));
   details.append(drawer('run.yaml', item.run_body), drawer('result.json', item.result_body));
@@ -745,6 +779,9 @@ function renderBenchmark(entry) {
   if (!entry.evidence.length) { panel.append(node('div', 'No committed benchmark evidence for this recipe', 'banner')); return panel; }
   const evidence = entry.evidence.filter(item => !state.filters.workload || evidenceWorkloads(item, entry).includes(state.filters.workload));
   if (!evidence.length) { panel.append(node('div', 'No benchmark evidence identified for this workload and platform', 'banner')); return panel; }
+  if (evidence.some(item => item.attribution?.origin === 'other-platform')) {
+    panel.append(node('div', 'Includes measurements from another platform. Each run below identifies the platform actually benchmarked.', 'banner companion-notice'));
+  }
 
   // Group evidence by harness
   const groups = new Map();
@@ -761,6 +798,7 @@ function renderBenchmark(entry) {
     // Distinct runs/workloads are not points on one performance curve.
     for (const item of items) {
       const runSection = node('section', null, 'benchmark-run');
+      runSection.append(renderAttribution(item, entry));
       if (item.run.evidence_source === 'local-aiperf') runSection.append(renderManualEvidence(item, entry));
       if (item.run.environment?.image_visibility === 'private') {
         runSection.append(node('p', 'Results collected using a private pre-release image. Image identity is withheld.', 'evidence-qualification'));
