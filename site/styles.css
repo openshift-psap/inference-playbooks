@@ -184,14 +184,17 @@ code {
   color: #fff;
   display: flex;
   align-items: center;
-  padding: 0 24px;
-  height: 56px;
-  gap: 32px;
+  padding: 12px 24px;
+  min-height: 56px;
+  flex-wrap: wrap;
+  gap: 12px 32px;
   flex-shrink: 0;
 }
 
 .nav__links {
   display: flex;
+  flex-wrap: wrap;
+  min-height: 32px;
   gap: 24px;
   align-self: stretch;
 }
@@ -208,6 +211,11 @@ code {
 
 .nav__link--active {
   border-bottom-color: #EE0000;
+}
+
+.nav__link:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
 }
 
 /* Breadcrumb */
@@ -962,7 +970,7 @@ code {
 
   .nav {
     gap: 12px;
-    padding: 0 16px;
+    padding: 12px 16px;
   }
 
   .nav__links,
@@ -971,6 +979,7 @@ code {
   }
 
   .nav__links {
+    flex-basis: 100%;
     gap: 12px;
   }
 
