@@ -59,7 +59,8 @@ def test_all_union_family_reset_preserves_scope(page, served):
     choose(page, 'Scope', 'Multi-node')
     expect(page.locator('.recipe-option')).to_have_count(0)
     choose(page, 'Platform', 'RHOAI / RHAII')
-    expect(group(page, 'Version').get_by_role('radio', name='All versions')).to_be_checked()
+    expect(group(page, 'Version')).to_have_count(0)
+    expect(page.locator('.version-metadata')).to_have_text('Version3.6')
     expect(group(page, 'Scope').get_by_role('radio', name='Multi-node')).to_be_checked()
     expect(page.locator('.recipe-option')).to_have_count(1)
     choose(page, 'Scope', 'All')
@@ -73,7 +74,7 @@ def test_native_keyboard_focus_and_disabled_group_skip(page, served):
     synthetic(page, served)
     group(page, 'Platform').get_by_role('radio', name='All', exact=True).focus()
     page.keyboard.press('Tab')
-    expect(group(page, 'GPU model').get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()
     choose(page, 'Platform', 'vLLM')
     page.keyboard.press('Tab')
     expect(group(page, 'Version').get_by_role('radio', name='All versions')).to_be_focused()
@@ -83,7 +84,7 @@ def test_native_keyboard_focus_and_disabled_group_skip(page, served):
     page.keyboard.press('ArrowRight')
     expect(group(page, 'Version').get_by_role('radio', name='0.10', exact=True)).to_be_focused()
     page.keyboard.press('Tab')
-    expect(group(page, 'GPU model').get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()
 
 
 def test_no_versions_safe_disabled_and_model_reset(page, served):

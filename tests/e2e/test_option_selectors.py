@@ -104,7 +104,7 @@ def test_gpu_explicit_model_only_no_phantom_and_strict_recovery(page, served):
 def test_keyboard_focus_restored_through_no_results_and_group_order(page, served):
     synthetic(page, served)
     choose(page, 'Scope', 'Multi-node')
-    page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='All', exact=True).focus()
+    page.get_by_role('radiogroup', name='Workload', exact=True).get_by_role('radio', name='All', exact=True).focus()
     page.keyboard.press('Tab')
     expect(group(page, 'GPU model').get_by_role('radio', name='All', exact=True)).to_be_focused()
     page.keyboard.press('ArrowRight')
@@ -124,7 +124,8 @@ def test_keyboard_focus_restored_through_no_results_and_group_order(page, served
     page.keyboard.press('ArrowRight')
     expect(group(page, 'Scope').get_by_role('radio', name='Single-node', exact=True)).to_be_focused()
     page.keyboard.press('Tab')
-    expect(group(page, 'Workload').get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(group(page, 'Platform').get_by_role('radio', name='All', exact=True)).to_be_focused()
+    group(page, 'Workload').get_by_role('radio', name='All', exact=True).focus()
     page.keyboard.press('ArrowRight')
     expect(group(page, 'Workload').get_by_role('radio', name='8k/1k', exact=True)).to_be_checked()
     expect(group(page, 'Workload').get_by_role('radio', name='8k/1k', exact=True)).to_be_focused()
