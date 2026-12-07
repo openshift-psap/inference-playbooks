@@ -1,4 +1,4 @@
-// AI Hub Model Overview — v4 recipe catalog renderer.
+// Inference Playbooks — v4 recipe catalog renderer.
 // Retains the contributor shell, fonts, styles, selectors, tabs and drawers.
 // Contributor prose is text, never executable HTML. Preview requires HTTP.
 let CATALOG = null;
@@ -872,7 +872,7 @@ function render() {
   if (!CATALOG.models.length) { app.append(node('div', 'No models are available.', 'banner')); restoreFocus(); return; }
   const model = currentModel(), entry = currentView();
   const layout = node('div', null, 'catalog-layout');
-  layout.append(node('div', `AI Hub / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
+  layout.append(node('div', `Inference Playbooks / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
   if (!entry) layout.append(node('div', 'No recipes match this model and selection.', 'banner'));
   else if (entry.blocked) {
     const blocked = node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending');

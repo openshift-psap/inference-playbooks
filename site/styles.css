@@ -191,6 +191,22 @@ code {
   flex-shrink: 0;
 }
 
+.nav__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  text-decoration: none;
+  font-size: 16px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.nav__brand img {
+  display: block;
+  flex-shrink: 0;
+}
+
 .nav__links {
   display: flex;
   flex-wrap: wrap;
@@ -214,6 +230,7 @@ code {
 }
 
 .nav__github {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -228,6 +245,7 @@ code {
   background: #3C3F42;
 }
 
+.nav__brand:focus-visible,
 .nav__link:focus-visible,
 .nav__github:focus-visible {
   outline: 2px solid #fff;
@@ -1071,7 +1089,6 @@ code {
   }
 
   .nav__links {
-    flex-basis: 100%;
     gap: 12px;
   }
 
