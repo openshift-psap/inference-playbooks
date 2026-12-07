@@ -67,6 +67,22 @@ class RecipeV4SchemaTests(unittest.TestCase):
 
     # --- v4 basic validation ---
 
+    def test_custom_labels_valid(self):
+        for labels in ([], ['kv-cache-maximized'], ['a', '0', 'a' * 48],
+                       [f'label-{i}' for i in range(12)],
+                       ['latency', 'throughput', 'balanced']):
+            with self.subTest(labels=labels):
+                self.assertFalse(self.errors_for({**self.v4_recipe, 'custom_labels': labels}))
+
+    def test_custom_labels_invalid(self):
+        for labels in (None, 'label', {}, [None], [1], [''], ['a' * 49],
+                       ['Upper'], ['under_score'], [' white'], ['white '],
+                       ['a\n'], ['-a'], ['a-'], ['a--b'], ['café'],
+                       ['same', 'same'], ['throughput-oriented'], ['latency-oriented'],
+                       [f'label-{i}' for i in range(13)]):
+            with self.subTest(labels=labels):
+                self.assertTrue(self.errors_for({**self.v4_recipe, 'custom_labels': labels}))
+
     def test_v4_recipe_with_serving_validates(self):
         errors = self.errors_for(self.v4_recipe)
         self.assertFalse(errors, [e.message for e in errors])

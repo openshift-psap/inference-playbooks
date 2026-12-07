@@ -1,16 +1,18 @@
-"""The retained search shell must not imply a working search feature."""
+"""The real catalog gate preserves ordinary model selection."""
 from playwright.sync_api import expect
 
 
-def test_search_unavailable_and_model_selection_still_works(page, served):
+def test_search_gate_and_model_selection_still_work(page, served):
     url, payload = served
     page.goto(url)
 
-    search = page.get_by_role('textbox', name='AI Hub search unavailable', exact=True)
-    expect(search).to_be_visible()
-    expect(search).to_be_disabled()
-    expect(search).to_have_attribute('placeholder', 'Search unavailable')
-    expect(search).to_have_attribute('title', 'AI Hub search is not available')
+    expect(page.locator('#app')).not_to_be_empty()
+    search = page.get_by_role('searchbox')
+    if len({item['id'] for item in payload['models']}) < 10:
+        expect(search).to_have_count(0)
+    else:
+        expect(search).to_be_enabled()
+    expect(page.locator('body')).not_to_contain_text('Search unavailable')
 
     model = page.locator('input[name="catalog-model"]:checked')
     expect(model).to_be_enabled()

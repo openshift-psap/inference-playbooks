@@ -1,5 +1,6 @@
 """Compact metadata and honest always-available quickstart notes."""
 import copy
+from urllib.parse import urlencode
 
 import pytest
 from playwright.sync_api import expect
@@ -18,7 +19,7 @@ def test_compact_header_and_layout_hooks(page, served, model):
     expect(meta).to_contain_text(f"Recipe maturity: {entry['maturity']}")
     expect(meta).to_contain_text(f"Engine: {entry['engine']['version'] or 'Unknown'} ({entry['engine']['source'] or 'unresolved'})")
     assert page.locator('.catalog-layout').get_attribute('style') is None
-    assert page.locator('.filter-pair > fieldset').evaluate_all('(els) => els.map(el => el.dataset.filter)') == ['scope', 'workload']
+    assert page.locator('.configuration-filters > fieldset').evaluate_all('(els) => els.map(el => el.dataset.filter)') == ['workload', 'gpu_model', 'scope', 'platform', 'version']
     expect(page.get_by_role('button', name='Quick start', exact=True)).to_be_visible()
 
 
@@ -54,7 +55,7 @@ def test_hf_organization_comes_from_canonical_model_id_not_brand_or_quantizer(pa
         if entry['model_id'] == model['id']:
             entry['serving']['model'] = 'Quantizer/quantized-checkpoint'
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
-    page.goto(served[0])
+    page.goto(served[0] + '?' + urlencode({'model': model['id']}))
     meta = page.locator('.model-meta')
     expect(meta).to_contain_text(f'HF organization: {organization}')
     expect(meta).not_to_contain_text('Manually branded provider')
@@ -120,7 +121,7 @@ def test_walkthrough_has_copyable_commands_and_expected_results(page, served):
     entry['notes'] = {'quickstart': steps}
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.add_init_script("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => {window.copiedText = text;}}});")
-    page.goto(served[0])
+    page.goto(served[0] + '?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
     page.get_by_role('button', name='Quick start', exact=True).click()
     panel = page.locator('.panel')
     expect(panel).to_contain_text('this page does not execute them')
@@ -148,7 +149,7 @@ def test_quickstart_commands_are_text_not_executable_html(page, served):
     command = '<img src=x onerror="window.executed=true">'
     entry['notes'] = {'quickstart': [{'step': 'Inspect safely', 'commands': command, 'expected': '<script>window.executed=true</script>'}]}
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
-    page.goto(served[0])
+    page.goto(served[0] + '?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
     page.get_by_role('button', name='Quick start', exact=True).click()
     expect(page.locator('.panel pre')).to_have_text(command)
     expect(page.locator('.quickstart-expected')).to_contain_text('<script>window.executed=true</script>')

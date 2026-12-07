@@ -12,7 +12,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools'))
-from catalog import build_catalog, build_identity, canonical, validation_badge
+from catalog import build_catalog, build_identity, canonical, site_settings, validation_badge, evidence_attribution
 from render import render_recipe
 
 BUILD = {'source_sha': 'a' * 40, 'dirty': False}
@@ -30,6 +30,63 @@ def repo(tmp_path):
 
 def catalog(repo=REPO):
     return build_catalog(repo, BUILD)
+
+
+def write_settings(repo, settings):
+    (repo / 'site').mkdir(exist_ok=True)
+    (repo / 'site/settings.yaml').write_text(yaml.safe_dump(settings))
+
+
+@pytest.mark.parametrize('settings', [
+    None, [], {'unknown': {}}, {'featured': None}, {'featured': []},
+    {'featured': {}}, {'featured': {'model_id': 'm', 'stack': 's'}},
+    {'featured': {'model_id': 'm', 'stack': 's', 'version': 3.6}},
+    {'featured': {'model_id': 'm', 'stack': '', 'version': 'v'}},
+    {'featured': {'model_id': 'm', 'stack': 's', 'version': 'v', 'recipe_id': None}},
+    {'featured': {'model_id': 'm', 'stack': 's', 'version': 'v', 'typo': 'r'}},
+])
+def test_malformed_site_settings_fail(tmp_path, settings):
+    write_settings(tmp_path, settings)
+    with pytest.raises(ValueError, match='site/settings.yaml'):
+        site_settings(tmp_path)
+
+
+def test_duplicate_site_setting_rejected(tmp_path):
+    write_settings(tmp_path, {})
+    (tmp_path / 'site/settings.yaml').write_text('featured: {}\nfeatured: {}\n')
+    with pytest.raises(ValueError, match='site/settings.yaml'):
+        site_settings(tmp_path)
+
+
+def test_featured_catalog_preserves_entries_and_omission(repo, capsys):
+    original = catalog(repo)
+    assert 'featured' not in original
+    write_settings(repo, {})
+    assert catalog(repo) == original
+    entry = next(entry for entry in original['entries'] if not entry['blocked'])
+    featured = {'model_id': entry['model_id'], **entry['platform']}
+    for exact in (featured, {**featured, 'recipe_id': entry['recipe_id']}):
+        write_settings(repo, {'featured': exact})
+        assert catalog(repo) == {**original, 'featured': exact}
+        assert 'featured target unavailable' not in capsys.readouterr().err
+    for missing in ('model_id', 'stack', 'version', 'recipe_id'):
+        target = {**featured, missing: 'missing'}
+        write_settings(repo, {'featured': target})
+        assert catalog(repo) == {**original, 'featured': target}
+        assert 'featured target unavailable' in capsys.readouterr().err
+
+
+def test_blocked_featured_warns(repo, capsys):
+    path = gemma_path(repo)
+    recipe = yaml.safe_load(path.read_text())
+    recipe['platforms'][0].update(blocked=True, reason='Synthetic blocked target')
+    path.write_text(yaml.safe_dump(recipe))
+    original = catalog(repo)
+    entry = next(entry for entry in original['entries'] if entry['blocked'])
+    featured = {'model_id': entry['model_id'], **entry['platform'], 'recipe_id': entry['recipe_id']}
+    write_settings(repo, {'featured': featured})
+    assert catalog(repo)['featured'] == featured
+    assert 'featured target unavailable' in capsys.readouterr().err
 
 
 def gemma_path(repo):
@@ -64,6 +121,7 @@ def test_current_entries_follow_repository_inputs():
         assert [evidence['source']['path'] for evidence in entry['evidence']] == expected
         assert entry['maturity'] == recipe['maturity']
         assert entry['quantization'] == recipe.get('quantization')
+        assert entry['custom_labels'] == recipe.get('custom_labels', [])
         if recipe['maturity'] not in ('validated', 'production'):
             assert entry['validation']['state'] == 'none'
     assert len({entry['id'] for entry in result['entries']}) == len(result['entries'])
@@ -132,6 +190,40 @@ def test_platform_versions_and_colliding_filter_dimensions(repo):
     assert len(entries) == 2
     assert len({entry['id'] for entry in entries}) == 2
     assert len({entry['hardware']['accelerator_key'] for entry in entries}) == 1
+
+
+def test_custom_labels_round_trip_preserves_deployment_and_evidence(repo):
+    path, recipe = clone_recipe(repo, 'synthetic-labels')
+    recipe['platforms'].append({**recipe['platforms'][0], 'version': 'v0.25.0',
+                                'blocked': True, 'reason': 'Synthetic blocker'})
+    path.write_text(yaml.safe_dump(recipe))
+    render_recipe(repo, path)
+    before = catalog(repo)
+    recipe['custom_labels'] = ['kv-cache-maximized', 'latency']
+    path.write_text(yaml.safe_dump(recipe))
+    source = path.read_bytes()
+    render_recipe(repo, path)
+    assert path.read_bytes() == source
+    after = catalog(repo)
+    assert canonical(after) == canonical(catalog(repo))
+    labeled = [entry for entry in after['entries'] if entry['recipe_id'] == recipe['recipe_id']]
+    assert len(labeled) == 2 and any(entry['blocked'] for entry in labeled)
+    assert all(entry['custom_labels'] == recipe['custom_labels'] for entry in labeled)
+    # Every other catalog value, including artifact bytes and compatibility,
+    # maturity and evidence badges, must remain identical.
+    for entry in after['entries']:
+        entry['custom_labels'] = []
+    assert after == before
+
+
+@pytest.mark.parametrize('labels', [None, ['duplicate', 'duplicate'], ['latency-oriented'], ['Invalid']])
+def test_invalid_custom_labels_fail_catalog(repo, labels):
+    path = gemma_path(repo)
+    recipe = yaml.safe_load(path.read_text())
+    recipe['custom_labels'] = labels
+    path.write_text(yaml.safe_dump(recipe))
+    with pytest.raises(ValueError):
+        catalog(repo)
 
 
 def test_profile_identity_is_not_erased_by_accelerator_group(repo):
@@ -207,6 +299,74 @@ def test_badges_preserve_cross_stack_attribution_and_earlier_engine():
     entry['engine']['version'] = '0.25.0'
     badge = validation_badge(entry, evidence)
     assert badge['state'] == 'earlier-engine' and badge['tested_engine'] == '0.24.0'
+
+
+@pytest.mark.parametrize('origin', ['same', 'stack', 'version', 'legacy', 'missing', 'conflicting', 'incomplete'])
+@pytest.mark.parametrize('proof', ['proven', 'unproven', 'mismatch'])
+def test_per_run_attribution_is_independent_and_preserves_evidence(origin, proof):
+    entry, evidence = synthetic_evidence()
+    item = evidence[0]
+    run = item['run']
+    platform = copy.deepcopy(entry['platform'])
+    if origin == 'stack':
+        platform['stack'] = 'other'
+    if origin == 'version':
+        platform['version'] = 'different'
+    run['platform'] = platform
+    run['environment']['platform'] = copy.deepcopy(platform)
+    if origin == 'legacy':
+        del run['platform']
+    elif origin == 'missing':
+        del run['platform']
+        del run['environment']['platform']
+    elif origin == 'conflicting':
+        run['environment']['platform']['version'] = 'conflict'
+    elif origin == 'incomplete':
+        run['platform'] = {'stack': platform['stack']}
+    if proof == 'unproven':
+        del run['environment']['catalog_compatibility']
+    elif proof == 'mismatch':
+        run['environment']['catalog_compatibility']['parallelism'] = {'tp': 999}
+    entry['maturity'] = 'contributed'
+    entry['validation'] = {'run_id': 'another-run'}
+    run['environment']['image_visibility'] = 'private'
+    run['forge'] = {'tested_revision': 'f' * 40}
+    item['source'] = {'path': 'results/run.yaml', 'url': None}
+    original = copy.deepcopy(item)
+    origin_id = json.dumps([entry['model_id'], entry['recipe_id'], platform['stack'], platform['version']], separators=(',', ':'))
+    result = evidence_attribution(entry, item, {origin_id})
+    expected = 'unknown' if origin in ('missing', 'conflicting', 'incomplete') else 'other-platform' if origin in ('stack', 'version') else 'same-platform'
+    assert result['origin'] == expected
+    assert result['configuration']['state'] == proof
+    if proof == 'unproven':
+        assert result['configuration']['reason'] == 'Configuration comparison metadata was not recorded for this run.'
+    assert result['origin_entry_id'] == (None if expected == 'unknown' else origin_id)
+    assert result['tested_manifest_source'] is None
+    assert result['tested_revision_source']['url'].endswith('/tree/' + 'f' * 40)
+    assert result['run_source']['url'] is None
+    assert 'image' not in json.dumps(result)
+    assert item == original
+    assert evidence_attribution(entry, item, set())['origin_entry_id'] is None
+    assert result['engine_relation'] == 'same-engine'
+    entry['engine']['version'] = '0.25.0'
+    assert evidence_attribution(entry, item, set())['engine_relation'] == 'earlier-engine'
+
+
+def test_catalog_projection_attribution_does_not_mutate_recorded_runs():
+    entries = catalog()['entries']
+    for entry in entries:
+        for item in entry['evidence']:
+            assert 'attribution' not in item['run']
+            assert item['run'] == yaml.safe_load(item['run_body'])
+            assert item['result'] == json.loads(item['result_body'])
+            assert item['attribution']['run_id'] == item['run']['run_id']
+            for other in entries:
+                if other is entry:
+                    continue
+                for peer in other['evidence']:
+                    if peer['run']['run_id'] == item['run']['run_id']:
+                        assert peer is not item
+                        assert peer['attribution'] is not item['attribution']
 
 
 @pytest.mark.parametrize('failure', ['unknown-engine', 'opaque-engine', 'config-mismatch', 'no-model-revision', 'no-digest', 'unvalidated'])

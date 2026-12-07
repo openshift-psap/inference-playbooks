@@ -94,7 +94,7 @@ def test_native_keyboard_navigation_restores_focus(page, served):
         expect(page.get_by_role('radio', name=name, exact=True)).to_be_focused()
         expect(page.locator('input[name="catalog-model"]:checked')).to_have_count(1)
     page.keyboard.press('Tab')
-    expect(page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.get_by_role('radiogroup', name='Workload', exact=True).get_by_role('radio', name='All', exact=True)).to_be_focused()
 
 
 def test_removed_selector_focus_falls_back_to_selected_radio(page, served):

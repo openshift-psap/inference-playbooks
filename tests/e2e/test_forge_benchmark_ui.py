@@ -170,3 +170,47 @@ def test_manual_unknown_cap_and_full_sweep_do_not_imply_validation(benchmark_pag
     expect(benchmark_page.get_by_text('Not recorded', exact=False).first).to_be_visible()
     expect(benchmark_page.locator('.evidence-qualification').first).to_contain_text('coverage')
     expect(benchmark_page.locator('.status-badge--verified')).to_have_count(0)
+
+
+def test_mixed_origins_qualified_before_numbers_and_filter_transitions(benchmark_page):
+    page = benchmark_page
+    entry = manual_entry()
+    entry['engine'] = {'version': '0.34.0'}
+    entry['evidence'] = []
+    source = {'url': 'https://github.com/example/repo/blob/' + 'a' * 40 + '/run.yaml'}
+    for origin in ('same-platform', 'other-platform', 'unknown'):
+        platform = entry['platform'] if origin == 'same-platform' else {'stack': 'rhoai', 'version': '3.5'}
+        entry['evidence'].append({
+            'run': {'run_id': origin, 'harness': 'aiperf', 'platform': platform,
+                    'environment': {'vllm_version': '0.24.0', 'image_visibility': 'private'},
+                    'workload': {'expectations': {'workloads': [{'harness': 'aiperf', 'key': 'aiperf-agentx-128k'}]}}},
+            'attribution': {
+                'origin': origin, 'tested_platform': platform if origin != 'unknown' else None,
+                'configuration': {'state': 'mismatch' if origin == 'same-platform' else 'unproven',
+                                  'reason': 'Configuration differs.' if origin == 'same-platform' else 'Configuration equivalence unproven.'},
+                'origin_entry_id': 'origin-current' if origin == 'other-platform' else None,
+                'run_source': source, 'result_source': source,
+                'tested_revision_source': {'url': 'https://github.com/example/repo/tree/' + 'b' * 40},
+                'source_note': 'Exact tested manifest link is unavailable.'},
+            'result': {'metrics': {}, 'completeness': 'smoke', 'sweep': [{'concurrency': 1, 'output_tok_s': 42}]}})
+    page.evaluate('entry => {window.testEntry = entry; state.filters = {}; document.getElementById("app").replaceChildren(renderBenchmark(entry));}', entry)
+    expect(page.locator('.companion-notice')).to_be_visible()
+    blocks = page.locator('.evidence-attribution')
+    expect(blocks.nth(0)).to_contain_text('Measured on vllm')
+    expect(blocks.nth(0)).to_contain_text('Configuration differs.')
+    expect(blocks.nth(0)).not_to_contain_text('was not benchmarked')
+    expect(blocks.nth(1)).to_contain_text('Measured on rhoai 3.5.')
+    expect(blocks.nth(1)).to_contain_text('was not benchmarked by this run')
+    expect(blocks.nth(2)).to_contain_text('unknown or conflicting')
+    assert page.locator('.benchmark-run').evaluate_all("""runs => runs.every(run =>
+        !!(run.querySelector('.evidence-attribution').compareDocumentPosition(run.querySelector('.stat-card')) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && !run.querySelector('details').open)""")
+    expect(page.locator('.benchmark-run > .evidence-qualification')).to_have_count(3)
+    expect(blocks.nth(1).get_by_role('link', name='Tested recipe revision')).to_have_attribute('href', 'https://github.com/example/repo/tree/' + 'b' * 40)
+    expect(blocks.nth(1).get_by_role('link', name='Browse originating platform (current configuration)')).to_have_attribute('href', '?model=synthetic&entry=origin-current')
+    assert 'derived' not in page.locator('#app').inner_text().lower()
+    page.evaluate('state.filters = {workload: "agentic"}; document.getElementById("app").replaceChildren(renderBenchmark(testEntry))')
+    expect(page.locator('.benchmark-run')).to_have_count(1)
+    expect(page.locator('.companion-notice')).to_have_count(0)
+    page.evaluate('state.filters = {}; document.getElementById("app").replaceChildren(renderBenchmark(testEntry))')
+    expect(page.locator('.benchmark-run')).to_have_count(3)

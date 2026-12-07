@@ -1,5 +1,6 @@
 """Platform family presentation and versions use only actual model entries."""
 import copy
+from urllib.parse import urlencode
 
 from playwright.sync_api import expect
 
@@ -33,7 +34,7 @@ def synthetic(page, served):
     other['platform'] = {'stack': 'vllm', 'version': 'v0.22.0'}
     payload['entries'].append(other)
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
-    page.goto(served[0])
+    page.goto(served[0] + '?' + urlencode({'model': payload['models'][0]['id']}))
     expect(platform(page, 'All')).to_be_checked()
     return payload
 
@@ -61,7 +62,8 @@ def test_fixed_families_all_union_and_actual_model_versions(page, served):
     expect(platform(page, 'All')).to_be_checked()
     expect(versions(page).get_by_role('radio', name='All versions', exact=True)).to_be_disabled()
     platform(page, 'vLLM').check()
-    assert option_values(page) == ['', payload['entries'][-1]['platform']['version']]
+    expect(versions(page)).to_have_count(0)
+    expect(page.locator('.version-metadata')).to_have_text('Version' + payload['entries'][-1]['platform']['version'])
 
 
 def test_unavailable_family_honest_and_keyboard_recovery(page, served):
@@ -106,6 +108,10 @@ def test_focus_order_and_native_platform_navigation(page, served):
     synthetic(page, served)
     page.locator('input[name="catalog-model"]:checked').focus()
     page.keyboard.press('Tab')
+    expect(page.get_by_role('radiogroup', name='Workload', exact=True).locator('input:checked')).to_be_focused()
+    page.keyboard.press('Tab')
+    page.keyboard.press('Tab')
+    page.keyboard.press('Tab')
     expect(platform(page, 'All')).to_be_focused()
     page.keyboard.press('ArrowRight')
     expect(platform(page, 'vLLM')).to_be_checked()
@@ -116,4 +122,4 @@ def test_focus_order_and_native_platform_navigation(page, served):
     expect(versions(page).get_by_role('radio', name='v0.23.1', exact=True)).to_be_focused()
     expect(versions(page).get_by_role('radio', name='v0.23.1', exact=True)).to_have_attribute('data-focus-key', 'filter:version:v0.23.1')
     page.keyboard.press('Tab')
-    expect(page.get_by_role('radiogroup', name='GPU model').get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()

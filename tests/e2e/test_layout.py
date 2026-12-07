@@ -69,10 +69,16 @@ def test_mobile_long_content_wraps_and_code_scrolls_locally(page, served):
 
 def test_desktop_version_toggles_fit_their_group(page, served):
     page.set_viewport_size({'width': 1280, 'height': 900})
-    page.goto(served[0])
+    # Exercise actual toggles, independently of the curated landing model.
+    # Single-version models intentionally render static version metadata.
+    versions = {entry['platform']['version'] for entry in served[1]['entries']
+                if entry['model_id'] == 'gemma-4' and entry['platform']['stack'] == 'vllm'}
+    assert len(versions) > 1
+    page.goto(served[0] + '/?model=gemma-4')
     page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='vLLM', exact=True).check()
     group = page.get_by_role('radiogroup', name='Version', exact=True)
     expect(group).to_be_visible()
+    expect(group.get_by_role('radio')).to_have_count(len(versions) + 1)
     page.evaluate('document.fonts.ready')
     assert group.locator('.filter-option').evaluate_all('''options => options.every(option => {
         const box = option.getBoundingClientRect();
