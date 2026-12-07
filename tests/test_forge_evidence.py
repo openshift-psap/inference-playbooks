@@ -446,6 +446,36 @@ def test_literal_serving_arguments_preserve_hash_characters():
     }) == ('/weights/checkpoint#model', 'release/v2#checkpoint')
 
 
+@pytest.mark.parametrize('env,expected', [
+    ([], '/mnt/models'),
+    ([{'name': 'KSERVE_MODEL_ARGS', 'value': ''}], '/mnt/models'),
+    ([{'name': 'KSERVE_MODEL_ARGS', 'value': '/weights/checkpoint'}], '/weights/checkpoint'),
+])
+def test_kserve_model_default_uses_captured_environment(env, expected, monkeypatch):
+    monkeypatch.setenv('KSERVE_MODEL_ARGS', '/wrong/importer/environment')
+    container = {
+        'command': ['/bin/bash', '-c', 'eval "exec vllm serve ${KSERVE_MODEL_ARGS:-/mnt/models} ${VLLM_ADDITIONAL_ARGS} $@"', '--'],
+        'env': env + [{'name': 'VLLM_ADDITIONAL_ARGS', 'value': '--revision release/v2'}],
+    }
+    assert serving_arguments(container) == (expected, 'release/v2')
+
+
+@pytest.mark.parametrize('extra', [
+    {'env': [{'name': 'KSERVE_MODEL_ARGS', 'valueFrom': {'configMapKeyRef': {'name': 'model', 'key': 'path'}}}]},
+    {'env': [{'name': 'KSERVE_MODEL_ARGS', 'value': '/first'}, {'name': 'KSERVE_MODEL_ARGS', 'value': '/second'}]},
+    {'envFrom': [{'configMapRef': {'name': 'model'}}]},
+    *[{'env': [{'name': 'KSERVE_MODEL_ARGS', 'value': value}]} for value in
+      ['/weights --revision other', '$(touch /tmp/must-not-execute)', '${OTHER}', '/weights;true', None]],
+])
+def test_kserve_model_default_rejects_unresolved_or_shell_values(extra):
+    container = {
+        'command': ['/bin/bash', '-c', 'eval "exec vllm serve ${KSERVE_MODEL_ARGS:-/mnt/models}"'],
+        **extra,
+    }
+    with pytest.raises(ValueError, match='KServe model arguments'):
+        serving_arguments(container)
+
+
 @pytest.fixture
 def pvc_parent_intake(parent_intake):
     repo, path, _, client, parent, artifacts, raw = parent_intake
@@ -652,8 +682,16 @@ def distributed_fixture(parent_intake, kind):
 
 
 @pytest.mark.parametrize('declared_revision', [None, 'release/model-v2'])
-def test_distributed_parent_import_replay_and_receipt(distributed_intake, declared_revision, monkeypatch):
+@pytest.mark.parametrize('model_default', [False, True])
+def test_distributed_parent_import_replay_and_receipt(distributed_intake, declared_revision, model_default, monkeypatch):
     repo, path, revision, client, _, artifacts, raw, kind, source, pod_path = distributed_intake
+    if model_default and kind == 'LLMInferenceService':
+        pods = yaml.safe_load(artifacts[pod_path])
+        for pod in pods['items'][:2]:
+            container = pod['spec']['containers'][0]
+            container['command'][2] = container['command'][2].replace('/weights/checkpoint', '${KSERVE_MODEL_ARGS:-/mnt/models}')
+            container['volumeMounts'][0]['mountPath'] = '/mnt/models'
+        artifacts[pod_path] = yaml.safe_dump(pods)
     if declared_revision:
         manifest = yaml.safe_load(artifacts[source])
         if kind == 'LeaderWorkerSet':

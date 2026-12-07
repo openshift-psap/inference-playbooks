@@ -211,6 +211,19 @@ def serving_arguments(container):
         raise ValueError('unsupported or unresolved serving arguments') from None
     positional = forwarded or start is not None or not command
     model = tokens[0] if positional and tokens and not tokens[0].startswith('-') else None
+    if script_index is not None and start is not None and model == '${KSERVE_MODEL_ARGS:-/mnt/models}':
+        # Resolve only this controller-owned expression from captured pod data;
+        # never evaluate shell code or read the importer's own environment.
+        entries = [entry for entry in container.get('env', []) if entry.get('name') == 'KSERVE_MODEL_ARGS']
+        if (len(entries) > 1 or any('value' not in entry for entry in entries)
+                or (not entries and container.get('envFrom'))):
+            raise ValueError('unresolved KServe model arguments')
+        value = entries[0]['value'] if entries else ''
+        if not isinstance(value, str):
+            raise ValueError('unsupported KServe model arguments')
+        model = value or '/mnt/models'
+        if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', model):
+            raise ValueError('unsupported KServe model arguments')
     revisions = []
     for i, token in enumerate(tokens):
         if token in ('--revision', '--model'):
