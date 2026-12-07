@@ -5,7 +5,7 @@ import pytest
 from playwright.sync_api import expect
 
 
-OPTIONS = {'GPU model': ['All', 'B300', 'B200', 'H200', 'H100'],
+OPTIONS = {'GPU model': ['All', 'B300', 'B200', 'GB200', 'H200', 'H100'],
            'Scope': ['All', 'Single-node', 'Multi-node'],
            'Workload': ['All', '8k/1k', 'Agentic workload']}
 

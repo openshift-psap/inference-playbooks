@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 OPTIONS = {
     'scope': ('Scope', ['All', 'Single-node', 'Multi-node']),
     'workload': ('Workload', ['All', '8k/1k', 'Agentic workload']),
-    'gpu_model': ('GPU model', ['All', 'B300', 'B200', 'H200', 'H100']),
+    'gpu_model': ('GPU model', ['All', 'B300', 'B200', 'GB200', 'H200', 'H100']),
 }
 
 

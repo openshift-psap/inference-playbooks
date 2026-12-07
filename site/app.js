@@ -411,7 +411,7 @@ function renderSelectors() {
   const filters = node('div', null, 'configuration-filters');
   filters.append(
     filterOptions('workload', 'Workload', [['', 'All'], ['8k1k', '8k/1k'], ['agentic', 'Agentic workload']]),
-    filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'H200', 'H100'].map(value => [value, value])]),
+    filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'GB200', 'H200', 'H100'].map(value => [value, value])]),
     filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
     filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
   const family = state.filters.platform || '';
