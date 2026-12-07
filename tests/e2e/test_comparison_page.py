@@ -15,6 +15,49 @@ def eligible_group(catalog):
 def open_inventory(page):
     page.locator('details[data-section="inventory"] > summary').click()
 
+def test_run_id_draft_and_submit_focus(page, served):
+    url, catalog = served
+    page.goto(url + "/compare.html")
+    field = page.get_by_label("Add by exact run ID")
+    field.fill(eligible_group(catalog)[0]["id"])
+    open_inventory(page)
+    page.get_by_label("Workload / harness", exact=True).select_option("ineligible")
+    expect(field).to_have_value(eligible_group(catalog)[0]["id"])
+    submit = page.get_by_role("button", name="Add run", exact=True)
+    submit.focus()
+    submit.press("Enter")
+    expect(submit).to_be_focused()
+    expect(field).to_have_value("")
+    expect(page.locator(".selected-run-card")).to_have_count(1)
+
+
+def test_storage_read_failure_visible_on_both_pages(page, served):
+    url, _ = served
+    page.add_init_script("Storage.prototype.getItem = () => { throw Error('blocked'); };")
+    for path in ["/index.html", "/compare.html"]:
+        page.goto(url + path)
+        expect(page.get_by_text("Saved comparison selections could not be read.", exact=False)).to_be_visible()
+
+
+def test_inspector_unknown_platform(page, served):
+    url, original = served
+    catalog = copy.deepcopy(original)
+    run = eligible_group(catalog)[0]
+    run["tested"]["platform"] = None
+    for entry in catalog["entries"]:
+        for evidence in entry["evidence"]:
+            if evidence["run"]["run_id"] == run["id"]:
+                evidence["attribution"]["tested_platform"] = None
+    page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
+    page.goto(url + "/compare.html")
+    open_inventory(page)
+    page.get_by_label("Runs per page").select_option("50")
+    inspector = page.locator(".comparison-inspector").filter(
+        has=page.get_by_text(f'Inspect {run["id"]}', exact=True))
+    inspector.locator(":scope > summary").click()
+    expect(inspector.get_by_text("Tested platform unknown or conflicting.", exact=True)).to_be_visible()
+    expect(inspector.get_by_text("Measured on Not recorded.", exact=True)).to_have_count(0)
+
 
 def test_inventory_keyboard_graphs_and_hidden_selection(page, served):
     url, catalog = served

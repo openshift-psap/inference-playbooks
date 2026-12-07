@@ -899,6 +899,11 @@ function render() {
     else { app.tabIndex = -1; app.focus({ preventScroll: true }); }
   }
   app.replaceChildren();
+  ComparisonSelection.read();
+  if (ComparisonSelection.readFailed()) {
+    const warning = node('p', 'Saved comparison selections could not be read. Selection is retained only on this page.', 'banner');
+    warning.setAttribute('role', 'status'); app.append(warning);
+  }
   if (!CATALOG.models.length) { app.append(node('div', 'No models are available.', 'banner')); restoreFocus(); return; }
   const model = currentModel(), entry = currentView();
   const layout = node('div', null, 'catalog-layout');

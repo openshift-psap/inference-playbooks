@@ -98,6 +98,23 @@ def test_load_rejections(mutation, reason):
     mutation(item)
     assert reason in comparison_run("model", item, [])["eligibility"]["reasons"]
 
+@pytest.mark.parametrize("load", [True, "1", 0, -1, float("nan"), float("inf"), 1.5])
+def test_invalid_numeric_concurrency(load):
+    item = evidence()
+    item["result"]["sweep"] = [{"concurrency": load}]
+    assert "invalid-load" in comparison_run("model", item, [])["eligibility"]["reasons"]
+
+
+def test_integral_float_concurrency_is_canonical_and_duplicates_detected():
+    item = evidence()
+    item["result"]["sweep"][0]["concurrency"] = 1.0
+    run = comparison_run("model", item, [])
+    assert run["eligibility"]["eligible"]
+    assert run["points"][0]["id"] == "test:concurrency:1"
+    assert type(run["points"][0]["load"]["concurrency"]) is int
+    item["result"]["sweep"].append({"concurrency": 1})
+    assert "duplicate-load" in comparison_run("model", item, [])["eligibility"]["reasons"]
+
 
 def test_summary_requires_recorded_load_and_metrics_are_not_coerced():
     item = evidence()

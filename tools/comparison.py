@@ -101,9 +101,11 @@ def comparison_run(model_id, item, artifacts):
         if unsupported_load(row):
             reasons.append("unsupported-load")
             continue
-        if type(concurrency) is not int or concurrency <= 0:
+        if (type(concurrency) not in (int, float) or not math.isfinite(concurrency)
+                or concurrency <= 0 or int(concurrency) != concurrency):
             reasons.append("invalid-load")
             continue
+        concurrency = int(concurrency)
         if concurrency in seen:
             reasons.append("duplicate-load")
             continue

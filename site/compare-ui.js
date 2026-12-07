@@ -51,7 +51,7 @@
     const entry = catalog.entries.find(entry => entry.id === run.evidence_ref.entry_id);
     const evidence = entry?.evidence.find(item => item.run.run_id === run.id);
     if (!evidence) { element.append(node('p', 'Evidence reference unavailable.')); return element; }
-    element.append(renderRunAttribution(evidence, null, {node, sourceLink, testedPlatform: () => platformLabel(run)}));
+    element.append(renderRunAttribution(evidence, null, {node, sourceLink, testedPlatform: () => run.tested.platform ? platformLabel(run) : null}));
     element.append(node('p', `Coverage: ${run.completeness || 'Not recorded'}; workload identity source: ${run.workload.identity_source || 'Not recorded'}.`));
     element.append(details('Recorded tested metadata', JSON.stringify(run.tested, null, 2)),
       details('Recorded workload / configuration', JSON.stringify(evidence.run.workload, null, 2)),
@@ -134,17 +134,25 @@
   }
   function render() {
     const focus = document.activeElement?.dataset.focusKey;
+    const draft = app.querySelector('#run-id')?.value || '';
     for (const section of app.querySelectorAll('details[data-section]')) openSections.set(section.dataset.section, section.open);
     app.replaceChildren();
+    if (ComparisonSelection.readFailed()) {
+      const warning = node('p', 'Saved comparison selections could not be read. Selection is retained only on this page.', 'banner');
+      warning.setAttribute('role', 'status'); app.append(warning);
+    }
     const add = node('form'), input = node('input'); input.id = 'run-id'; input.required = true;
     input.dataset.focusKey = 'run-id';
+    input.value = draft;
     const label = node('label', 'Add by exact run ID'); label.htmlFor = input.id;
     const submit = node('button', 'Add run'); submit.type = 'submit'; add.append(label, input, submit);
+    submit.dataset.focusKey = 'add-run';
     add.addEventListener('submit', event => {
       event.preventDefault();
       const result = Comparison.resolveRunIds(runs, [input.value.trim()]);
       if (result.unknownIds.length) { status.textContent = `Unknown run ID: ${result.unknownIds[0]}`; return; }
       status.textContent = `Added ${result.runs[0].id}`;
+      input.value = '';
       setRun(result.runs[0].id, true);
     });
     const groups = Comparison.groupRuns(runs), selector = node('select'); selector.id = 'workload-group';

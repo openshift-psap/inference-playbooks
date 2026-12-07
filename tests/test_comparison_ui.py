@@ -4,6 +4,34 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
+def test_selection_storage_failure_preserves_pending_changes():
+    subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+global.window = {};
+let saved = JSON.stringify({version: 1, run_ids: ['saved']});
+let failWrite = true, failRead = false;
+global.sessionStorage = {
+  getItem() { if (failRead) throw Error('blocked'); return saved; },
+  setItem(key, value) { if (failWrite) throw Error('quota'); saved = value; }
+};
+require('./site/comparison-selection.js');
+const s = window.ComparisonSelection;
+assert.deepEqual(s.read().run_ids, ['saved']);
+assert.equal(s.toggle('new', true), false);
+assert.deepEqual(s.read().run_ids, ['saved', 'new']);
+assert.equal(s.toggle('saved', false), false);
+assert.deepEqual(s.read().run_ids, ['new']);
+failWrite = false;
+assert.equal(s.write(s.read()), true);
+assert.deepEqual(JSON.parse(saved).run_ids, ['new']);
+failRead = true;
+assert.deepEqual(s.read().run_ids, ['new']);
+assert(s.readFailed());
+failRead = false;
+s.read();
+assert(!s.readFailed());
+"""], cwd=REPO, check=True)
+
 
 def test_shared_comparison_contract():
     subprocess.run(["node", "-e", r"""
