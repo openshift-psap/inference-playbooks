@@ -11,7 +11,7 @@ platforms:
     LeaderWorkerSet, EPP routing, a tokenizer deployment, and role-specific PCP/DCP/DP
     settings not emitted by the current single-server recipe renderer.
 hardware_profile: hardware-profiles/oci-gb200-4x-rack3-r1.yaml
-workload_profile: aiperf-agentx-unlimited-context
+workload_profile: aiperf-agentx-1m
 deployment_mode: p2d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m
 optimization_intent: throughput
 maturity: contributed
@@ -23,6 +23,8 @@ features:
   prefix_caching: true
   kv_cache_dtype: fp8
 serving:
+  router:
+    strategy: disaggregated
   image: docker.io/vllm/vllm-openai:v0.34.0
   image_usage:
     kind: default

@@ -318,7 +318,7 @@
       "pattern": "^hardware-profiles/[a-z0-9][a-z0-9._-]+\\.yaml$"
     },
     "workload_profile": {
-      "enum": ["guidellm-8k1k", "aiperf-agentx-128k", "aiperf-agentx-unlimited-context"]
+      "enum": ["guidellm-8k1k", "aiperf-agentx-128k", "aiperf-agentx-1m", "aiperf-agentx-unlimited-context"]
     },
     "deployment_mode": {
       "type": "string",

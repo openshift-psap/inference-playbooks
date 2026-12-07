@@ -10,7 +10,7 @@ platforms:
   pinned_reason: TP8 spans two four-GPU GB200 nodes and requires a two-member LeaderWorkerSet;
     the current vLLM recipe renderer emits a single-pod Deployment for TP mode.
 hardware_profile: hardware-profiles/oci-gb200-4x-rack3-r1.yaml
-workload_profile: aiperf-agentx-unlimited-context
+workload_profile: aiperf-agentx-1m
 deployment_mode: tp8-mtp3-agentx-1m
 optimization_intent: latency
 maturity: contributed

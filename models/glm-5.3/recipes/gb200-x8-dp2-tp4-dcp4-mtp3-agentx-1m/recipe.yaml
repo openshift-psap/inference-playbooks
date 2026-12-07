@@ -11,7 +11,7 @@ platforms:
     precise-prefix routing, which the current vLLM recipe renderer does not generate
     as a multi-replica deployment.
 hardware_profile: hardware-profiles/oci-gb200-4x-rack3-r1.yaml
-workload_profile: aiperf-agentx-unlimited-context
+workload_profile: aiperf-agentx-1m
 deployment_mode: dp2-tp4-dcp4-mtp3-agentx-1m
 optimization_intent: throughput
 maturity: contributed
