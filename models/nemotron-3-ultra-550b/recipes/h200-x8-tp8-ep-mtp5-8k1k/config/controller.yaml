@@ -1,0 +1,15 @@
+# Public output must retain the private-image placeholder.
+- op: add
+  path: /spec/template/containers/0/image
+  value: private.invalid/runtime:RHOAI_36_RC_IMAGE
+# Let the controller prepare the PVC-backed model mount.
+- op: replace
+  path: /spec/storageInitializer/enabled
+  value: true
+- op: add
+  path: /spec/template/containers/0/resources/limits/cpu
+  value: "32"
+# Inherit the controller's TLS-aware probe handler.
+- op: replace
+  path: /spec/template/containers/0/startupProbe
+  value: {failureThreshold: 720, periodSeconds: 10}
