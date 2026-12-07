@@ -234,6 +234,54 @@ code {
   outline-offset: 4px;
 }
 
+.catalog-search {
+  position: relative;
+  width: 360px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+.catalog-search[hidden] { display: none; }
+.catalog-search__controls { display: flex; gap: 8px; margin-top: 4px; }
+.catalog-search input {
+  width: 100%;
+  min-width: 0;
+  background: #3C3F42;
+  border: 1px solid #8A8D90;
+  border-radius: 4px;
+  color: #fff;
+  padding: 8px;
+  font: inherit;
+}
+.catalog-search input::placeholder { color: #d2d2d2; }
+.catalog-search button { min-height: 44px; padding: 8px; }
+.catalog-search__help, .catalog-search__status { margin: 4px 0 0; }
+.catalog-search__status:empty { margin: 0; }
+.catalog-search__results {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: 100%;
+  z-index: 10;
+  background: #151515;
+  border: 1px solid #6A6E73;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px #0004;
+  max-height: 320px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+.catalog-search__results li { padding: 8px; border-top: 1px solid #6A6E73; }
+.catalog-search__results a { display: block; color: #92c5f9; padding: 12px 4px; }
+.catalog-search :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (max-width: 600px) {
+  .catalog-search { order: 3; width: 100%; }
+  .nav__github { margin-left: auto; }
+}
+
 /* Breadcrumb */
 .crumb {
   font-size: 13px;
@@ -1029,12 +1077,6 @@ code {
 
   .nav > div:first-of-type {
     flex: 0 !important;
-  }
-
-  .nav > input {
-    width: auto !important;
-    min-width: 0;
-    flex: 1;
   }
 
   .sel-label {

@@ -103,6 +103,121 @@ function chooseModel(id, requestedEntry = null) {
   state.entryId = entries.find(entry => entry.id === requestedEntry)?.id || entries.find(entry => !entry.blocked)?.id || entries[0]?.id || null;
   state.tab = 'config';
 }
+// Global discovery uses the full catalog, never the current model's filters.
+function mountSearch() {
+  const mount = document.getElementById('catalog-search');
+  if (new Set(CATALOG.models.map(model => model.id)).size < 10) return;
+  const text = values => values.filter(Boolean).join(' ').toLowerCase();
+  const models = [...new Map(CATALOG.models.map(model => [model.id, model])).values()];
+  const index = models.map(model => ({
+    model,
+    text: text([model.id, model.name]),
+    recipes: new Map(),
+  }));
+  const byModel = new Map(index.map(item => [item.model.id, item]));
+  for (const entry of [...CATALOG.entries].sort((a, b) => a.id.localeCompare(b.id))) {
+    const item = byModel.get(entry.model_id);
+    if (!item) continue;
+    if (!item.recipes.has(entry.recipe_id)) item.recipes.set(entry.recipe_id, []);
+    item.recipes.get(entry.recipe_id).push({
+      entry,
+      text: text([entry.recipe_id, entry.notes?.profile?.label, entry.notes?.profile?.headline,
+        entry.hardware.data.accelerators.model, entry.platform.stack, entry.platform.version,
+        platformKey(entry), entry.workload_profile, workloadLabel(entry.workload_profile), entry.scope]),
+    });
+  }
+  index.sort((a, b) => a.model.id.localeCompare(b.model.id));
+  mount.className = 'catalog-search';
+  mount.setAttribute('role', 'search');
+  mount.setAttribute('aria-label', 'Dashboard-wide catalog');
+  const label = node('label', 'Search all models and recipes');
+  label.htmlFor = 'catalog-search-input';
+  const controls = node('div', null, 'catalog-search__controls');
+  const input = node('input');
+  input.id = 'catalog-search-input';
+  input.type = 'search';
+  input.placeholder = 'Model, recipe, GPU, platform, workload';
+  input.setAttribute('aria-describedby', 'catalog-search-help');
+  const clear = node('button', 'Clear');
+  clear.type = 'button';
+  const help = node('p', 'Searches all models. Selecting a result resets configuration filters.', 'catalog-search__help');
+  help.id = 'catalog-search-help';
+  const status = node('p', '', 'catalog-search__status');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-atomic', 'true');
+  const results = node('ul', null, 'catalog-search__results');
+  results.setAttribute('aria-label', 'Search results');
+  results.hidden = true;
+  function reset() {
+    input.value = '';
+    results.replaceChildren();
+    results.hidden = true;
+    status.textContent = '';
+  }
+  function resultLink(label, model, entry) {
+    const link = node('a', label);
+    const url = new URL(location.href);
+    url.searchParams.set('model', model.id);
+    if (entry) url.searchParams.set('entry', entry.id);
+    else url.searchParams.delete('entry');
+    link.href = url.href;
+    link.addEventListener('click', event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      chooseModel(model.id, entry?.id);
+      history.pushState(null, '', url);
+      updateUrl();
+      reset();
+      render();
+      status.textContent = `Opened ${model.name || model.id}${entry ? ` — ${entry.recipe_id} — ${platformKey(entry)}` : ''}. Configuration filters reset.`;
+      const target = [...app.querySelectorAll('[data-focus-key]')].find(control =>
+        control.dataset.focusKey === `recipe:${state.entryId}`)
+        || [...app.querySelectorAll('[data-focus-key]')].find(control =>
+          control.dataset.focusKey === `model:${state.modelId}`);
+      if (target) target.focus();
+      else { app.tabIndex = -1; app.focus(); }
+    });
+    return link;
+  }
+  input.addEventListener('input', () => {
+    const query = input.value.trim().toLowerCase();
+    results.replaceChildren();
+    results.hidden = !query;
+    if (!query) { status.textContent = ''; return; }
+    let modelCount = 0, recipeCount = 0;
+    for (const item of index) {
+      const modelMatch = item.text.includes(query);
+      if (modelMatch) {
+        const row = node('li');
+        row.append(resultLink(`Model: ${item.model.name || item.model.id} (${item.model.id})`, item.model));
+        results.append(row);
+        modelCount++;
+      }
+      for (const [recipeId, entries] of item.recipes) {
+        const matches = entries.filter(candidate => modelMatch || candidate.text.includes(query));
+        if (!matches.length) continue;
+        const row = node('li');
+        row.append(node('strong', `${item.model.name || item.model.id} — ${recipeId}`));
+        for (const { entry } of matches) {
+          row.append(resultLink(`${platformKey(entry)} — ${entry.hardware.data.accelerators.model} — ${workloadLabel(entry.workload_profile)}${entry.blocked ? ' — Blocked' : ''}`, item.model, entry));
+        }
+        results.append(row);
+        recipeCount++;
+      }
+    }
+    status.textContent = modelCount || recipeCount
+      ? `${modelCount} models and ${recipeCount} recipes found. Choose a model or a recipe platform.`
+      : 'No results. Try a model, recipe, GPU, platform or workload.';
+  });
+  clear.addEventListener('click', () => { reset(); input.focus(); });
+  mount.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); reset(); input.focus(); }
+  });
+  window.addEventListener('popstate', reset);
+  controls.append(input, clear);
+  mount.append(label, controls, help, status, results);
+  mount.hidden = false;
+}
 function defaultSelection() {
   const featured = CATALOG.featured;
   // Omission retains the historical first-model / first-available-entry policy.
@@ -742,7 +857,7 @@ async function boot() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     CATALOG = await response.json();
     if (CATALOG.schema_version !== 2 || !Array.isArray(CATALOG.models) || !Array.isArray(CATALOG.entries)) throw new Error('Unsupported catalog contract');
-    chooseLocation(); render();
+    chooseLocation(); render(); mountSearch();
     window.addEventListener('popstate', () => { chooseLocation(); render(); });
   } catch (error) { app.replaceChildren(node('div', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner')); }
 }
