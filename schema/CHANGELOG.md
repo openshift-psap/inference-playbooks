@@ -1,5 +1,15 @@
 # Schema changelog
 
+## Contributor custom labels
+
+- Recipe v4 adds optional `custom_labels`: up to 12 unique lowercase ASCII
+  kebab-case strings of 1–48 characters. Null and noncanonical values are rejected.
+  Only `throughput-oriented` and `latency-oriented` are reserved.
+- Omitted/empty labels remain supported; labels are recipe-wide declarations,
+  independent of serving configuration, evidence, maturity and optimization intent.
+  This is an additive v4 change; catalog JSON version 2 adds `custom_labels: []`
+  to each entry. See `CONTRIBUTING.md` and `docs/catalog-contract.md`.
+
 ## Native local AIPerf replay
 
 - Benchmark-run v2 `local-aiperf` now requires a versioned `local_aiperf`

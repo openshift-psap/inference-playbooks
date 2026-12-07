@@ -7,6 +7,29 @@ SHA-256 of each bundled file. No timestamps or random identifiers enter JSON.
 
 ## Selection
 
+Each entry includes `custom_labels`, an array of contributor-declared recipe
+characteristics in source order (default `[]`), including blocked platforms.
+This additive JSON version 2 field is separate from automatic orientation,
+optimization intent and structured features. Older catalogs without it remain
+readable. Labels never affect manifests, compatibility signatures or badges.
+
+Cards and configuration details identify their origin as “Contributor labels”
+with “Declared characteristics; not verified performance claims”. Recipe source
+links provide provenance. A single exact-membership label filter combines with
+other filters using AND. Options are deduplicated and sorted over all entries of
+the selected model, independent of active filters. Unlabeled models omit this
+selector. All clears it; model changes reset it. Label filtering does not alter
+model-wide GPU availability. Full-text search, multi-label selection, filter URL
+persistence and automatic classification are outside this feature.
+
+The global reuse index is generated as `docs/custom-label-index.yaml` by
+`tools/custom_labels.py`, with versioned, sorted label-to-recipe-path mappings.
+CI checks freshness; changed recipes' labels are presented in the maintained PR
+comment with additions/removals and existing/new status against the comparison
+base. These annotations are contributor-controlled review aids, not evidence.
+Dashboard-wide index presentation/search is deferred to
+[#173](https://github.com/openshift-psap/inference-playbooks/issues/173).
+
 `models` retains model metadata, presentation, source links, and `entry_ids`.
 Models without recipes are valid. `entries` expands every actual v4 platform,
 including blocked entries and reasons. IDs are JSON-encoded four-tuples:

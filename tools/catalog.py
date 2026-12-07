@@ -289,6 +289,7 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
                      "scope": recipe["deployment"]["scope"], "workload_profile": recipe["workload_profile"],
                      "quantization": recipe.get("quantization"),
                      "optimization_intent": recipe["optimization_intent"], "deployment_mode": recipe["deployment_mode"],
+                     "custom_labels": recipe.get("custom_labels", []),
                      "hardware": {"path": recipe["hardware_profile"], "revision": profile["profile_revision"],
                                   "accelerator_key": profile["accelerator_key"], "data": profile,
                                   "source": source_link(repo, profile_path, build)},

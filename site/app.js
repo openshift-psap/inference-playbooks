@@ -83,7 +83,11 @@ function dimension(entry, key) {
   return entry[key];
 }
 function matchingEntries() {
-  return modelEntries().filter(entry => Object.entries(state.filters).every(([key, value]) => !value || (key === 'workload' ? matchesWorkload(entry, value) : dimension(entry, key) === value)));
+  return modelEntries().filter(entry => Object.entries(state.filters).every(([key, value]) => {
+    if (!value) return true;
+    if (key === 'custom_label') return (entry.custom_labels || []).includes(value);
+    return key === 'workload' ? matchesWorkload(entry, value) : dimension(entry, key) === value;
+  }));
 }
 function updateUrl() {
   const url = new URL(location.href);
@@ -236,6 +240,15 @@ function renderModelCard(model, entry) {
   if (entry?.validation.qualification) content.append(node('p', `${entry.validation.qualification} Tested on ${entry.validation.tested_platform.stack} ${entry.validation.tested_platform.version}.`));
   card.append(icon, content); return card;
 }
+function renderContributorLabels(entry) {
+  const result = node('span', null, 'contributor-labels');
+  result.append(node('strong', 'Contributor labels'),
+    node('span', 'Declared characteristics; not verified performance claims', 'contributor-labels__explanation'));
+  const values = node('span', null, 'contributor-labels__values');
+  for (const value of entry.custom_labels) values.append(node('span', value, 'contributor-label'));
+  result.append(values);
+  return result;
+}
 function renderSelectors() {
   const result = node('div', null, 'selectors');
   const models = node('fieldset', null, 'model-options');
@@ -267,6 +280,8 @@ function renderSelectors() {
   pair.append(filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
     filterOptions('workload', 'Workload', [['', 'All'], ['8k1k', '8k/1k'], ['agentic', 'Agentic workload']]));
   result.append(pair);
+  const labels = [...new Set(entries.flatMap(entry => entry.custom_labels || []))].sort();
+  if (labels.length) result.append(filterOptions('custom_label', 'Contributor labels', [['', 'All'], ...labels.map(value => [value, value])]));
   const matches = matchingEntries();
   if (matches.length) {
     const recipes = node('fieldset', null, 'recipe-options');
@@ -287,6 +302,7 @@ function renderSelectors() {
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
         node('span', platformKey(entry), 'recipe-option__platform'), badges);
+      if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       recipes.append(label);
     }
     result.append(recipes);
@@ -304,6 +320,7 @@ function renderConfigure(entry) {
   const details = node('section', null, 'configuration-pane configuration-details');
   details.setAttribute('aria-label', 'Configuration details');
   details.append(node('h2', 'Configuration details'));
+  if (entry.custom_labels?.length) details.append(renderContributorLabels(entry));
   const inventory = entry.hardware.data.accelerators.count_per_node;
   const summary = table(['Property', 'Value'], [
     ['Checkpoint', entry.serving.model], ['Precision (declared)', entry.quantization || 'Not specified'],
@@ -674,7 +691,11 @@ function render() {
   const layout = node('div', null, 'catalog-layout');
   layout.append(node('div', `AI Hub / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
   if (!entry) layout.append(node('div', 'No recipes match this model and selection.', 'banner'));
-  else if (entry.blocked) layout.append(node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending'));
+  else if (entry.blocked) {
+    const blocked = node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending');
+    if (entry.custom_labels?.length) blocked.append(renderContributorLabels(entry), sourceLink(entry.source, 'Recipe source'));
+    layout.append(blocked);
+  }
   else {
     layout.append(renderTabs(entry));
     const panel = node('div', null, 'panel');

@@ -64,6 +64,7 @@ def test_current_entries_follow_repository_inputs():
         assert [evidence['source']['path'] for evidence in entry['evidence']] == expected
         assert entry['maturity'] == recipe['maturity']
         assert entry['quantization'] == recipe.get('quantization')
+        assert entry['custom_labels'] == recipe.get('custom_labels', [])
         if recipe['maturity'] not in ('validated', 'production'):
             assert entry['validation']['state'] == 'none'
     assert len({entry['id'] for entry in result['entries']}) == len(result['entries'])
@@ -132,6 +133,40 @@ def test_platform_versions_and_colliding_filter_dimensions(repo):
     assert len(entries) == 2
     assert len({entry['id'] for entry in entries}) == 2
     assert len({entry['hardware']['accelerator_key'] for entry in entries}) == 1
+
+
+def test_custom_labels_round_trip_preserves_deployment_and_evidence(repo):
+    path, recipe = clone_recipe(repo, 'synthetic-labels')
+    recipe['platforms'].append({**recipe['platforms'][0], 'version': 'v0.25.0',
+                                'blocked': True, 'reason': 'Synthetic blocker'})
+    path.write_text(yaml.safe_dump(recipe))
+    render_recipe(repo, path)
+    before = catalog(repo)
+    recipe['custom_labels'] = ['kv-cache-maximized', 'latency']
+    path.write_text(yaml.safe_dump(recipe))
+    source = path.read_bytes()
+    render_recipe(repo, path)
+    assert path.read_bytes() == source
+    after = catalog(repo)
+    assert canonical(after) == canonical(catalog(repo))
+    labeled = [entry for entry in after['entries'] if entry['recipe_id'] == recipe['recipe_id']]
+    assert len(labeled) == 2 and any(entry['blocked'] for entry in labeled)
+    assert all(entry['custom_labels'] == recipe['custom_labels'] for entry in labeled)
+    # Every other catalog value, including artifact bytes and compatibility,
+    # maturity and evidence badges, must remain identical.
+    for entry in after['entries']:
+        entry['custom_labels'] = []
+    assert after == before
+
+
+@pytest.mark.parametrize('labels', [None, ['duplicate', 'duplicate'], ['latency-oriented'], ['Invalid']])
+def test_invalid_custom_labels_fail_catalog(repo, labels):
+    path = gemma_path(repo)
+    recipe = yaml.safe_load(path.read_text())
+    recipe['custom_labels'] = labels
+    path.write_text(yaml.safe_dump(recipe))
+    with pytest.raises(ValueError):
+        catalog(repo)
 
 
 def test_profile_identity_is_not_erased_by_accelerator_group(repo):
