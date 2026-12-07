@@ -103,6 +103,29 @@ function chooseModel(id, requestedEntry = null) {
   state.entryId = entries.find(entry => entry.id === requestedEntry)?.id || entries.find(entry => !entry.blocked)?.id || entries[0]?.id || null;
   state.tab = 'config';
 }
+function defaultSelection() {
+  const featured = CATALOG.featured;
+  // Omission retains the historical first-model / first-available-entry policy.
+  if (!featured) return {};
+  // Sort a copy by exact catalog identity, never presentation order or recency.
+  const entries = CATALOG.entries.filter(entry => !entry.blocked)
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const entry = entries.find(entry => entry.model_id === featured.model_id
+    && entry.platform.stack === featured.stack && entry.platform.version === featured.version
+    && (featured.recipe_id === undefined || entry.recipe_id === featured.recipe_id)) || entries[0];
+  if (entry) return { modelId: entry.model_id, entryId: entry.id };
+  // No available entries: retain inspectable blocked/model-only and empty states.
+  return { modelId: CATALOG.models.map(model => model.id).sort()[0] };
+}
+function chooseLocation() {
+  const query = new URLSearchParams(location.search);
+  // Presence (even an empty/invalid value) means explicit selection. Keep the
+  // existing recovery semantics for partial, stale and mismatched deep links.
+  const selection = query.has('model') || query.has('entry')
+    ? { modelId: query.get('model'), entryId: query.get('entry') }
+    : defaultSelection();
+  chooseModel(selection.modelId, selection.entryId);
+}
 function selectFilter(key, value) {
   state.filters[key] = value;
   if (key === 'platform') state.filters.version = '';
@@ -757,9 +780,8 @@ async function boot() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     CATALOG = await response.json();
     if (CATALOG.schema_version !== 2 || !Array.isArray(CATALOG.models) || !Array.isArray(CATALOG.entries)) throw new Error('Unsupported catalog contract');
-    const query = new URLSearchParams(location.search);
-    chooseModel(query.get('model'), query.get('entry')); render();
-    window.addEventListener('popstate', () => { const params = new URLSearchParams(location.search); chooseModel(params.get('model'), params.get('entry')); render(); });
+    chooseLocation(); render();
+    window.addEventListener('popstate', () => { chooseLocation(); render(); });
   } catch (error) { app.replaceChildren(node('div', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner')); }
 }
 document.addEventListener('DOMContentLoaded', boot);

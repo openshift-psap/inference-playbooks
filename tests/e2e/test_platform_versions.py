@@ -1,5 +1,6 @@
 """Platform family presentation and versions use only actual model entries."""
 import copy
+from urllib.parse import urlencode
 
 from playwright.sync_api import expect
 
@@ -33,7 +34,7 @@ def synthetic(page, served):
     other['platform'] = {'stack': 'vllm', 'version': 'v0.22.0'}
     payload['entries'].append(other)
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
-    page.goto(served[0])
+    page.goto(served[0] + '?' + urlencode({'model': payload['models'][0]['id']}))
     expect(platform(page, 'All')).to_be_checked()
     return payload
 

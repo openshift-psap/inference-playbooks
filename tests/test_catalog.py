@@ -12,7 +12,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools'))
-from catalog import build_catalog, build_identity, canonical, validation_badge, evidence_attribution
+from catalog import build_catalog, build_identity, canonical, site_settings, validation_badge, evidence_attribution
 from render import render_recipe
 
 BUILD = {'source_sha': 'a' * 40, 'dirty': False}
@@ -30,6 +30,63 @@ def repo(tmp_path):
 
 def catalog(repo=REPO):
     return build_catalog(repo, BUILD)
+
+
+def write_settings(repo, settings):
+    (repo / 'site').mkdir(exist_ok=True)
+    (repo / 'site/settings.yaml').write_text(yaml.safe_dump(settings))
+
+
+@pytest.mark.parametrize('settings', [
+    None, [], {'unknown': {}}, {'featured': None}, {'featured': []},
+    {'featured': {}}, {'featured': {'model_id': 'm', 'stack': 's'}},
+    {'featured': {'model_id': 'm', 'stack': 's', 'version': 3.6}},
+    {'featured': {'model_id': 'm', 'stack': '', 'version': 'v'}},
+    {'featured': {'model_id': 'm', 'stack': 's', 'version': 'v', 'recipe_id': None}},
+    {'featured': {'model_id': 'm', 'stack': 's', 'version': 'v', 'typo': 'r'}},
+])
+def test_malformed_site_settings_fail(tmp_path, settings):
+    write_settings(tmp_path, settings)
+    with pytest.raises(ValueError, match='site/settings.yaml'):
+        site_settings(tmp_path)
+
+
+def test_duplicate_site_setting_rejected(tmp_path):
+    write_settings(tmp_path, {})
+    (tmp_path / 'site/settings.yaml').write_text('featured: {}\nfeatured: {}\n')
+    with pytest.raises(ValueError, match='site/settings.yaml'):
+        site_settings(tmp_path)
+
+
+def test_featured_catalog_preserves_entries_and_omission(repo, capsys):
+    original = catalog(repo)
+    assert 'featured' not in original
+    write_settings(repo, {})
+    assert catalog(repo) == original
+    entry = next(entry for entry in original['entries'] if not entry['blocked'])
+    featured = {'model_id': entry['model_id'], **entry['platform']}
+    for exact in (featured, {**featured, 'recipe_id': entry['recipe_id']}):
+        write_settings(repo, {'featured': exact})
+        assert catalog(repo) == {**original, 'featured': exact}
+        assert 'featured target unavailable' not in capsys.readouterr().err
+    for missing in ('model_id', 'stack', 'version', 'recipe_id'):
+        target = {**featured, missing: 'missing'}
+        write_settings(repo, {'featured': target})
+        assert catalog(repo) == {**original, 'featured': target}
+        assert 'featured target unavailable' in capsys.readouterr().err
+
+
+def test_blocked_featured_warns(repo, capsys):
+    path = gemma_path(repo)
+    recipe = yaml.safe_load(path.read_text())
+    recipe['platforms'][0].update(blocked=True, reason='Synthetic blocked target')
+    path.write_text(yaml.safe_dump(recipe))
+    original = catalog(repo)
+    entry = next(entry for entry in original['entries'] if entry['blocked'])
+    featured = {'model_id': entry['model_id'], **entry['platform'], 'recipe_id': entry['recipe_id']}
+    write_settings(repo, {'featured': featured})
+    assert catalog(repo)['featured'] == featured
+    assert 'featured target unavailable' in capsys.readouterr().err
 
 
 def gemma_path(repo):
