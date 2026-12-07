@@ -258,3 +258,9 @@
 - Benchmark environments can explicitly withhold image identity using
   `image_visibility: private` plus a qualification; `image` and `image_digest`
   are prohibited in that case. Existing public evidence still requires its digest.
+# Optional deployment GPU allocation
+
+- Recipe v4 and platform overrides accept `deployment.gpu_allocation.total_gpus`
+  as a positive deployment-wide integer. Missing allocation remains unknown.
+- Benchmark runs accept reviewed, checksummed JSON provenance for
+  `gpu_allocation`; see [the allocation contract](../docs/gpu-allocation.md).
