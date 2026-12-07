@@ -41,15 +41,15 @@ def test_model_keyboard_focus_and_next_tab(page, served):
     expect(page.get_by_role('radio', name='Other focus model', exact=True)).to_be_checked()
     expect(page.get_by_role('radio', name='Other focus model', exact=True)).to_be_focused()
     page.keyboard.press('Tab')
-    expect(page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.get_by_role('radiogroup', name='Workload', exact=True).get_by_role('radio', name='All', exact=True)).to_be_focused()
 
 
 @pytest.mark.parametrize('label,next_label', [
     ('Platform', 'Version'),
-    ('Version', 'GPU model'),
+    ('Version', 'Recipe'),
     ('GPU model', 'Scope'),
-    ('Scope', 'Workload'),
-    ('Workload', 'Recipe'),
+    ('Scope', 'Platform'),
+    ('Workload', 'GPU model'),
 ])
 def test_filter_keyboard_focus_and_next_tab(page, served, label, next_label):
     focus_catalog(page, served)
@@ -102,7 +102,7 @@ def test_persistent_scope_focus_survives_model_change(page, served):
     expect(scope.get_by_role('radio', name='Single-node', exact=True)).to_be_focused()
     expect(scope.get_by_role('radio', name='All', exact=True)).to_be_checked()
     page.keyboard.press('Tab')
-    expect(page.get_by_role('radiogroup', name='Workload', exact=True).locator('input:checked')).to_be_focused()
+    expect(page.get_by_role('radiogroup', name='Platform', exact=True).locator('input:checked')).to_be_focused()
 
 
 def test_notes_keyboard_focus_and_next_tab(page, served):

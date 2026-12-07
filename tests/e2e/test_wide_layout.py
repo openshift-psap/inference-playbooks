@@ -18,8 +18,8 @@ def test_catalog_fluid_width_filter_pair_and_compact_metadata(page, served, widt
     assert_document_fits(page)
     assert layout.evaluate('el => el.getBoundingClientRect().width') >= width * .9
     assert page.locator('.selectors').evaluate('el => el.getBoundingClientRect().width') >= width * .8
-    pair = page.locator('.filter-pair')
-    expect(pair.locator('fieldset')).to_have_count(2)
+    pair = page.locator('.configuration-filters')
+    expect(pair.locator('fieldset')).to_have_count(5)
     boxes = pair.locator('fieldset').evaluate_all('fields => fields.map(el => el.getBoundingClientRect().toJSON())')
     if width == 390:
         assert boxes[1]['top'] >= boxes[0]['bottom']

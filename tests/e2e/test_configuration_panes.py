@@ -66,7 +66,7 @@ def test_configuration_summary_explains_parallelism_without_json_or_schema_point
     entry['gpu_allocation']['parallelism'] = parallelism
     entry['serving']['router'] = {'strategy': 'prefill-decode'}
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
-    page.goto(served[0])
+    page.goto(served[0] + '?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
     summary = page.locator('.configuration-summary')
     for text in expected:
         expect(summary).to_contain_text(text)
@@ -85,7 +85,7 @@ def test_technical_details_preserve_source_specs_and_command_caveat(page, served
         {'label': 'Legacy setting', 'state': 'unverified', 'value': None, 'source': 'config/legacy.yaml#/value'},
     ]
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
-    page.goto(served[0])
+    page.goto(served[0] + '?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
     technical = page.locator('.recipe-technical')
     expect(technical).not_to_have_attribute('open', '')
     technical.locator('summary').click()

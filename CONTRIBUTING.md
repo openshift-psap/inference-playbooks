@@ -278,3 +278,38 @@ schema changes.
 and tooling: layout structure, file ownership, hardware profile
 immutability, benchmark evidence requirements, and validation rules.
 These apply to all contributions regardless of author.
+## Custom recipe labels
+
+Optionally declare recipe-wide characteristics alongside `optimization_intent`:
+
+```yaml
+custom_labels:
+  - kv-cache-maximized
+```
+
+Use lowercase ASCII kebab-case (letters/digits separated by single hyphens),
+1–48 characters per label and at most 12 labels. Duplicate labels, null, whitespace,
+uppercase and other spellings are rejected, never silently normalized.
+`throughput-oriented` and `latency-oriented` are reserved for automatic labels.
+Future reservations require an audit of existing labels.
+
+Omission and `[]` both mean no labels. Labels apply to every platform, including
+blocked entries; platform overrides cannot redefine them. They appear as
+**Contributor labels — Declared characteristics; not verified performance claims**.
+They do not change maturity, evidence validation, manifests or Kubernetes labels.
+Keep free-form `optimization_intent` and serving-argument-checked `features`
+separate. The catalog supports one exact label filter or All, combined with other
+filters; changing models resets filters.
+
+Before choosing a label, consult the [global contributor label index](docs/custom-label-index.yaml).
+After adding, removing or renaming labels (or their recipes), regenerate it with
+`python3 tools/custom_labels.py` and include the updated document in the PR.
+CI checks freshness and presents labels for changed recipes in the maintained PR
+comment, including additions/removals and reuse versus new names relative to the
+comparison base. The index counts distinct recipes, not platform projections.
+The generated YAML has `schema_version: 1` and a `labels` mapping from each
+label to a sorted list of repository-relative recipe paths, including blocked
+recipes. An empty catalog of labels produces `labels: {}`. Recipe metadata is
+the source of truth; this index is programmatically readable, not a registry
+that contributors edit independently.
+Dashboard-wide label discovery/search is tracked in [#173](https://github.com/openshift-psap/inference-playbooks/issues/173).

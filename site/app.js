@@ -1,4 +1,4 @@
-// AI Hub Model Overview — v4 recipe catalog renderer.
+// Inference Playbooks — v4 recipe catalog renderer.
 // Retains the contributor shell, fonts, styles, selectors, tabs and drawers.
 // Contributor prose is text, never executable HTML. Preview requires HTTP.
 let CATALOG = null;
@@ -83,7 +83,11 @@ function dimension(entry, key) {
   return entry[key];
 }
 function matchingEntries() {
-  return modelEntries().filter(entry => Object.entries(state.filters).every(([key, value]) => !value || (key === 'workload' ? matchesWorkload(entry, value) : dimension(entry, key) === value)));
+  return modelEntries().filter(entry => Object.entries(state.filters).every(([key, value]) => {
+    if (!value) return true;
+    if (key === 'custom_label') return (entry.custom_labels || []).includes(value);
+    return key === 'workload' ? matchesWorkload(entry, value) : dimension(entry, key) === value;
+  }));
 }
 function updateUrl() {
   const url = new URL(location.href);
@@ -98,6 +102,144 @@ function chooseModel(id, requestedEntry = null) {
   const entries = modelEntries();
   state.entryId = entries.find(entry => entry.id === requestedEntry)?.id || entries.find(entry => !entry.blocked)?.id || entries[0]?.id || null;
   state.tab = 'config';
+}
+// Global discovery uses the full catalog, never the current model's filters.
+function mountSearch() {
+  const mount = document.getElementById('catalog-search');
+  if (new Set(CATALOG.models.map(model => model.id)).size < 10) return;
+  const text = values => values.filter(Boolean).join(' ').toLowerCase();
+  const models = [...new Map(CATALOG.models.map(model => [model.id, model])).values()];
+  const index = models.map(model => ({
+    model,
+    text: text([model.id, model.name]),
+    recipes: new Map(),
+  }));
+  const byModel = new Map(index.map(item => [item.model.id, item]));
+  for (const entry of [...CATALOG.entries].sort((a, b) => a.id.localeCompare(b.id))) {
+    const item = byModel.get(entry.model_id);
+    if (!item) continue;
+    if (!item.recipes.has(entry.recipe_id)) item.recipes.set(entry.recipe_id, []);
+    item.recipes.get(entry.recipe_id).push({
+      entry,
+      text: text([entry.recipe_id, entry.notes?.profile?.label, entry.notes?.profile?.headline,
+        entry.hardware.data.accelerators.model, entry.platform.stack, entry.platform.version,
+        platformKey(entry), entry.workload_profile, workloadLabel(entry.workload_profile), entry.scope]),
+    });
+  }
+  index.sort((a, b) => a.model.id.localeCompare(b.model.id));
+  mount.className = 'catalog-search';
+  mount.setAttribute('role', 'search');
+  mount.setAttribute('aria-label', 'Dashboard-wide catalog');
+  const label = node('label', 'Search all models and recipes');
+  label.htmlFor = 'catalog-search-input';
+  const controls = node('div', null, 'catalog-search__controls');
+  const input = node('input');
+  input.id = 'catalog-search-input';
+  input.type = 'search';
+  input.placeholder = 'Model, recipe, GPU, platform, workload';
+  input.setAttribute('aria-describedby', 'catalog-search-help');
+  const clear = node('button', 'Clear');
+  clear.type = 'button';
+  const help = node('p', 'Searches all models. Selecting a result resets configuration filters.', 'catalog-search__help');
+  help.id = 'catalog-search-help';
+  const status = node('p', '', 'catalog-search__status');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-atomic', 'true');
+  const results = node('ul', null, 'catalog-search__results');
+  results.setAttribute('aria-label', 'Search results');
+  results.hidden = true;
+  function reset() {
+    input.value = '';
+    results.replaceChildren();
+    results.hidden = true;
+    status.textContent = '';
+  }
+  function resultLink(label, model, entry) {
+    const link = node('a', label);
+    const url = new URL(location.href);
+    url.searchParams.set('model', model.id);
+    if (entry) url.searchParams.set('entry', entry.id);
+    else url.searchParams.delete('entry');
+    link.href = url.href;
+    link.addEventListener('click', event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      chooseModel(model.id, entry?.id);
+      history.pushState(null, '', url);
+      updateUrl();
+      reset();
+      render();
+      status.textContent = `Opened ${model.name || model.id}${entry ? ` — ${entry.recipe_id} — ${platformKey(entry)}` : ''}. Configuration filters reset.`;
+      const target = [...app.querySelectorAll('[data-focus-key]')].find(control =>
+        control.dataset.focusKey === `recipe:${state.entryId}`)
+        || [...app.querySelectorAll('[data-focus-key]')].find(control =>
+          control.dataset.focusKey === `model:${state.modelId}`);
+      if (target) target.focus();
+      else { app.tabIndex = -1; app.focus(); }
+    });
+    return link;
+  }
+  input.addEventListener('input', () => {
+    const query = input.value.trim().toLowerCase();
+    results.replaceChildren();
+    results.hidden = !query;
+    if (!query) { status.textContent = ''; return; }
+    let modelCount = 0, recipeCount = 0;
+    for (const item of index) {
+      const modelMatch = item.text.includes(query);
+      if (modelMatch) {
+        const row = node('li');
+        row.append(resultLink(`Model: ${item.model.name || item.model.id} (${item.model.id})`, item.model));
+        results.append(row);
+        modelCount++;
+      }
+      for (const [recipeId, entries] of item.recipes) {
+        const matches = entries.filter(candidate => modelMatch || candidate.text.includes(query));
+        if (!matches.length) continue;
+        const row = node('li');
+        row.append(node('strong', `${item.model.name || item.model.id} — ${recipeId}`));
+        for (const { entry } of matches) {
+          row.append(resultLink(`${platformKey(entry)} — ${entry.hardware.data.accelerators.model} — ${workloadLabel(entry.workload_profile)}${entry.blocked ? ' — Blocked' : ''}`, item.model, entry));
+        }
+        results.append(row);
+        recipeCount++;
+      }
+    }
+    status.textContent = modelCount || recipeCount
+      ? `${modelCount} models and ${recipeCount} recipes found. Choose a model or a recipe platform.`
+      : 'No results. Try a model, recipe, GPU, platform or workload.';
+  });
+  clear.addEventListener('click', () => { reset(); input.focus(); });
+  mount.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); reset(); input.focus(); }
+  });
+  window.addEventListener('popstate', reset);
+  controls.append(input, clear);
+  mount.append(label, controls, help, status, results);
+  mount.hidden = false;
+}
+function defaultSelection() {
+  const featured = CATALOG.featured;
+  // Omission retains the historical first-model / first-available-entry policy.
+  if (!featured) return {};
+  // Sort a copy by exact catalog identity, never presentation order or recency.
+  const entries = CATALOG.entries.filter(entry => !entry.blocked)
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const entry = entries.find(entry => entry.model_id === featured.model_id
+    && entry.platform.stack === featured.stack && entry.platform.version === featured.version
+    && (featured.recipe_id === undefined || entry.recipe_id === featured.recipe_id)) || entries[0];
+  if (entry) return { modelId: entry.model_id, entryId: entry.id };
+  // No available entries: retain inspectable blocked/model-only and empty states.
+  return { modelId: CATALOG.models.map(model => model.id).sort()[0] };
+}
+function chooseLocation() {
+  const query = new URLSearchParams(location.search);
+  // Presence (even an empty/invalid value) means explicit selection. Keep the
+  // existing recovery semantics for partial, stale and mismatched deep links.
+  const selection = query.has('model') || query.has('entry')
+    ? { modelId: query.get('model'), entryId: query.get('entry') }
+    : defaultSelection();
+  chooseModel(selection.modelId, selection.entryId);
 }
 function selectFilter(key, value) {
   state.filters[key] = value;
@@ -133,15 +275,23 @@ function filterOptions(key, label, options, disabled = false) {
   group.append(node('legend', label));
   for (const [value, text] of options) {
     const selected = (state.filters[key] || '') === value;
-    const unavailable = key === 'platform' && value !== '' && !modelEntries().some(entry => dimension(entry, 'platform') === value);
+    const unavailable = ['platform', 'gpu_model'].includes(key) && value !== '' && !modelEntries().some(entry => dimension(entry, key) === value);
     const option = node('label', null, `filter-option${selected ? ' filter-option--selected' : ''}${unavailable ? ' filter-option--unavailable' : ''}`);
     const radio = node('input');
     radio.type = 'radio'; radio.name = `catalog-filter-${key}`; radio.value = value; radio.checked = selected;
     radio.disabled = unavailable;
-    if (unavailable) option.title = 'No recipes for this platform family and selected model.';
+    if (unavailable && key === 'platform') option.title = 'No recipes for this platform family and selected model.';
     radio.dataset.focusKey = `filter:${key}:${value}`;
     radio.addEventListener('change', () => { if (!radio.disabled && !group.disabled) selectFilter(key, radio.value); });
-    option.append(radio, node('span', text)); group.append(option);
+    option.append(radio, node('span', text));
+    if (unavailable && key === 'gpu_model') {
+      const description = node('span', 'No recipe available', 'filter-option-description');
+      description.id = `filter-${key}-${value}-description`;
+      radio.setAttribute('aria-label', text);
+      radio.setAttribute('aria-describedby', description.id);
+      option.append(description);
+    }
+    group.append(option);
   }
   return group;
 }
@@ -228,6 +378,15 @@ function renderModelCard(model, entry) {
   if (entry?.validation.qualification) content.append(node('p', `${entry.validation.qualification} Tested on ${entry.validation.tested_platform.stack} ${entry.validation.tested_platform.version}.`));
   card.append(icon, content); return card;
 }
+function renderContributorLabels(entry) {
+  const result = node('span', null, 'contributor-labels');
+  result.append(node('strong', 'Contributor labels'),
+    node('span', 'Declared characteristics; not verified performance claims', 'contributor-labels__explanation'));
+  const values = node('span', null, 'contributor-labels__values');
+  for (const value of entry.custom_labels) values.append(node('span', value, 'contributor-label'));
+  result.append(values);
+  return result;
+}
 function renderSelectors() {
   const result = node('div', null, 'selectors');
   const models = node('fieldset', null, 'model-options');
@@ -249,16 +408,25 @@ function renderSelectors() {
   result.append(models);
   result.append(node('p', 'Choose a workload, then hardware and deployment scope. Workload names describe source benchmark profiles, not maximum runtime guarantees.'));
   const entries = modelEntries();
-  result.append(filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
+  const filters = node('div', null, 'configuration-filters');
+  filters.append(
+    filterOptions('workload', 'Workload', [['', 'All'], ['8k1k', '8k/1k'], ['agentic', 'Agentic workload']]),
+    filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'GB200', 'H200', 'H100'].map(value => [value, value])]),
+    filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
+    filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
   const family = state.filters.platform || '';
   const versions = family ? [...new Set(entries.filter(entry => dimension(entry, 'platform') === family).map(entry => entry.platform.version))].sort(compareVersions) : [];
-  result.append(filterOptions('version', 'Version', [['', 'All versions'], ...versions.map(value => [value, value])], !versions.length));
+  if (versions.length === 1) {
+    const version = node('div', null, 'version-metadata');
+    version.append(node('strong', 'Version'), node('span', versions[0]));
+    filters.append(version);
+  } else {
+    filters.append(filterOptions('version', 'Version', [['', 'All versions'], ...versions.map(value => [value, value])], !versions.length));
+  }
+  result.append(filters);
   if (family && !versions.length) result.append(node('p', 'No versions are available for this platform family and model.', 'platform-unavailable'));
-  result.append(filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'H200', 'H100'].map(value => [value, value])]));
-  const pair = node('div', null, 'filter-pair');
-  pair.append(filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
-    filterOptions('workload', 'Workload', [['', 'All'], ['8k1k', '8k/1k'], ['agentic', 'Agentic workload']]));
-  result.append(pair);
+  const labels = [...new Set(entries.flatMap(entry => entry.custom_labels || []))].sort();
+  if (labels.length) result.append(filterOptions('custom_label', 'Contributor labels', [['', 'All'], ...labels.map(value => [value, value])]));
   const matches = matchingEntries();
   if (matches.length) {
     const recipes = node('fieldset', null, 'recipe-options');
@@ -278,7 +446,8 @@ function renderSelectors() {
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
-        node('span', platformKey(entry), 'recipe-option__platform'), badges);
+        node('span', `${platformKey(entry)} · Engine: ${entry.engine.version || 'Unknown'}`, 'recipe-option__platform'), badges);
+      if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       recipes.append(label);
     }
     result.append(recipes);
@@ -296,6 +465,7 @@ function renderConfigure(entry) {
   const details = node('section', null, 'configuration-pane configuration-details');
   details.setAttribute('aria-label', 'Configuration details');
   details.append(node('h2', 'Configuration details'));
+  if (entry.custom_labels?.length) details.append(renderContributorLabels(entry));
   const inventory = entry.hardware.data.accelerators.count_per_node;
   const summary = table(['Property', 'Value'], [
     ['Checkpoint', entry.serving.model], ['Precision (declared)', entry.quantization || 'Not specified'],
@@ -504,8 +674,42 @@ function harnessHeader(key, raw) {
 }
 
 function testedPlatform(run) {
-  const platform = run.platform || run.environment?.platform;
-  return platform ? `${platform.stack} ${platform.version}` : null;
+  const primary = run.platform, legacy = run.environment?.platform;
+  const complete = platform => platform?.stack && platform?.version;
+  if (primary && legacy && (!complete(primary) || !complete(legacy) || primary.stack !== legacy.stack || primary.version !== legacy.version)) return null;
+  const platform = primary || legacy;
+  return complete(platform) ? `${platform.stack} ${platform.version}` : null;
+}
+function renderAttribution(item, entry) {
+  const block = node('div', null, 'evidence-attribution');
+  const attribution = item.attribution;
+  const platform = attribution?.tested_platform;
+  const label = platform ? `${platform.stack} ${platform.version}` : testedPlatform(item.run);
+  const origin = attribution?.origin || 'unknown';
+  let text = origin === 'unknown'
+    ? `Tested platform unknown or conflicting; these numbers cannot be attributed to the selected configuration. ${attribution?.origin_reason || ''}`
+    : `Measured on ${label}.`;
+  if (origin === 'other-platform') text += ` The selected platform, ${entry.platform.stack} ${entry.platform.version}, was not benchmarked by this run.`;
+  block.append(node('p', text));
+  const config = attribution?.configuration;
+  if (config?.state !== 'proven') block.append(node('p', config?.reason || 'Equivalence to the selected current configuration has not been established.'));
+  if (item.run.evidence_source === 'contributor-forge') block.append(node('p', 'Contributor-controlled evidence, not independent validation.'));
+  const testedEngine = attribution?.tested_engine || item.run.environment?.vllm_version;
+  if (testedEngine && attribution?.engine_relation !== 'same-engine') {
+    const prefix = attribution?.engine_relation === 'earlier-engine' ? 'Measured on earlier engine' : 'Recorded engine';
+    block.append(node('p', `${prefix}: vLLM ${testedEngine}; selected engine: ${entry.engine?.version || 'unknown'}.`));
+  }
+  block.append(sourceLink(attribution?.run_source || item.source, 'Run source'), node('span', ' · '),
+    sourceLink(attribution?.result_source || item.result_source, 'Result source'));
+  if (attribution?.tested_revision_source) block.append(node('span', ' · '), sourceLink(attribution.tested_revision_source, 'Tested recipe revision'));
+  block.append(node('p', attribution?.source_note || 'Exact tested manifest link is unavailable.'));
+  if (attribution?.origin_entry_id) {
+    const link = node('a', 'Browse originating platform (current configuration)');
+    const query = new URLSearchParams({model: entry.model_id, entry: attribution.origin_entry_id});
+    link.href = `?${query}`;
+    block.append(link);
+  }
+  return block;
 }
 function testedImage(run) {
   if (run.environment?.image_visibility === 'private') return 'Withheld (private pre-release image)';
@@ -514,7 +718,7 @@ function testedImage(run) {
 function renderManualEvidence(item, entry) {
   const fragment = document.createDocumentFragment();
   let qualification = 'Manually collected AIPerf — contributor-controlled evidence, not independent validation. Full-sweep describes declared concurrency coverage only.';
-  if (entry.validation.run_id !== item.run.run_id) qualification += ' Historical evidence; equivalence to the selected serving configuration has not been established.';
+  if (!item.attribution) qualification += ' Historical evidence; equivalence to the selected serving configuration has not been established.';
   fragment.append(node('p', qualification, 'evidence-qualification'));
   if (item.run.environment?.qualification) fragment.append(node('p', item.run.environment.qualification, 'evidence-qualification'));
   const datasets = item.run.workload?.input_config?.datasets || [];
@@ -561,7 +765,7 @@ function renderEvidenceDetail(item, entry) {
     ['Hardware profile', item.run.hardware_profile], ['Profile revision when tested', item.run.hardware_profile_revision],
     ['Scope', item.run.deployment_scope]
   ]));
-  if (entry.validation.run_id !== item.run.run_id) details.append(node('p', 'Historical evidence for this recipe; equivalence to the selected serving configuration has not been established.'));
+  if (item.attribution?.configuration.state !== 'proven') details.append(node('p', item.attribution?.configuration.reason || 'Historical evidence for this recipe; equivalence to the selected serving configuration has not been established.'));
   details.append(table(['Metric', 'Value / explicit units and statistics'], Object.entries(item.result.metrics)));
   if (item.run.command) details.append(drawer('benchmark-command.sh', item.run.command));
   details.append(drawer('run.yaml', item.run_body), drawer('result.json', item.result_body));
@@ -575,6 +779,9 @@ function renderBenchmark(entry) {
   if (!entry.evidence.length) { panel.append(node('div', 'No committed benchmark evidence for this recipe', 'banner')); return panel; }
   const evidence = entry.evidence.filter(item => !state.filters.workload || evidenceWorkloads(item, entry).includes(state.filters.workload));
   if (!evidence.length) { panel.append(node('div', 'No benchmark evidence identified for this workload and platform', 'banner')); return panel; }
+  if (evidence.some(item => item.attribution?.origin === 'other-platform')) {
+    panel.append(node('div', 'Includes measurements from another platform. Each run below identifies the platform actually benchmarked.', 'banner companion-notice'));
+  }
 
   // Group evidence by harness
   const groups = new Map();
@@ -591,6 +798,7 @@ function renderBenchmark(entry) {
     // Distinct runs/workloads are not points on one performance curve.
     for (const item of items) {
       const runSection = node('section', null, 'benchmark-run');
+      runSection.append(renderAttribution(item, entry));
       if (item.run.evidence_source === 'local-aiperf') runSection.append(renderManualEvidence(item, entry));
       if (item.run.environment?.image_visibility === 'private') {
         runSection.append(node('p', 'Results collected using a private pre-release image. Image identity is withheld.', 'evidence-qualification'));
@@ -650,8 +858,8 @@ function render() {
   const focusKey = app.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
   function restoreFocus() {
     if (!focusKey) return;
-    const controls = [...app.querySelectorAll('[data-focus-key]')];
-    // A removed tab returns to Configure; a removed control returns to the selected recipe
+    const controls = [...app.querySelectorAll('[data-focus-key]')].filter(control => !control.matches(':disabled'));
+    // A removed tab returns to Configure; a removed or disabled control returns to the selected recipe
     // or the selected model radio. Do not steal focus on initial load or from outside the app.
     const target = controls.find(control => control.dataset.focusKey === focusKey)
       || (focusKey.startsWith('tab:') && controls.find(control => control.dataset.focusKey === 'tab:config'))
@@ -664,9 +872,13 @@ function render() {
   if (!CATALOG.models.length) { app.append(node('div', 'No models are available.', 'banner')); restoreFocus(); return; }
   const model = currentModel(), entry = currentView();
   const layout = node('div', null, 'catalog-layout');
-  layout.append(node('div', `AI Hub / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
+  layout.append(node('div', `Inference Playbooks / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
   if (!entry) layout.append(node('div', 'No recipes match this model and selection.', 'banner'));
-  else if (entry.blocked) layout.append(node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending'));
+  else if (entry.blocked) {
+    const blocked = node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending');
+    if (entry.custom_labels?.length) blocked.append(renderContributorLabels(entry), sourceLink(entry.source, 'Recipe source'));
+    layout.append(blocked);
+  }
   else {
     layout.append(renderTabs(entry));
     const panel = node('div', null, 'panel');
@@ -683,9 +895,8 @@ async function boot() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     CATALOG = await response.json();
     if (CATALOG.schema_version !== 2 || !Array.isArray(CATALOG.models) || !Array.isArray(CATALOG.entries)) throw new Error('Unsupported catalog contract');
-    const query = new URLSearchParams(location.search);
-    chooseModel(query.get('model'), query.get('entry')); render();
-    window.addEventListener('popstate', () => { const params = new URLSearchParams(location.search); chooseModel(params.get('model'), params.get('entry')); render(); });
+    chooseLocation(); render(); mountSearch();
+    window.addEventListener('popstate', () => { chooseLocation(); render(); });
   } catch (error) { app.replaceChildren(node('div', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner')); }
 }
 document.addEventListener('DOMContentLoaded', boot);

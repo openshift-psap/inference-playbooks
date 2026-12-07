@@ -108,6 +108,13 @@ jobs:
           --require-converted-raw
           --base "$BASE"
           --head "$HEAD"
+      - name: Present contributor labels for PR review
+        env:
+          BASE: ${{ steps.comparison.outputs.base }}
+          HEAD: ${{ steps.comparison.outputs.head }}
+        run: python3 tools/custom_labels.py --base "$BASE" --head "$HEAD"
+      - name: Check generated contributor label index
+        run: python3 tools/custom_labels.py --check
       - name: Test native AIPerf normalization and offline replay
         run: |
           python3 -m pip install pytest==8.3.4

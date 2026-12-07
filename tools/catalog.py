@@ -156,6 +156,65 @@ def compatibility_signature(repo: Path, directory: Path, recipe: dict, serving: 
             "model_storage": [binding for artifact in artifacts for binding in artifact["model_storage"]]}
 
 
+def configuration_applicability(entry: dict, run: dict) -> dict:
+    """Configuration proof is independent of origin, maturity and image identity."""
+    signature = entry.get("compatibility_signature", {})
+    snapshot = run.get("environment", {}).get("catalog_compatibility")
+    if not snapshot:
+        return {"state": "unproven", "reason": "Configuration comparison metadata was not recorded for this run."}
+    if not all(signature.get(key) for key in ("model_revision", "workload_sha256", "final_runtime")):
+        return {"state": "unproven", "reason": "Equivalence to the selected current configuration has not been established."}
+    if snapshot != signature:
+        return {"state": "mismatch", "reason": "The recorded configuration snapshot differs from the selected current configuration."}
+    return {"state": "proven", "reason": "The recorded configuration snapshot matches the selected current configuration."}
+
+
+def evidence_attribution(entry: dict, item: dict, entry_ids: set[str]) -> dict:
+    """Per-entry presentation metadata; never modify the shared run or result."""
+    run = item["run"]
+    primary = run.get("platform")
+    legacy = run.get("environment", {}).get("platform")
+
+    def identity(value):
+        if isinstance(value, dict) and all(isinstance(value.get(key), str) and value[key] for key in ("stack", "version")):
+            return {key: value[key] for key in ("stack", "version")}
+        return None
+
+    tested = identity(primary) if primary is not None else identity(legacy)
+    reason = None
+    if primary is not None and legacy is not None and (
+        identity(primary) is None or identity(legacy) is None or identity(primary) != identity(legacy)
+    ):
+        tested, reason = None, "Recorded platform identities conflict or are incomplete."
+    if tested is None:
+        relation = "unknown"
+        reason = reason or "Tested platform identity is missing or incomplete."
+    else:
+        relation = "same-platform" if tested == entry["platform"] else "other-platform"
+    origin_id = json.dumps([entry["model_id"], entry["recipe_id"], tested["stack"], tested["version"]],
+                           ensure_ascii=False, separators=(",", ":")) if tested else None
+    revision = run.get("forge", {}).get("tested_revision")
+    tested_source = None
+    if isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision):
+        tested_source = {"path": revision, "url": f"{REPOSITORY_URL}/tree/{revision}"}
+    tested_engine = run.get("environment", {}).get("vllm_version")
+    engine = entry.get("engine", {})
+    comparison = (compare_versions(engine["version"], tested_engine)
+                  if engine.get("state") == "resolved" and isinstance(tested_engine, str) else None)
+    return {"run_id": run["run_id"], "tested_platform": tested,
+            "origin": relation, "origin_reason": reason,
+            "origin_entry_id": origin_id if origin_id in entry_ids else None,
+            "configuration": configuration_applicability(entry, run),
+            "tested_engine": tested_engine,
+            "engine_relation": ("unknown" if comparison is None else "same-engine" if comparison == 0
+                                else "earlier-engine" if comparison > 0 else "later-engine"),
+            "tested_revision_source": tested_source,
+            "tested_manifest_source": None,
+            "source_note": "Exact tested manifest link is unavailable.",
+            "run_source": copy.deepcopy(item.get("source")),
+            "result_source": copy.deepcopy(item.get("result_source"))}
+
+
 def validation_badge(entry: dict, evidence: list[dict]) -> dict:
     empty = {"state": "none", "label": None, "run_id": None, "reason": "No applicable validated benchmark evidence"}
     if entry["blocked"] or entry["maturity"] not in {"validated", "production"} or entry["engine"]["state"] != "resolved":
@@ -190,8 +249,31 @@ def validation_badge(entry: dict, evidence: list[dict]) -> dict:
     return empty
 
 
+def site_settings(repo: Path) -> dict:
+    """Optional presentation settings, separate from recipe/evidence metadata."""
+    path = repo / "site/settings.yaml"
+    if not path.exists():
+        return {}
+    try:
+        settings = load_yaml(path)
+    except (ValueError, yaml.YAMLError) as error:
+        raise ValueError(f"{path}: {error}") from error
+    if set(settings) - {"featured"}:
+        raise ValueError(f"{path}: expected a mapping containing only featured")
+    if "featured" not in settings:
+        return settings
+    featured = settings["featured"]
+    required = {"model_id", "stack", "version"}
+    if (not isinstance(featured, dict) or not required <= set(featured)
+            or set(featured) - required - {"recipe_id"}
+            or any(not isinstance(value, str) or not value.strip() for value in featured.values())):
+        raise ValueError(f"{path}: featured requires non-empty string model_id, stack, version and optional recipe_id")
+    return settings
+
+
 def build_catalog(repo: Path, build: dict | None = None) -> dict:
     repo = repo.resolve()
+    settings = site_settings(repo)
     build = build_identity(repo) if build is None else build
     registry = load_schema_registry(repo)
     schemas = {name: load_schema(repo, name) for name in ("model", "recipe", "hardware-profile", "recipe-notes", "platform-overrides", "benchmark-run", "benchmark-result")}
@@ -289,6 +371,7 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
                      "scope": recipe["deployment"]["scope"], "workload_profile": recipe["workload_profile"],
                      "quantization": recipe.get("quantization"),
                      "optimization_intent": recipe["optimization_intent"], "deployment_mode": recipe["deployment_mode"],
+                     "custom_labels": recipe.get("custom_labels", []),
                      "hardware": {"path": recipe["hardware_profile"], "revision": profile["profile_revision"],
                                   "accelerator_key": profile["accelerator_key"], "data": profile,
                                   "source": source_link(repo, profile_path, build)},
@@ -304,7 +387,19 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
             entry["validation"] = validation_badge(entry, evidence)
             entries.append(entry)
             models[recipe["model_id"]]["entry_ids"].append(entry_id)
-    return {"schema_version": SCHEMA_VERSION, "build": build, "models": list(models.values()), "entries": entries}
+    for entry in entries:
+        entry["evidence"] = [{**item, "attribution": evidence_attribution(entry, item, identities)}
+                             for item in entry["evidence"]]
+    catalog = {"schema_version": SCHEMA_VERSION, "build": build, "models": list(models.values()), "entries": entries}
+    if "featured" in settings:
+        featured = settings["featured"]
+        catalog["featured"] = featured
+        if not any(not entry["blocked"] and entry["model_id"] == featured["model_id"]
+                   and entry["platform"] == {"stack": featured["stack"], "version": featured["version"]}
+                   and ("recipe_id" not in featured or entry["recipe_id"] == featured["recipe_id"])
+                   for entry in entries):
+            print(f"Warning: site/settings.yaml featured target unavailable: {json.dumps(featured, sort_keys=True)}; dashboard will use deterministic fallback", file=sys.stderr)
+    return catalog
 
 
 def main() -> int:
