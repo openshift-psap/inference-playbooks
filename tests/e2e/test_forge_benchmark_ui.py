@@ -37,7 +37,8 @@ def test_mixed_workload_discovery_and_filtered_evidence(benchmark_page):
 def benchmark_page(page):
     page.set_content('<div id="app"></div>')
     page.add_script_tag(content='window.chartConfigs = []; window.Chart = class { constructor(canvas, config) { chartConfigs.push(config); } destroy() {} };')
-    page.add_script_tag(content=(REPO / 'site/app.js').read_text())
+    for script in ('comparison.js', 'comparison-selection.js', 'evidence-attribution.js', 'app.js'):
+        page.add_script_tag(content=(REPO / 'site' / script).read_text())
     return page
 
 

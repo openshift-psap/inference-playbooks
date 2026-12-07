@@ -1,0 +1,173 @@
+# Benchmark comparison v1
+
+`compare.html` is the standalone comparison page. Benchmark recipe cards offer a
+top-right Compare control: a single run is toggled directly, multiple runs use
+a workload/harness/platform/run-ID picker. Existing run IDs can be copied from
+the comparison inventory and added directly. No new recipe-level measurement ID
+is introduced.
+
+The comparison surface is graph-only: overlaid measured concurrency sweeps, with
+no numeric comparison table or common-load selector. Each run uses its own numeric
+concurrency axis values. Default graphs show output throughput, TTFT p95 and ITL
+p95; each graph's metric selector exposes the other explicitly defined statistics.
+GuideLLM and AIPerf have separate, initially expanded collapsible sections, each
+with independent graph metric choices, harness description and selected-run
+metadata/inspectors. Both harnesses can be selected together: eligibility is
+evaluated within each section, never across harnesses. Different workload keys
+within a harness remain subject to the same exact-identity checks.
+
+## Identity and eligibility
+
+Maintainers guarantee that a workload key denotes an equivalent workload and
+assign new keys when it changes. This deliberately supersedes the historical
+fingerprint wording in #71/#162. Comparison does not reconstruct fingerprints,
+fetch old configurations, or divide the same key by configuration hashes.
+Ingestion integrity/replay checks and catalog badge compatibility remain intact.
+
+`tools/comparison.py` resolves the run's own harness expectation, checking explicit
+test-label keys for contradictions. Without an expectation it accepts a consistent
+explicit harness-specific `benchmark_key`. Validated contributor records use their
+matching `workload.key`/`workload.harness`. Manual AIPerf profile names do not
+establish approved identity. Keys are exact, with no aliases or recipe-name inference.
+
+Every valid recipe-referenced run is discoverable, including ineligible runs.
+Approved-key sweeps require one exact key and harness and valid concurrency points,
+but do not require a common load. Duplicate loads, contradictory identity and
+unsupported rate semantics produce stable exclusion reasons. `rps` is measured
+throughput, never offered load. Rate mode is not supported in v1.
+
+Manual AIPerf sweeps with the same recorded profile and harness can be overlaid
+for exploration with a visible **workload equivalence unverified** qualification.
+The handwritten profile is displayed as `recorded_profile`, never promoted to an
+approved key or a fingerprint. This graph-only allowance relaxes only
+`missing-approved-key`, not structural/load errors. Different recorded manual
+profiles, mixed manual/approved-key identities and different approved keys remain
+separate. The stricter `evaluateSelection`/`selectLoad` API still requires an
+approved identity and an actual common load for future head-to-head analysis.
+
+Smoke/partial coverage is conspicuous but does not prohibit comparing a measured
+point. Models, platforms, hardware and engines may differ; these are displayed,
+not used as an implied equality requirement. Orientation may introduce its own
+stricter cohort policy later.
+
+## Generated catalog
+
+The existing catalog schema and entry evidence remain compatible. A new
+`comparison: {version: 1, metrics: MetricDefinition[], runs: ComparisonRun[]}`
+section contains runs sorted by ID exactly once, collected after evidence validation
+and before platform projection.
+
+Each run contains:
+
+- `id`, owning `model_id`/`recipe_id`, `evidence_source`, and associated `entry_ids`;
+- `workload: {key, harness, identity_source, recorded_profile, issues}`;
+- `tested`: recorded platform, engine, hardware-profile path/revision, accelerator
+  key, model revision, Forge recipe revision and private-image qualification;
+- `completeness`, `eligibility: {eligible, reasons}`, and sorted `points`;
+- `sources`: build-aware run/result/tested-revision links plus artifacts with their
+  type, URI/path and checksum. Local artifact paths are resolved within the run
+  directory using the catalog's confined path helper;
+- `evidence_ref: {entry_id, run_id}`, an explicit reference to existing
+  `entries[].evidence[]`, avoiding another copy of raw bodies.
+
+Entry-relative attribution is never promoted to a canonical run-level badge.
+The shared `evidence-attribution.js` renderer accepts no selected entry for the
+standalone inspector, preserving recorded platform/engine, source and contributor/
+private-image qualification without borrowing a current entry's applicability.
+
+A point has `id` (`<run_id>:concurrency:<integer>`),
+`load: {kind: "concurrency", concurrency}`, supported `metrics`, `issues`, and
+`source: {run_id, result_path, pointer}`. Sweep source pointers retain original
+array indexes even when points are sorted. A metrics-only summary becomes a point
+only with an explicit valid `reference_concurrency` and no unsupported load mode;
+otherwise it remains inspectable with `missing-load`. Sweep records never use the
+top-level summary as an additional point.
+
+Metric descriptors contain `id`, `label`, `unit`, `statistic`. Output and total
+throughput are separate, ITL and TPOT are separate, percentiles and average never
+substitute for each other. `itl_ms` remains “average (legacy)”. Fractions are
+displayed as fractions, without percentage conversion. Zero stays zero, null/
+absent is “Not recorded”, nonnumeric/nonfinite supported values are excluded with
+`invalid-metric`. Unknown fields remain in original source inspection.
+
+## Shared JavaScript API
+
+`site/comparison.js` is pure, available as browser `Comparison` and Node CommonJS:
+
+| Function | Return |
+| --- | --- |
+| `getComparisonRuns(catalog)` | Canonical v1 runs |
+| `resolveRunIds(runs, ids)` | `{runs, unknownIds}`, deduplicated in selection order |
+| `groupRuns(runs)` | `{groups: [{id, key, harness, unverified, runs}], ineligible}`; manual-profile groups use a separate namespace |
+| `evaluateSelection(runs)` | `{eligible, reasons, commonLoads, unmatchedLoads}` |
+| `evaluateSweepSelection(runs)` | `{eligible, reasons, warnings, commonLoads, unmatchedLoads}`; common loads are informational, not a graph gate |
+| `selectLoad(runs, load)` | `{rows: [{run, point}], excluded, sources}` |
+| `sweepSeries(runs, metricId)` | `{series: [{run, points}], excluded, warnings}` with exact measured x/y, missing reasons and metric source pointers |
+| `metricDefinition(id, definitions)` | Catalog metric descriptor or null |
+| `metricValue(point, id)` | `{value, reason, pointer}` to the exact metric |
+
+`selectLoad` refuses incompatible/duplicate selections, unknown load shapes and
+noncommon loads. No nearest-neighbor pairing, rounding, interpolation, aggregation,
+or per-run reference fallback is performed. A selected pair with no shared load
+receives `no-common-load` only from the strict matched-load API. The graph API
+preserves both disjoint sweeps.
+
+## UI state and downstream boundary
+
+`comparison-selection.js` stores `{version: 1, run_ids, disabled_run_ids, load, active_point_id}` in
+session storage (current browser tab and site origin). Both pages use it. A storage
+failure is visible. Unknown/stale selected IDs remain visible and must be removed
+before comparing. Reset clears selection and the workload filter.
+
+The workload selector changes candidate visibility only; hidden selections are
+disclosed and retained. Cross-key selections stay visible with reasons. No implicit
+selection is made from the visible population. The old `load` state field is retained
+for compatibility but ignored by graphs.
+
+Selected runs appear as compact cards in an adaptive-column grid at the top,
+with accessible on/off switches and
+right-edge × removal buttons. Off runs stay selected but are excluded from graph
+eligibility and rendering; their off state survives reloads. Removing or explicitly
+re-adding a run clears its off state. Older session state defaults all runs to on.
+Long recipe/run IDs are visually ellipsized, with full text retained in accessible
+content and titles. The grid uses one column on narrow screens and adds columns
+as width permits.
+
+Available runs is an initially collapsed section with its workload
+filter and pagination: 10 runs per page by default, selectable 10/25/50, previous/
+next controls and a page/range count. Filtering or changing page size resets to
+page one; selection never changes when paging or collapsing. Collapse state,
+page and per-harness metric choices persist across in-page rerenders. Session
+storage continues to preserve selected IDs across page navigation/reloads.
+
+`ComparisonUI.renderGraphs(container, selectedRuns, harness)` uses shared `sweepSeries`.
+`comparison-graphs.js` renders local SVG graphs without a CDN dependency. Axes are
+numeric, consistent run colors identify traces, and measured markers are keyboard
+buttons with exact values and source pointers. Click/Enter/Space opens active-point
+inspection. Dashed lines are visual guides between observations within the same
+run, not synthesized values; missing metrics break the line. No interpolation,
+extrapolation, nearest-load pairing or equal-load superiority is inferred.
+Every omitted metric point is disclosed beneath its graph. Unknown metric fields
+and full provenance remain in expandable inspectors; there is no numeric table.
+
+Sweep visualization is distinct from PR06's future Pareto policy: use `selectLoad`
+for a matched-load frontier, not the union of all points in the displayed sweeps.
+
+PR07 may add model, hardware, tested platform/version, recipe and execution-date
+facets over this inventory. No canonical execution-date adapter is established in
+v1; dates must not be inferred from Git, build time or platform introduction.
+PR08 owns orientation policy and consumes these primitives. Neither frontier nor
+orientation classification, ranking, per-GPU normalization or thresholds ship here.
+
+## Verification
+
+Run the Python and Node-backed contract tests plus browser regressions:
+
+```sh
+python -m pytest tests/test_comparison.py tests/test_comparison_ui.py -q
+python -m pytest tests/e2e/test_comparison_page.py tests/e2e/test_forge_benchmark_ui.py -q
+python tools/build-site.py
+```
+
+Repository staged validation and manifest drift gates also apply. Site builds
+produce local artifacts only.
