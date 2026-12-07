@@ -179,9 +179,16 @@ def serving_arguments(container):
     """Read vLLM argv, including the shell/eval form used by LWS and KServe."""
     command, args = container.get('command', []), container.get('args', [])
     try:
+        parts = [*command, *args]
+        script_index = None
+        if command and command[0].rsplit('/', 1)[-1] in ('sh', 'bash', 'dash'):
+            script_index = next((i + 1 for i, part in enumerate(parts[1:], 1)
+                                 if re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', part)), None)
         tokens = []
-        for part in [*command, *args]:
-            tokens.extend(shlex.split(part))
+        for i, part in enumerate(parts):
+            # Controller shell comments can contain unmatched quotes. Only the
+            # shell script has comments; literal argv/env values may contain #.
+            tokens.extend(shlex.split(part, comments=i == script_index))
         # KServe wraps the final invocation in eval "exec vllm serve ...".
         expanded = []
         for token in tokens:

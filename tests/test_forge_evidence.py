@@ -426,6 +426,26 @@ def test_equivalent_model_argument_forms(container):
     assert serving_arguments(container) == ('/weights/checkpoint', 'release/v2')
 
 
+@pytest.mark.parametrize('shell,option', [('bash', '-c'), ('/bin/bash', '-lc'), ('/bin/sh', '-c')])
+def test_controller_shell_comments_do_not_break_serving_arguments(shell, option):
+    container = {
+        'command': [shell, option, """# Ensure it's a directory before proceeding
+# A comment mentioning vllm serve must not become the invocation.
+eval "exec vllm serve /weights/checkpoint ${VLLM_ADDITIONAL_ARGS} $@"
+""", '--'],
+        'env': [{'name': 'VLLM_ADDITIONAL_ARGS',
+                 'value': '--revision release/v2#checkpoint --speculative-config \'{"method":"mtp","num_speculative_tokens":3}\''}],
+    }
+    assert serving_arguments(container) == ('/weights/checkpoint', 'release/v2#checkpoint')
+
+
+def test_literal_serving_arguments_preserve_hash_characters():
+    assert serving_arguments({
+        'command': ['vllm', 'serve'],
+        'args': ['/weights/checkpoint#model', '--revision=release/v2#checkpoint'],
+    }) == ('/weights/checkpoint#model', 'release/v2#checkpoint')
+
+
 @pytest.fixture
 def pvc_parent_intake(parent_intake):
     repo, path, _, client, parent, artifacts, raw = parent_intake
