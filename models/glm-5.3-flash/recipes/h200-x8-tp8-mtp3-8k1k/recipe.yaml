@@ -49,3 +49,6 @@ deployment:
       size: 400Gi
       access_modes: [ReadWriteOnce]
     why: Pre-populated verified checkpoint under GLM-5.3-Flash; the overlay selects that subdirectory.
+benchmark_runs:
+- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-guidellm/run.yaml
+- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-aiperf/run.yaml
