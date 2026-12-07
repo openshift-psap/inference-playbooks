@@ -213,7 +213,23 @@ code {
   border-bottom-color: #EE0000;
 }
 
-.nav__link:focus-visible {
+.nav__github {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  color: #fff;
+  border-radius: 4px;
+}
+
+.nav__github:hover {
+  background: #3C3F42;
+}
+
+.nav__link:focus-visible,
+.nav__github:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 4px;
 }
@@ -1002,8 +1018,7 @@ code {
     padding: 12px 16px;
   }
 
-  .nav__links,
-  .nav > div:last-child {
+  .nav__links {
     flex-shrink: 0;
   }
 
