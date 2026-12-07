@@ -1,5 +1,11 @@
 # Schema changelog
 
+## Capped manual AgentX evidence
+
+- Recipes may declare `aiperf-agentx-1m` for the 1,048,576-token capped workload
+  recorded in manual AIPerf exports. This names the measured workload accurately;
+  it does not add contributor-runner support or grant validation qualification.
+
 ## Contributor custom labels
 
 - Recipe v4 adds optional `custom_labels`: up to 12 unique lowercase ASCII
