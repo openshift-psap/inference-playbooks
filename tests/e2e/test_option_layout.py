@@ -51,10 +51,11 @@ def test_single_recipe_model_still_shows_all_filter_options(page, served, width)
     entry = next(entry for entry in payload['entries'] if entry['model_id'] == model['id'])
     group = page.locator('[data-filter="scope"]')
     incompatible = 'Multi-node' if entry['scope'] == 'single-node' else 'Single-node'
-    group.get_by_role('radio', name=incompatible, exact=True).check()
-    expect(group.get_by_role('radio', name=incompatible, exact=True)).to_be_checked()
-    expect(page.locator('.recipe-option')).to_have_count(0)
-    expect(page.locator('.banner')).to_contain_text('No recipes match')
+    expect(group.get_by_role('radio', name=incompatible, exact=True)).to_be_disabled()
+    compatible = 'Single-node' if entry['scope'] == 'single-node' else 'Multi-node'
+    group.get_by_role('radio', name=compatible, exact=True).check()
+    expect(group.get_by_role('radio', name=compatible, exact=True)).to_be_checked()
+    expect(page.locator('.recipe-option')).to_have_count(1)
     assert_options_fit(page)
     selected = group.locator('.filter-option--selected')
     assert selected.evaluate('el => getComputedStyle(el).boxShadow') != 'none'
