@@ -28,6 +28,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Trust mounted checkout
+        # Container run steps may have a different HOME/UID than actions/checkout.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
       - name: Install pinned build and test dependencies
         run: python3 -m pip install -r tools/requirements.txt -r tools/requirements-dev.txt
       - name: Install Kustomize
