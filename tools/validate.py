@@ -556,6 +556,11 @@ def validate_benchmark_run(repo: Path, path: Path, run: dict) -> tuple[list[str]
         elif artifact_uri:
             if not artifact.get("checksum"):
                 errors.append(f"{path}: artifact[{i}] external URI requires a checksum: {artifact_uri}")
+    from gpu_allocation import validate_gpu_allocation
+    try:
+        validate_gpu_allocation(path.parent, run)
+    except (OSError, ValueError) as error:
+        errors.append(f'{path}: {error}')
     if run.get('evidence_source') == 'local-aiperf' and result_path and result_path.is_file():
         from local_aiperf import replay_run
         try:
