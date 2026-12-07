@@ -1,5 +1,36 @@
 # Schema changelog
 
+## Contributor custom labels
+
+- Recipe v4 adds optional `custom_labels`: up to 12 unique lowercase ASCII
+  kebab-case strings of 1–48 characters. Null and noncanonical values are rejected.
+  Only `throughput-oriented` and `latency-oriented` are reserved.
+- Omitted/empty labels remain supported; labels are recipe-wide declarations,
+  independent of serving configuration, evidence, maturity and optimization intent.
+  This is an additive v4 change; catalog JSON version 2 adds `custom_labels: []`
+  to each entry. See `CONTRIBUTING.md` and `docs/catalog-contract.md`.
+
+## Native local AIPerf replay
+
+- Benchmark-run v2 `local-aiperf` now requires a versioned `local_aiperf`
+  normalization contract, tested platform, command, provenance qualification,
+  and export-derived workload snapshot. Validation replays checksummed native
+  exports. Existing open submissions must migrate via `import_local_aiperf.py`;
+  there are no such records on main at introduction. Other evidence sources
+  are unchanged. Expected concurrency coverage does not grant validation or
+  promote recipe maturity. See `docs/local-aiperf-evidence.md`.
+
+## RHOAI prefill/decode
+
+- `serving.prefill` / `serving.decode` role blocks accept `parallelism` and
+  `replicas`. On RHOAI a P/D recipe renders one LLMInferenceService: decode is
+  its main template, prefill its `prefill` block. Roles render tensor
+  parallelism only; `pp` or `dp` above 1 is refused.
+- `serving.router` accepts `scheduler`, `route` and `gateway`, passed as given
+  to the LLMInferenceService router (empty means the RHOAI preset).
+  `router.values` configures the standalone llm-d router and is refused for an
+  LLMInferenceService.
+
 ## Contributor Forge evidence
 
 - Benchmark-run v2 accepts `evidence_source: contributor-forge` with explicit
@@ -213,3 +244,11 @@
   a recipe image digest is not required for engine resolution.
 - New recipes require image identification and resolved metadata during Git-diff validation;
   existing recipes remain compatible with unknown engine versions.
+## Private runtime image bindings
+
+- Recipes/platform overrides accept `image_visibility: private` with a direct
+  `image_env` name; public literal images remain the default. Bindings are exclusive.
+- Engine declarations can bind to `image_env` instead of a literal `image`.
+- Benchmark environments can explicitly withhold image identity using
+  `image_visibility: private` plus a qualification; `image` and `image_digest`
+  are prohibited in that case. Existing public evidence still requires its digest.

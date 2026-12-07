@@ -136,7 +136,7 @@ def replay_expectations(snapshot, document):
     return expected
 
 
-def workload_expectations(client, parent_id, revision, selected, document):
+def workload_expectations(client, parent_id, revision, selected, document, *, private=False):
     """Use the effective selection, immutable producer defaults and actual Jobs."""
     url, raw = fetch_profiles(revision)
     profiles = yaml_data(raw.decode())
@@ -176,11 +176,20 @@ def workload_expectations(client, parent_id, revision, selected, document):
                  re.fullmatch(re.escape(directory) + r'/\d+__run_' + harness + '_benchmark', item['path'])]
         if len(steps) != 1:
             raise ValueError('benchmark Job artifact is missing or ambiguous')
-        job_path = steps[0] + f'/src/{harness}-job.yaml'
+        job_path = steps[0] + (f'/artifacts/{harness}-invocation.json' if private else f'/src/{harness}-job.yaml')
         job_raw = artifact(job_path)
+        if private:
+            invocation = json.loads(job_raw)
+            if (invocation.get('contract') != 'private-invocation-v1'
+                    or invocation.get('harness') != harness
+                    or not re.fullmatch(r'sha256:[a-f0-9]{64}', invocation.get('source_sha256', ''))):
+                raise ValueError('invalid private workload invocation evidence')
+            actual = levels(invocation.get('concurrencies'))
+        else:
+            actual = invocation_levels(yaml_data(job_raw.decode()), harness)
         matches[0]['invocations'].append({'test_run_id': run_id, 'artifact_path': job_path,
-                                         'checksum': 'sha256:' + hashlib.sha256(job_raw).hexdigest(),
-                                         'concurrencies': invocation_levels(yaml_data(job_raw.decode()), harness)})
+                                          'checksum': 'sha256:' + hashlib.sha256(job_raw).hexdigest(),
+                                          'concurrencies': actual})
     snapshot = {'version': 1, 'forge_revision': revision,
                 'profile_source': {'uri': url, 'checksum': 'sha256:' + hashlib.sha256(raw).hexdigest()},
                 'workloads': workloads}

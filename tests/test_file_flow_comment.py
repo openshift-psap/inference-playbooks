@@ -188,3 +188,19 @@ def test_publisher_is_metadata_only_with_least_privilege():
         'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd')
     assert 'checkout' not in steps[0]['uses'] and 'run' not in steps[0]
     assert 'require(' not in SCRIPT and 'eval(' not in SCRIPT
+
+
+def test_custom_labels_visible_without_file_warnings_and_safe(publication):
+    publication['annotations'] = [{'annotation_level': 'notice', 'title': 'Contributor labels',
+                                  'path': 'models/example/recipe.yaml',
+                                  'message': 'Current: kv-cache; Added: kv-cache (new); Removed: none. <script>@person'}]
+    body = publish(publication)[0]['body']
+    assert '## Contributor labels' in body and 'kv-cache' in body
+    assert 'not verified performance claims' in body
+    assert 'Global contributor label index' in body
+    assert '<script>' not in body and '@person' not in body
+    assert 'warnings cleared' not in body
+    previous_comment(publication)
+    publication['jobs'][0]['conclusion'] = 'failure'
+    body = publish(publication)[0]['body']
+    assert 'not confirmed cleared' in body and '## Contributor labels' in body

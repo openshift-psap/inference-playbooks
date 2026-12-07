@@ -1,8 +1,16 @@
 {
-  "schema_version": 1,
-  "version": "v0.1.2",
-  "tag": "quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2",
-  "image": "quay.io/rh-ee-thibrahi/inference-playbooks-runner@sha256:4b8dc7e0d2f05a40949992a322a103e6650ad9136616edd60ab26e55b811ce88",
-  "forge_revision": "df3c14a5eab5e8f502402f51c48765b35067fca8",
-  "source_revision": "92c37ef84658daf997df2000c403a4abca8a033f"
+  "forge_revision": "6a6165c63b480b58955b98d6a213716e4d92e87a",
+  "image": "ghcr.io/openshift-psap/inference-playbooks-runner@sha256:3d7fe6b9fc240e2633da17da682e6b9964af5fd8cb99bb23c1ab5609af56e397",
+  "platforms": {
+    "amd64": {
+      "image": "ghcr.io/openshift-psap/inference-playbooks-runner@sha256:a0da0901f5d877190a5c561d021340ee9b055ac0021b6b094263d44167295a47"
+    },
+    "arm64": {
+      "image": "ghcr.io/openshift-psap/inference-playbooks-runner@sha256:f109ecb50ddd54520ede1837233d5ef5533ea3645006fd51d86f18860e43e5df"
+    }
+  },
+  "schema_version": 2,
+  "source_revision": "1535e9dce4ee619e83fe846b0da6c57beda519da",
+  "tag": "ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2",
+  "version": "v0.2.2"
 }

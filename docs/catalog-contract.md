@@ -7,6 +7,29 @@ SHA-256 of each bundled file. No timestamps or random identifiers enter JSON.
 
 ## Selection
 
+Each entry includes `custom_labels`, an array of contributor-declared recipe
+characteristics in source order (default `[]`), including blocked platforms.
+This additive JSON version 2 field is separate from automatic orientation,
+optimization intent and structured features. Older catalogs without it remain
+readable. Labels never affect manifests, compatibility signatures or badges.
+
+Cards and configuration details identify their origin as “Contributor labels”
+with “Declared characteristics; not verified performance claims”. Recipe source
+links provide provenance. A single exact-membership label filter combines with
+other filters using AND. Options are deduplicated and sorted over all entries of
+the selected model, independent of active filters. Unlabeled models omit this
+selector. All clears it; model changes reset it. Label filtering does not alter
+model-wide GPU availability. Full-text search, multi-label selection, filter URL
+persistence and automatic classification are outside this feature.
+
+The global reuse index is generated as `docs/custom-label-index.yaml` by
+`tools/custom_labels.py`, with versioned, sorted label-to-recipe-path mappings.
+CI checks freshness; changed recipes' labels are presented in the maintained PR
+comment with additions/removals and existing/new status against the comparison
+base. These annotations are contributor-controlled review aids, not evidence.
+Dashboard-wide index presentation/search is deferred to
+[#173](https://github.com/openshift-psap/inference-playbooks/issues/173).
+
 `models` retains model metadata, presentation, source links, and `entry_ids`.
 Models without recipes are valid. `entries` expands every actual v4 platform,
 including blocked entries and reasons. IDs are JSON-encoded four-tuples:
@@ -37,14 +60,22 @@ GPU model (All/B300/B200/H200/H100) are always-visible radio-button options.
 All includes every matching value; it does not select multiple recipe boxes.
 Agentic workload groups both the 128K and unlimited AgentX profiles. GPU
 matching uses the hardware profile's explicit accelerator model, not a path or
-grouping key. An option without matching recipes shows the empty state, rather
-than implying an available deployment.
+grouping key. GPUs without any recipe for the selected model remain visible but
+disabled, with an associated “No recipe available” explanation. Availability
+includes blocked entries and is independent of the selected recipe and all other
+filters; All stays enabled even for models without recipes. This describes recipe
+existence, not hardware compatibility or deployability. An enabled GPU can still
+produce an empty state when combined with other strict filters.
 
 Platform is a separate always-visible family selector: All, vLLM,
 RHOAI / RHAII, and llm-d. Version uses dependent selection toggles indexed only from
 actual entries for the selected model and platform family, not the engine
 release index. It is disabled for All platforms or a family with no available
-versions. Changing family resets only the version criterion; other filters
+versions. A selected family with exactly one available version shows that exact
+version as metadata rather than a redundant radio group. This does not set an
+implicit version filter; multiple versions retain All versions and exact-version
+radios. Availability is model/family-wide, independent of other strict filters.
+Changing family resets only the version criterion; other filters
 remain strict. Family grouping is presentation only: original stack/version
 identities, artifacts, and evidence attribution are unchanged.
 Version toggles sort numerically by major/minor/patch, with numbered EA
@@ -52,8 +83,20 @@ releases before GA of the same release. Exact source labels remain distinct;
 opaque labels use a deterministic fallback. Display ordering is not evidence
 of engine compatibility. The read-only setup tab is titled Configuration.
 
-The catalog uses the available viewport width, with Scope and Workload grouped
-side by side on desktop. HF organization, recipe maturity, and engine provenance
+Model-choice cards have consistent bounded widths: 240px above the mobile
+breakpoint, 280px at viewport widths of 1440px and above, and the available
+single-column width at 600px or less. Names and IDs wrap without truncation;
+card height grows with content. Recipe cards retain their separate wrapping grid.
+
+The catalog uses the available viewport width, with Workload/GPU model/Scope in
+the first desktop filter row and Platform/Version in the second. At widths of
+1000px or less these groups stack in the same reading and native keyboard order.
+Recipe choices retain wrapping cards with workload, declared GPUs per replica,
+platform/engine, scope and maturity; contributor labels retain their
+declared-characteristics qualification.
+At 1678×909, Kimi K3's tabs and beginning of active content fit without scrolling;
+839×909 half-desktop and 390×844 mobile views wrap without horizontal overflow.
+HF organization, recipe maturity, and engine provenance
 are presented compactly without hiding validation attribution. Scope and
 maturity appear as text badges; declared maturity does not establish applicable
 benchmark evidence. Quick start is always visible: sourced steps are shown when
@@ -107,6 +150,47 @@ run/result content and metadata remain attached; all normalized
 metrics, units, statistics, zero/null values and unfamiliar fields are retained.
 No measurements are parsed from display prose or old catalog rows.
 
+Each entry's evidence item adds an `attribution` object without changing the
+recorded run/result or their raw bodies:
+
+- `run_id`, `tested_platform` (exact stack/version or null), `origin`
+  (`same-platform`, `other-platform`, `unknown`) and `origin_reason`.
+  Top-level run identity takes precedence; complete legacy `environment.platform`
+  is used when absent. Conflicting or incomplete identities fail closed.
+- `origin_entry_id` points to an existing current entry for the same model/recipe
+  and recorded platform, or is null. This is navigation, not historical proof.
+- `tested_engine` and `engine_relation` retain same/earlier/later engine
+  attribution, or `unknown` when versions cannot be compared.
+- `configuration` contains `state` (`proven`, `unproven`, `mismatch`) and `reason`.
+  Proof requires the same concrete checkpoint/workload/runtime gates and exact
+  snapshot equality used by badges, independently of maturity, engine/image
+  identity or which run wins the badge.
+- `run_source`, `result_source`, `tested_revision_source`,
+  `tested_manifest_source` and `source_note` preserve source distinctions.
+  A recorded Forge tested SHA links to that repository revision, never the build
+  SHA. Exact historical manifest paths are not established by current paths;
+  the manifest link remains null with an explicit limitation. Dirty previews
+  retain local run/result paths; recorded tested revision links remain historical.
+
+Before each run's numbers/charts, show “Measured on …”. Other-platform runs add
+“The selected platform, …, was not benchmarked by this run”, plus a panel-top
+notice. Unknown identities get an explicit qualification. These are recorded
+measurements, never “derived” or “expected” performance. Configuration caveats,
+manual/contributor qualifications, private pre-release status and recorded engine
+differences remain visible independently. Multiple runs are assessed separately;
+the badge-winning run does not determine another run's applicability.
+Workload filtering still requires exact recorded top-level platform identity.
+PR #44 owns adapting catalog/UI consumption to its future platform-local
+verification contract; this attribution addition does not alter evidence ingestion.
+
+Manual `local-aiperf` evidence is grouped as Agentic from its export-derived
+`workload.input_config.scenario: agentx`, with the same exact recorded platform
+matching as other evidence under workload filtering. The 1M recipe profile is
+also an Agentic selection target. Manual source qualification, actual tested
+platform/engine/image and dataset context caps appear above charts. Unknown caps
+are not presented as unlimited; historical results never inherit the selected
+recipe's runtime attribution. See [manual AIPerf evidence](local-aiperf-evidence.md).
+
 Maturity is independent of engine compatibility. A badge requires validated or
 production maturity, a resolved selected engine, and applicable evidence with:
 
@@ -147,6 +231,49 @@ PLAYWRIGHT_BROWSERS_PATH=.build/ms-playwright .build/venv/bin/python -m pytest t
 Kustomize v5.6.0 must be on PATH for overlay recipes. Preview over HTTP, not
 `file://`. Dirty local builds are explicitly labeled and do not invent immutable
 source permalinks. CI passes `--require-clean --source-sha "$GITHUB_SHA"`.
+
+## Featured initial selection
+
+The featured target is GLM-5.3 (`glm-5.3`) on `vllm` / `v0.31.0`, the only
+non-blocked stack/version for that model when selected. No recipe ID is pinned.
+To change it, edit `site/settings.yaml` in a normal reviewed source PR, then run
+the normal site build:
+
+```yaml
+featured:
+  model_id: <exact catalog model ID>
+  stack: <exact catalog stack>
+  version: "<exact catalog version>"
+  # recipe_id: <optional exact recipe ID>
+```
+
+The file is optional; `{}` or an omitted file preserves the existing first-model,
+first-available-entry default. These are the only supported keys. Fields must be
+non-empty strings (quote numeric-looking versions); malformed settings fail the
+build. The catalog carries the optional `featured` object without another fetch.
+A well-formed missing or blocked target emits a build warning and stays intact
+in the payload so the browser can apply the fallback policy.
+
+Only URLs with neither `model` nor `entry` use this default. Unrelated query
+parameters do not suppress it. Explicit parameters, including empty values,
+entry-only URLs, missing recipes, unknown models and mismatched entries, retain
+the existing recovery: unknown model → first catalog model; unmatched entry →
+that model's first non-blocked entry, otherwise its first blocked entry.
+
+Featured resolution matches exact model, stack, version and, when supplied,
+recipe ID. Among matching non-blocked entries, choose the lexicographically
+smallest catalog entry ID (JavaScript string/code-unit order of the JSON identity
+`[model_id, recipe_id, stack, version]`). A missing exact recipe is not relaxed.
+If unavailable, choose the smallest non-blocked entry ID across the catalog.
+If none exist, inspect the lexicographically first model with its existing
+blocked/model-only state; an empty catalog keeps its empty state. Catalog arrays,
+platform recency and label filters do not determine featured resolution.
+
+Boot, refresh and back/forward to a bare URL share this policy. The bare URL is
+not rewritten on boot. Ordinary selection/filter navigation retains its current
+URL behavior and does not reapply the feature on render. No cookies, storage,
+tracking or per-visitor preference are involved. Featuring changes no ordering,
+availability, maturity, validation or performance claim.
 
 ## CI and deployment
 

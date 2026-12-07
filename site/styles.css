@@ -184,14 +184,17 @@ code {
   color: #fff;
   display: flex;
   align-items: center;
-  padding: 0 24px;
-  height: 56px;
-  gap: 32px;
+  padding: 12px 24px;
+  min-height: 56px;
+  flex-wrap: wrap;
+  gap: 12px 32px;
   flex-shrink: 0;
 }
 
 .nav__links {
   display: flex;
+  flex-wrap: wrap;
+  min-height: 32px;
   gap: 24px;
   align-self: stretch;
 }
@@ -208,6 +211,27 @@ code {
 
 .nav__link--active {
   border-bottom-color: #EE0000;
+}
+
+.nav__github {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  color: #fff;
+  border-radius: 4px;
+}
+
+.nav__github:hover {
+  background: #3C3F42;
+}
+
+.nav__link:focus-visible,
+.nav__github:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
 }
 
 /* Breadcrumb */
@@ -230,11 +254,23 @@ code {
   max-width: 75ch;
 }
 
-.filter-pair {
+.configuration-filters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 12px 16px;
   min-width: 0;
+  align-items: start;
+}
+
+.version-metadata {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.selectors > p {
+  margin: 0;
 }
 
 /* Model card */
@@ -242,7 +278,7 @@ code {
   background: #fff;
   border: 1px solid #D2D2D2;
   border-radius: 6px 6px 0 0;
-  padding: 24px 28px;
+  padding: 16px 28px;
   display: flex;
   gap: 20px;
   align-items: flex-start;
@@ -332,6 +368,17 @@ code {
   font-weight: 700;
 }
 
+/* Model choices keep a consistent width instead of filling a wide monitor. */
+.model-options {
+  grid-template-columns: repeat(auto-fill, min(100%, 240px));
+}
+
+@media (min-width: 1440px) {
+  .model-options {
+    grid-template-columns: repeat(auto-fill, 280px);
+  }
+}
+
 .model-option,
 .recipe-option {
   display: grid;
@@ -392,11 +439,43 @@ code {
   box-shadow: inset 0 0 0 1px #0066CC;
 }
 
+.contributor-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.contributor-labels__explanation {
+  font-size: 0.8rem;
+}
+.contributor-labels__values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.contributor-label {
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid #8a8d90;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+.filter-options[data-filter="custom_label"] .filter-option {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .recipe-option__badges {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 4px;
+}
+
+@media (max-width: 1000px) {
+  .configuration-filters {
+    grid-template-columns: 1fr;
+  }
 }
 
 .status-badge {
@@ -504,6 +583,11 @@ code {
 
 .filter-option--unavailable input[type="radio"] {
   cursor: not-allowed;
+}
+
+.filter-option-description {
+  color: #6A6E73;
+  font-size: 0.75rem;
 }
 
 .filter-options:disabled .filter-option {
@@ -908,7 +992,7 @@ code {
 }
 
 @media (max-width: 600px) {
-  .filter-pair {
+  .model-options {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -931,15 +1015,15 @@ code {
 
   .nav {
     gap: 12px;
-    padding: 0 16px;
+    padding: 12px 16px;
   }
 
-  .nav__links,
-  .nav > div:last-child {
+  .nav__links {
     flex-shrink: 0;
   }
 
   .nav__links {
+    flex-basis: 100%;
     gap: 12px;
   }
 

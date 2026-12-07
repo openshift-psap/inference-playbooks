@@ -18,8 +18,9 @@ from forge_model_identity import kpi_labels, validate_model_identity
 from normalize_kpis import normalize
 from recipe_evidence import load_unique_yaml, load_unique_yaml_all
 
-FORGE_REVISION = 'df3c14a5eab5e8f502402f51c48765b35067fca8'
-NAMESPACE_ONLY_FORGE_REVISIONS = frozenset({FORGE_REVISION, '93b85db135425516eb000de62d2483c62cdacacc'})
+FORGE_REVISION = '6a6165c63b480b58955b98d6a213716e4d92e87a'
+NAMESPACE_ONLY_FORGE_REVISIONS = frozenset({FORGE_REVISION, 'df3c14a5eab5e8f502402f51c48765b35067fca8',
+                                         '93b85db135425516eb000de62d2483c62cdacacc'})
 LEGACY_FORGE_REVISION = '768a285851ade70d0d5737f9bd90564350410469'
 MAX_FILES = 1024
 IMAGE = r'[^\s/@]+(?:/[^\s/@]+)+@sha256:[a-f0-9]{64}'
@@ -64,13 +65,17 @@ def relative(name: str) -> str:
     return name
 
 
-def shareable(value, _budget=None, _depth=0):
+def shareable(value, _seen=None):
     """Conservative source-side guard; not a substitute for human privacy review."""
-    if _budget is None:
-        _budget = [100000]
-    _budget[0] -= 1
-    if _budget[0] < 0 or _depth > 64:
-        raise ValueError('evidence structure exceeds complexity limit')
+    if _seen is None:
+        _seen = {}
+    if isinstance(value, (dict, list)):
+        identity = id(value)
+        if _seen.get(identity) == 'active':
+            raise ValueError('cyclic evidence structure')
+        if identity in _seen:
+            return
+        _seen[identity] = 'active'
     if isinstance(value, dict):
         if value.get('kind') == 'Secret':
             raise ValueError('Secret contents must not enter evidence')
@@ -80,16 +85,18 @@ def shareable(value, _budget=None, _depth=0):
         for key, item in value.items():
             if re.search(r'(?i)(password|authorization|api[_-]?key|access[_-]?token|hostname|ip_address|^prompts?$)', key):
                 raise ValueError('sensitive evidence field; keep private diagnostics local')
-            shareable(item, _budget, _depth + 1)
+            shareable(item, _seen)
     elif isinstance(value, list):
         for item in value:
-            shareable(item, _budget, _depth + 1)
+            shareable(item, _seen)
     elif isinstance(value, str):
         # Wildcard/loopback bind configuration identifies no contributor host.
         checked = re.sub(r'(?<![0-9.])(?:0\.0\.0\.0|127\.0\.0\.1)(?![0-9.])', '${BIND_ADDRESS}', value)
         safe_artifact(checked)
         if re.search(r'(?:\.svc\.cluster\.local\b|-----BEGIN .*PRIVATE KEY|\b[A-Za-z0-9-]+\.(?:internal|local)\b)', value):
             raise ValueError('private endpoint or key in evidence')
+    if isinstance(value, (dict, list)):
+        _seen[identity] = 'done'
 
 
 def read_archive(path: Path, expected_checksum: str) -> tuple[dict, dict[str, bytes]]:
@@ -133,12 +140,14 @@ def read_archive(path: Path, expected_checksum: str) -> tuple[dict, dict[str, by
     return envelope, files
 
 
-def write_archive(path: Path, request: dict, outcome: str, files: dict[str, bytes]) -> str:
+def write_archive(path: Path, request: dict, outcome: str, files: dict[str, bytes], *, private_tokens=()) -> str:
     if len(files) >= MAX_FILES:
         raise ValueError('bundle exceeds file-count limit')
     envelope = {'schema_version': 1, 'request': request, 'outcome': outcome,
                 'files': {relative(name): checksum(data) for name, data in files.items()}}
     payload = {'bundle.json': json_bytes(envelope), **files}
+    from private_images import assert_no_private_tokens
+    assert_no_private_tokens(payload, private_tokens)
     # Reproducible bytes; no contributor usernames, filesystem metadata or timestamps.
     with path.open('xb') as output, gzip.GzipFile(fileobj=output, mode='wb', mtime=0, filename='') as zipped:
         with tarfile.open(fileobj=zipped, mode='w') as archive:
@@ -152,17 +161,20 @@ def write_archive(path: Path, request: dict, outcome: str, files: dict[str, byte
 
 
 def validate_request(request: dict, files: dict[str, bytes]):
-    required = {'schema_version', 'recipe_path', 'tested_revision', 'platform', 'manifest_path',
-                'inputs', 'forge_revision', 'runner_image', 'harness_image', 'workload', 'run_id'}
-    if (not isinstance(request, dict) or set(request) != required
-            or type(request['schema_version']) is not int or request['schema_version'] != 1):
+    common = {'schema_version', 'recipe_path', 'tested_revision', 'platform', 'manifest_path',
+              'inputs', 'forge_revision', 'harness_image', 'workload', 'run_id'}
+    if not isinstance(request, dict) or type(request.get('schema_version')) is not int or request['schema_version'] != 1:
+        raise ValueError('unsupported request format')
+    native_macos = set(request) == common | {'runner_mode'} and request['runner_mode'] == 'macos-arm64'
+    container = set(request) == common | {'runner_image'}
+    if not (native_macos or container):
         raise ValueError('unsupported request format')
     shareable(request)
     if not re.fullmatch(r'[a-f0-9]{40}', request['tested_revision']):
         raise ValueError('tested revision must be an immutable Git commit')
     if request['forge_revision'] not in NAMESPACE_ONLY_FORGE_REVISIONS | {LEGACY_FORGE_REVISION}:
         raise ValueError('unsupported Forge revision')
-    for key in ('runner_image', 'harness_image'):
+    for key in (('harness_image',) if native_macos else ('runner_image', 'harness_image')):
         registry = request[key].split('/')[0]
         if (not re.fullmatch(IMAGE, request[key])
                 or (registry != 'localhost' and '.' not in registry and ':' not in registry)):
@@ -322,10 +334,11 @@ def validate_harness_invocation(request, invocation):
         raise ValueError('executed harness workload parameters differ from request')
 
 
-def runtime_identity(runtime: dict, request: dict) -> tuple[str, str]:
+def runtime_identity(runtime: dict, request: dict, *, private=False) -> tuple[str, str | None]:
     """Require ready matching serving roles both before and after the workload."""
     from fetch_forge_evidence import distributed_serving_values, serving_arguments
     from contributor_security import check_runtime_uids, runtime_mounts
+    from private_images import observed_digest
     launch = runtime['launch']
     recipe = runtime.get('_recipe')
     identities = []
@@ -338,7 +351,7 @@ def runtime_identity(runtime: dict, request: dict) -> tuple[str, str]:
                     else launch['spec'].get('parallelism', {}).get('pipeline', 1))
             if len(pods['items']) < replicas * size:
                 raise ValueError('incomplete serving replica/role capture')
-            identities.append(distributed_serving_values(launch, pods, recipe['serving']['model']))
+            identities.append(distributed_serving_values(launch, pods, recipe['serving']['model'], private=private))
             continue
         servers = [c for c in launch['spec']['template']['spec']['containers'] if c['name'] == 'vllm']
         if len(servers) != 1 or len(pods['items']) != replicas or replicas < 1:
@@ -360,10 +373,7 @@ def runtime_identity(runtime: dict, request: dict) -> tuple[str, str]:
             statuses = [s for s in pod['status']['containerStatuses'] if s['name'] == server['name'] and s.get('ready') is True]
             if len(statuses) != 1:
                 raise ValueError('ready serving container evidence missing')
-            digest = re.fullmatch(r'(?:\S+@)?(sha256:[a-f0-9]{64})', statuses[0].get('imageID', ''))
-            if not digest:
-                raise ValueError('runtime image digest missing')
-            digests.add(digest[1])
+            digests.add(observed_digest(statuses[0], private))
         if len(digests) != 1:
             raise ValueError('heterogeneous serving image digests unsupported')
         identities.append((expected_revision or 'main', digests.pop()))

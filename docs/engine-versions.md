@@ -1,5 +1,9 @@
 # Engine versions and image identification
 
+Private execution images use recipe-local `image_visibility: private` and
+`image_env` bindings, with `engine.image_env` instead of `engine.image`.
+They never resolve from the GA release index. See [private images](private-images.md).
+
 Contributors identify an image as **default** or **custom** in
 `serving.image_usage`, or in a platform override's `image_usage`. Custom images
 require a non-empty note explaining the custom image and an explicit engine
@@ -97,7 +101,9 @@ when resolved, `evidence` (the declaration URL or index source record).
 Unknown/error states cannot inherit validation badges. A resolved engine alone
 does not establish validation: badges still require applicable benchmark
 evidence. Engine metadata changes neither maturity nor measurement attribution.
-Benchmark evidence keeps its existing image-digest/provenance requirements.
+Public-image benchmark evidence keeps its existing image-digest/provenance requirements.
+Supported private-image evidence withholds image identity and digests and retains
+its pre-release qualification and all non-image provenance requirements.
 
 `compare_versions(left, right)` returns -1/0/1 or null (incomparable). Upstream
 three-component releases compare numerically; a leading `v` is normalized.

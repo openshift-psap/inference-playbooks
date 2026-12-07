@@ -9,6 +9,11 @@
     "optimization_intent", "maturity", "serving", "deployment"
   ],
   "$defs": {
+    "image_binding": {
+      "if": {"properties": {"image_visibility": {"const": "private"}}, "required": ["image_visibility"]},
+      "then": {"required": ["image_env"], "properties": {"image": false}},
+      "else": {"required": ["image"], "properties": {"image_env": false}}
+    },
     "status": {
       "type": "object",
       "required": ["state"],
@@ -110,6 +115,13 @@
     "role_block": {
       "type": "object",
       "properties": {
+        "parallelism": {
+          "$ref": "#/$defs/serving/properties/parallelism"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
         "args": {
           "type": "array",
           "items": {"$ref": "#/$defs/serving/properties/args/items"}
@@ -131,8 +143,11 @@
     },
     "serving": {
       "type": "object",
-      "required": ["image", "model", "parallelism", "args"],
+      "required": ["model", "parallelism", "args"],
+      "allOf": [{"$ref": "#/$defs/image_binding"}],
       "properties": {
+        "image_visibility": {"enum": ["public", "private"]},
+        "image_env": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$(?![\\s\\S])"},
         "image": {
           "type": "string",
           "description": "Fully qualified container image reference. Must match image.recommended.ref when the image lifecycle block is present."
@@ -205,7 +220,10 @@
           "type": "object",
           "properties": {
             "strategy": {"type": "string"},
-            "values": {"type": "string", "pattern": "^config/.*\\.ya?ml$"}
+            "values": {"type": "string", "pattern": "^config/.*\\.ya?ml$"},
+            "scheduler": {"type": "object", "description": "RHOAI P/D: the LLMInferenceService spec.router.scheduler, as given."},
+            "route": {"type": "object", "description": "RHOAI P/D: the LLMInferenceService spec.router.route, as given."},
+            "gateway": {"type": "object", "description": "RHOAI P/D: the LLMInferenceService spec.router.gateway, as given."}
           }
         },
         "args": {
@@ -310,6 +328,19 @@
       "type": "string",
       "minLength": 1,
       "description": "Catalog label. Use latency or throughput when applicable; custom text is allowed."
+    },
+    "custom_labels": {
+      "type": "array",
+      "description": "Recipe-wide contributor declarations, not verified performance claims. Source order is preserved.",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 48,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?![\\s\\S])",
+        "not": {"enum": ["throughput-oriented", "latency-oriented"]}
+      }
     },
     "maturity": {"enum": ["day-zero", "contributed", "validated", "production"]},
     "quantization": {

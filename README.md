@@ -24,7 +24,8 @@ see the [contributor benchmark execution example](docs/contributor-benchmarks.md
 See the [portable contributor runner reference](docs/contributor-benchmarks.md)
 for supported inputs, permissions, and maintainer import details.
 Preparation defaults to the published
-`quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2` release, pinned by digest.
+`ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2` release, pinned by digest
+for Linux AMD64 and ARM64.
 The manually applied Jobs below are a separate workflow.
 
 Reusable benchmark Jobs live in

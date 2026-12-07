@@ -60,3 +60,28 @@ def test_forge_expectation_snapshot_still_filters_by_its_own_harness(harness, ex
                {'harness': 'guidellm', 'key': 'IP-8k/1k'},
                {'harness': 'aiperf', 'key': 'aiperf-agentx-128k'}]}}}
     assert groups(run)['groups'] == expected
+
+
+def local_aiperf():
+    return {'evidence_source': 'local-aiperf', 'harness': 'aiperf', 'platform': PLATFORM,
+            'workload': {'profile': 'custom-agentx-1m', 'input_config': {'scenario': 'agentx'}}}
+
+
+def test_manual_agentx_discovery_uses_export_snapshot():
+    assert groups(local_aiperf()) == {'groups': ['agentic'], 'discover8k': False, 'discoverAgentic': True}
+
+
+@pytest.mark.parametrize('change', ['stack', 'version', 'harness', 'scenario', 'missing-config'])
+def test_manual_agentx_filter_requires_recorded_workload_and_platform(change):
+    run = local_aiperf()
+    if change in {'stack', 'version'}:
+        run['platform'] = {**PLATFORM, change: 'different'}
+    elif change == 'harness':
+        run['harness'] = 'guidellm'
+    elif change == 'scenario':
+        run['workload']['input_config']['scenario'] = 'smoke'
+    else:
+        run['workload'].pop('input_config')
+    # Even a recognized handwritten profile cannot substitute for the snapshot.
+    run['workload']['profile'] = 'aiperf-agentx-unlimited-context'
+    assert groups(run)['groups'] == []

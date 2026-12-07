@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -42,6 +43,28 @@ def validate_evidence(repo: Path, request: dict, files: dict, *, historical=Fals
     if {name: data for name, data in files.items() if name.startswith('inputs/')} != expected:
         raise ValueError('bundled input closure differs from tested Git snapshot')
     runtime = json_load(files['runtime.json'])
+    from private_images import request_binding, public_image, public_pods, replace_serving_images
+    selected = request_binding(request, files)
+    private = selected.get('image_visibility') == 'private'
+    if private:
+        placeholder = public_image(selected)
+        replace_serving_images(runtime['launch'], placeholder, placeholder)
+        for key in ('pods_before', 'pods_after'):
+            replace_serving_images(runtime[key], placeholder, placeholder)
+            if runtime[key] != public_pods(runtime[key]):
+                raise ValueError('unapproved fields in private runtime Pod evidence')
+        from public_metrics import validate_projection
+        native_export_inventory(runtime)
+        for entry in runtime.get('native_exports', []):
+            if historical and entry['path'] not in files:
+                continue  # Local retained exports are checked below; remote archives stay offline.
+            value = json_load(files[entry['path']])
+            validate_projection(value, WORKLOADS[request['workload']]['harness'])
+            if (entry.get('projection') != value['_public_evidence']
+                    or entry.get('original_checksum') != value['_public_evidence']['source_sha256']):
+                raise ValueError('private native projection differs from runtime provenance')
+    if (runtime.get('image_visibility') == 'private') != private:
+        raise ValueError('runtime image visibility differs from tested recipe')
     shareable(runtime)
     validate_harness_invocation(request, runtime['harness_invocation'])
     if (runtime['launch']['kind'] == 'LLMInferenceService') != (request['platform']['stack'] == 'rhoai'):
@@ -56,7 +79,7 @@ def validate_evidence(repo: Path, request: dict, files: dict, *, historical=Fals
             raise ValueError('captured launch differs from namespace-only Forge contract')
     validate_launch(repo, request['manifest_path'], request['tested_revision'], runtime['launch'],
                     require_current=not historical, uid_admission=runtime['uid_admission'])
-    revision, image_digest = runtime_identity({**runtime, '_recipe': recipe}, request)
+    revision, image_digest = runtime_identity({**runtime, '_recipe': recipe}, request, private=private)
     result = replay(request, files)
     if json_load(files['result.json']) != result:
         raise ValueError('submitted normalized result differs from raw KPI replay')
@@ -74,7 +97,8 @@ def replay_run(repo: Path, path: Path, run: dict):
     _, recipe, result, revision, digest = validate_evidence(repo, request, files, historical=True)
     if (run['run_id'] != result['run_id'] or run['recipe_id'] != recipe['recipe_id']
             or run['platform'] != request['platform'] or run['hardware_profile'] != recipe['hardware_profile']
-            or run['environment']['model_revision'] != revision or run['environment']['image_digest'] != digest
+            or run['environment']['model_revision'] != revision or run['environment'].get('image_digest') != digest
+            or (run['environment'].get('image_visibility') == 'private') != (digest is None)
             or run['deployment_scope'] != recipe['deployment']['scope']
             or run['hardware_profile_revision'] != yaml.safe_load(files['inputs/' + recipe['hardware_profile']])['profile_revision']
             or run['harness'] != WORKLOADS[request['workload']]['harness']
@@ -103,6 +127,15 @@ def replay_run(repo: Path, path: Path, run: dict):
                     raise ValueError('native export provenance has duplicate artifact references')
                 observed_native[artifact['path']] = artifact['checksum']
                 shareable(json_load(target.read_bytes()))
+                if run.get('environment', {}).get('image_visibility') == 'private':
+                    from public_metrics import validate_projection
+                    value = json_load(target.read_bytes())
+                    validate_projection(value, WORKLOADS[request['workload']]['harness'])
+                    entry = next(item for item in json_load(files['runtime.json'])['native_exports']
+                                 if item['path'].replace('/', '-') == artifact['path'])
+                    if (entry.get('projection') != value['_public_evidence']
+                            or entry.get('original_checksum') != value['_public_evidence']['source_sha256']):
+                        raise ValueError('private native projection differs from runtime provenance')
                 native = True
         elif artifact.get('uri') and artifact.get('checksum') == run['contributor']['bundle_checksum']:
             native = True  # Retained full native exports; ordinary replay remains offline.
@@ -177,7 +210,18 @@ def atomic_write(path: Path, data: bytes, *, original=None):
                     raise ValueError('immutable run already exists with different evidence') from None
 
 
-def import_bundle(repo: Path, bundle: Path, digest: str, *, apply=False, reviewed=False, s3_prefix=None):
+@dataclass(frozen=True)
+class ImportPlan:
+    recipe: Path
+    original: str
+    updated: str
+    directory: Path
+    files: dict[str, bytes]
+    report: dict
+
+
+def plan_import(repo: Path, bundle: Path, digest: str, *, s3_prefix=None) -> ImportPlan:
+    """Validate and plan exact bytes without writes, uploads, or review claims."""
     envelope, files = read_archive(bundle, digest)
     if envelope['outcome'] != 'succeeded':
         raise ValueError('failed/interrupted/incomplete executions are diagnostic-only, not importable evidence')
@@ -218,6 +262,10 @@ def import_bundle(repo: Path, bundle: Path, digest: str, *, apply=False, reviewe
            'contributor': {'bundle_checksum': digest, **{
                name.replace('.json', '_checksum'): checksum(output[name])
                for name in ('request.json', 'runtime.json', 'kpis.json')}}, 'artifacts': artifacts}
+    if image_digest is None:
+        from private_images import QUALIFICATION
+        run['environment'].pop('image_digest')
+        run['environment'].update(image_visibility='private', qualification=QUALIFICATION + ' Contributor-controlled execution; not independent validation.')
     def finalize():
         jsonschema.validate(run, json_load((repo / 'schema/benchmark-run.schema.json').read_bytes()))
         jsonschema.validate(result, json_load((repo / 'schema/benchmark-result.schema.json').read_bytes()))
@@ -238,25 +286,35 @@ def import_bundle(repo: Path, bundle: Path, digest: str, *, apply=False, reviewe
     updated = finalize()
     report = {'run_id': result['run_id'], 'completeness': result['completeness'],
               'destination': str(directory), 'applied': False, 'maturity_changed': False}
+    return ImportPlan(path, original, updated, directory, output, report)
+
+
+def write_import_plan(plan: ImportPlan):
+    """Materialize validated bytes; callers distinguish private previews from apply."""
+    path, directory = plan.recipe, plan.directory
+    if path.read_text() != plan.original:
+        raise ValueError('recipe changed during import; retry without overwriting concurrent edits')
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, data in plan.files.items():
+        target = directory / name
+        if not target.exists():
+            atomic_write(target, data)
+    if path.read_text() != plan.updated:
+        atomic_write(path, plan.updated.encode(), original=plan.original)
+
+
+def import_bundle(repo: Path, bundle: Path, digest: str, *, apply=False, reviewed=False, s3_prefix=None):
+    plan = plan_import(repo, bundle, digest, s3_prefix=s3_prefix)
     if not apply:
-        return report
+        return plan.report
     if not reviewed:
         raise ValueError('apply requires --reviewed after a maintainer privacy/provenance review')
     if s3_prefix:
         uri = upload_archive(bundle, s3_prefix, digest)
-        if uri != run['artifacts'][-1]['uri']:
+        if uri != archive_destination(s3_prefix, digest)[2]:
             raise ValueError('unexpected storage destination')
-    if path.read_text() != original:
-        raise ValueError('recipe changed during import; retry without overwriting concurrent edits')
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, data in output.items():
-        target = directory / name
-        if not target.exists():
-            atomic_write(target, data)
-    if path.read_text() != updated:
-        atomic_write(path, updated.encode(), original=original)
-    report['applied'] = True
-    return report
+    write_import_plan(plan)
+    return {**plan.report, 'applied': True}
 
 
 def main():

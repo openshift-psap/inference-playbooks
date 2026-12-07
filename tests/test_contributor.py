@@ -1,7 +1,8 @@
 """Synthetic tooling proof only; none of these metrics are model evidence."""
 import copy
+import hashlib
 import io
-import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -17,54 +18,20 @@ sys.path.insert(0, str(REPO / 'tools'))
 from contributor_bundle import (FORGE_REVISION, LEGACY_FORGE_REVISION, NAMESPACE_ONLY_FORGE_REVISIONS, checksum, json_bytes,
                                 json_load, read_archive, relative, replay, shareable, validate_request, write_archive,
                                 validate_harness_invocation)
+from contributor_fixtures import build_source_repo, commit
 from contributor_security import UIDAdmissionRejected, admit_manifest, check_runtime_uids, effective_uids
 from import_contributor import import_bundle, upload_archive
 from prepare_contributor import prepare
 import prepare_contributor as preparation
+import bootstrap_macos as macos_bootstrap
+from recipe_evidence import load_unique_yaml
 from run_contributor import execute, snapshot_transport, standalone_overrides
 from validate import validate_benchmark_run
 
 
-def commit(repo):
-    subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True, capture_output=True)
-    subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
-                    'commit', '-m', 'synthetic fixture'], check=True, capture_output=True)
-
-
 @pytest.fixture
 def source(tmp_path):
-    repo = tmp_path / 'repo'
-    repo.mkdir()
-    shutil.copytree(REPO / 'schema', repo / 'schema')
-    root = repo / 'models/test/recipes/test-recipe'
-    root.mkdir(parents=True)
-    recipe = {'schema_version': 4, 'recipe_id': 'test-recipe', 'model_id': 'test',
-              'platforms': [{'stack': 'vllm', 'version': 'v0.24.0', 'overrides': 'platforms/vllm.yaml'}],
-              'hardware_profile': 'hardware-profiles/test.yaml', 'workload_profile': 'guidellm-8k1k',
-              'deployment_mode': 'tp1', 'optimization_intent': 'latency', 'maturity': 'contributed',
-              'deployment': {'scope': 'single-node'},
-              'serving': {'model': 'example/model', 'image': 'docker.io/vllm/vllm-openai:v0.24.0',
-                          'parallelism': {'mode': 'tp', 'tp': 1}, 'args': []}}
-    (root / 'recipe.yaml').write_text('# retain authored comment\n' + yaml.safe_dump(recipe, sort_keys=False))
-    (repo / 'models/test/model.yaml').write_text('model_id: test\nhuggingface_id: example/model\n')
-    (root / 'platforms').mkdir()
-    (root / 'platforms/vllm.yaml').write_text('{}\n')
-    profile = repo / 'hardware-profiles/test.yaml'
-    profile.parent.mkdir()
-    profile.write_text('profile_revision: 1\naccelerator_key: nvidia-h200-x1\n')
-    server = {'name': 'vllm', 'image': recipe['serving']['image'],
-              'command': ['vllm', 'serve'], 'args': ['example/model'],
-              'resources': {'limits': {'nvidia.com/gpu': '1'}}}
-    deployment = {'apiVersion': 'apps/v1', 'kind': 'Deployment', 'metadata': {'name': 'test'},
-                  'spec': {'replicas': 1, 'selector': {'matchLabels': {'app': 'test'}},
-                           'template': {'metadata': {'labels': {'app': 'test'}}, 'spec': {
-                               'securityContext': {'runAsUser': 65534, 'runAsNonRoot': True}, 'containers': [server]}}}}
-    manifest = root / 'manifests/vllm-v0.24.0/deployment.yaml'
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text(yaml.safe_dump(deployment))
-    subprocess.run(['git', '-C', str(repo), 'init'], check=True, capture_output=True)
-    commit(repo)
-    return repo, root, deployment
+    return build_source_repo(tmp_path)
 
 
 @pytest.fixture
@@ -103,7 +70,7 @@ def evidence(source, tmp_path):
 
 def test_prepare_is_pinned_scoped_and_portable(evidence, tmp_path):
     repo, root, request, files, bundle, digest = evidence
-    assert request['forge_revision'] == 'df3c14a5eab5e8f502402f51c48765b35067fca8'
+    assert request['forge_revision'] == '6a6165c63b480b58955b98d6a213716e4d92e87a'
     launcher = (tmp_path / 'package/run.sh').read_text()
     assert '--user "$(id -u):$(id -g)"' in launcher
     assert request['runner_image'] in launcher
@@ -117,6 +84,135 @@ def test_prepare_is_pinned_scoped_and_portable(evidence, tmp_path):
     assert 'AWS' not in launcher
     assert not (tmp_path / 'package/playbooks/.git').exists()
     assert read_archive(bundle, digest)[0]['request'] == request
+
+
+def test_macos_runner_prepares_native_package(source, tmp_path, monkeypatch):
+    repo, root, _ = source
+    runner_sources = ('tools/prepare_contributor.py', 'tools/bootstrap_macos.py',
+                      'benchmarks/runner/requirements.lock',
+                      *(f'tools/{name}' for name in preparation.MACOS_RUNNER_MODULES))
+    for name in runner_sources:
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((REPO / name).read_bytes())
+    commit(repo)
+    output = tmp_path / 'macos-package'
+    monkeypatch.setattr(preparation, 'RELEASE_FILE', tmp_path / 'no-linux-release.json')
+    harness_image = 'ghcr.io/vllm-project/guidellm@sha256:' + 'b' * 64
+    arguments = ['prepare_contributor.py', str((root / 'recipe.yaml').relative_to(repo)),
+                 '--repo', str(repo), '--stack', 'vllm', '--version', 'v0.24.0',
+                 '--workload', 'guidellm-smoke', '--runner', 'macos-arm64', '--harness-image',
+                 harness_image, '--output', str(output)]
+    monkeypatch.setattr(sys, 'argv', arguments)
+    assert preparation.main() == 0
+    request = json_load((output / 'request.json').read_bytes())
+    assert request['runner_mode'] == 'macos-arm64'
+    assert 'runner_image' not in request
+    assert (output / 'bootstrap_macos.py').read_bytes() == (REPO / 'tools/bootstrap_macos.py').read_bytes()
+    launcher = (output / 'run.sh').read_text()
+    assert 'python3.12' in launcher and 'bootstrap_macos.py' in launcher
+    subprocess.run(['sh', '-n', str(output / 'run.sh')], check=True)
+    assert (output / 'runner/requirements.lock').read_bytes() == (REPO / 'benchmarks/runner/requirements.lock').read_bytes()
+    assert {path.name for path in (output / 'runner/tools').iterdir()} == set(preparation.MACOS_RUNNER_MODULES)
+
+    (repo / 'tools/bootstrap_macos.py').write_text('uncommitted change\n')
+    dirty_output = tmp_path / 'dirty-macos-package'
+    with pytest.raises(ValueError, match='native runner input has uncommitted changes: tools/bootstrap_macos.py'):
+        prepare(repo, str((root / 'recipe.yaml').relative_to(repo)), 'vllm', 'v0.24.0',
+                'guidellm-smoke', None, harness_image, dirty_output, runner_mode='macos-arm64')
+    assert not dirty_output.exists()
+
+
+def test_macos_request_remains_importable(evidence, tmp_path):
+    repo, _, request, files, _, _ = evidence
+    native_request = copy.deepcopy(request)
+    native_request.pop('runner_image')
+    native_request['runner_mode'] = 'macos-arm64'
+    validate_request(native_request, files)
+    native_request['runner_image'] = request['runner_image']
+    with pytest.raises(ValueError, match='unsupported request format'):
+        validate_request(native_request, files)
+    native_request.pop('runner_image')
+    bundle = tmp_path / 'native-macos.tar.gz'
+    digest = write_archive(bundle, native_request, 'succeeded', files)
+    assert read_archive(bundle, digest)[0]['request'] == native_request
+    assert import_bundle(repo, bundle, digest)['applied'] is False
+
+
+def test_macos_bootstrap_rejects_other_platforms_and_bad_downloads(tmp_path, monkeypatch):
+    monkeypatch.setattr(macos_bootstrap.sys, 'platform', 'linux')
+    with pytest.raises(ValueError, match='Apple Silicon macOS and Python 3.12'):
+        macos_bootstrap.check_platform()
+
+    payload = b'fixed archive bytes'
+    monkeypatch.setattr(macos_bootstrap.urllib.request, 'urlopen', lambda *_args, **_kwargs: io.BytesIO(payload))
+    archive = tmp_path / 'valid.tar.gz'
+    macos_bootstrap.download('https://example.test/archive', archive, hashlib.sha256(payload).hexdigest())
+    assert archive.read_bytes() == payload
+    invalid = tmp_path / 'invalid.tar.gz'
+    with pytest.raises(ValueError, match='checksum mismatch'):
+        macos_bootstrap.download('https://example.test/archive', invalid, '0' * 64)
+    assert not invalid.exists()
+
+
+def test_macos_runner_forwards_sighup_to_child(monkeypatch):
+    handlers = {}
+    forwarded = []
+
+    class Child:
+        def poll(self):
+            return None
+
+        def send_signal(self, signum):
+            forwarded.append(signum)
+
+        def wait(self):
+            handlers[macos_bootstrap.signal.SIGHUP](macos_bootstrap.signal.SIGHUP, None)
+            return 0
+
+    def set_signal(signum, handler):
+        previous = handlers.get(signum)
+        handlers[signum] = handler
+        return previous
+
+    monkeypatch.setattr(macos_bootstrap.subprocess, 'Popen', lambda *_args, **_kwargs: Child())
+    monkeypatch.setattr(macos_bootstrap.signal, 'signal', set_signal)
+
+    assert macos_bootstrap.run_child(['runner'], {}) == 0
+    assert forwarded == [macos_bootstrap.signal.SIGHUP]
+
+
+def test_macos_bootstrap_isolates_kubeconfig_and_host_environment(tmp_path, monkeypatch):
+    package = tmp_path / 'native package'
+    (package / 'runner/tools').mkdir(parents=True)
+    (package / 'playbooks').mkdir()
+    bootstrap = package / 'bootstrap_macos.py'
+    monkeypatch.setattr(macos_bootstrap, '__file__', str(bootstrap))
+    monkeypatch.setattr(macos_bootstrap, 'check_platform', lambda: None)
+    python, forge, oc = tmp_path / 'python', tmp_path / 'forge', tmp_path / 'oc'
+    monkeypatch.setattr(macos_bootstrap, 'install_runtime', lambda _work, _runner: (python, forge, oc))
+    for name in macos_bootstrap.PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.example.test')
+    monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'must-not-be-forwarded')
+    kubeconfig = tmp_path / 'selected.kubeconfig'
+    kubeconfig.write_text('synthetic credentials')
+    output = tmp_path / 'outputs'
+    launched = {}
+
+    def run_child(command, environment):
+        launched.update(command=command, environment=environment)
+        private = Path(environment['KUBECONFIG'])
+        assert private.read_text() == 'synthetic credentials'
+        assert stat.S_IMODE(private.stat().st_mode) == 0o400
+        return 0
+
+    monkeypatch.setattr(macos_bootstrap, 'run_child', run_child)
+    assert macos_bootstrap.main([str(kubeconfig), 'context', 'benchmark', str(output)]) == 0
+    assert stat.S_IMODE(output.stat().st_mode) == 0o700
+    assert launched['command'][0] == str(python)
+    assert launched['environment']['HTTPS_PROXY'] == 'http://proxy.example.test'
+    assert 'AWS_ACCESS_KEY_ID' not in launched['environment']
 
 
 def test_archive_is_reproducible(evidence, tmp_path):
@@ -276,16 +372,22 @@ def test_pin_is_consistent_with_image_and_guide():
     containerfile = (REPO / 'benchmarks/runner/Containerfile').read_text()
     assert f'forge-revision="{FORGE_REVISION}"' in containerfile
     assert f"revision = '{FORGE_REVISION}'" in containerfile
+    assert macos_bootstrap.FORGE_REVISION == FORGE_REVISION
+    assert macos_bootstrap.FORGE_SHA256 == '611e915b8deb908b36006b1fad39631493ecc5f8d8a824b2e116397f9cb643d2'
+    assert macos_bootstrap.OC_VERSION == '4.19.0'
+    assert macos_bootstrap.OC_SHA256 == 'b58c16cd2a7be6253c74f7727871e816dc8bcba1969cc3848e1727d2cb6a93ce'
     assert FORGE_REVISION in (REPO / 'docs/contributor-benchmarks.md').read_text()
 
 
 def test_published_runner_default_matches_release_metadata():
     release = json_load(preparation.RELEASE_FILE.read_bytes())
-    assert release['version'] == 'v0.1.2'
-    assert release['tag'] == 'quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2'
+    assert release['version'] == 'v0.2.2'
+    assert release['tag'] == 'ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2'
     assert release['forge_revision'] == FORGE_REVISION
     assert preparation.released_runner_image() == release['image']
-    assert release['image'].startswith('quay.io/rh-ee-thibrahi/inference-playbooks-runner@sha256:')
+    assert release['schema_version'] == 2
+    assert set(release['platforms']) == {'amd64', 'arm64'}
+    assert release['image'].startswith('ghcr.io/openshift-psap/inference-playbooks-runner@sha256:')
     assert release['image'].split('@', 1)[1] in (REPO / 'docs/contributor-benchmarks.md').read_text()
 
 
@@ -294,6 +396,7 @@ def test_published_runner_default_matches_release_metadata():
                                      ('forge_revision', '0' * 40), ('source_revision', None)])
 def test_published_runner_default_rejects_inconsistent_metadata(tmp_path, monkeypatch, key, value):
     release = json_load(preparation.RELEASE_FILE.read_bytes())
+    release['forge_revision'] = FORGE_REVISION
     release[key] = value
     path = tmp_path / 'release.json'
     path.write_bytes(json_bytes(release))
@@ -305,6 +408,11 @@ def test_published_runner_default_rejects_inconsistent_metadata(tmp_path, monkey
 @pytest.mark.parametrize('override', [False, True])
 def test_prepare_cli_uses_published_digest_unless_overridden(source, tmp_path, monkeypatch, override):
     repo, root, _ = source
+    release = json_load(preparation.RELEASE_FILE.read_bytes())
+    release['forge_revision'] = FORGE_REVISION
+    release_path = tmp_path / 'release.json'
+    release_path.write_bytes(json_bytes(release))
+    monkeypatch.setattr(preparation, 'RELEASE_FILE', release_path)
     output = tmp_path / 'cli-package'
     arguments = ['prepare_contributor.py', str((root / 'recipe.yaml').relative_to(repo)),
                  '--repo', str(repo), '--stack', 'vllm', '--version', 'v0.24.0',
@@ -531,14 +639,48 @@ def test_large_native_artifact_is_not_rejected_by_byte_size(evidence, tmp_path):
     assert import_bundle(repo, path, digest)['completeness'] == 'full-sweep'
 
 
-def test_cyclic_yaml_privacy_walk_is_bounded():
-    value = {}
-    value['self'] = value
-    with pytest.raises(ValueError, match='complexity limit'):
+def test_large_native_structure_is_importable_and_privacy_scanned(evidence, tmp_path):
+    repo, _, request, files, _, _ = evidence
+    requests = [{'metrics': [1] * 115} for _ in range(2000)]
+    deep = {'metric': 1}
+    for _ in range(128):
+        deep = {'nested': deep}
+    native = {'benchmarks': [{'requests': {'successful': requests}}], 'deep': deep}
+    files['raw/harness-0.json'] = json_bytes(native)
+    runtime = json_load(files['runtime.json'])
+    runtime['native_exports'][0]['original_checksum'] = checksum(files['raw/harness-0.json'])
+    runtime['native_exports'][0]['export_checksum'] = checksum(files['raw/harness-0.json'])
+    files['runtime.json'] = json_bytes(runtime)
+    bundle = tmp_path / 'large-structure.tar.gz'
+    digest = write_archive(bundle, request, 'succeeded', files)
+    assert import_bundle(repo, bundle, digest)['completeness'] == 'full-sweep'
+    requests[-1]['password'] = 'synthetic-secret'
+    with pytest.raises(ValueError, match='sensitive evidence field'):
+        shareable([None] * 1_000_001 + [native])
+
+
+def test_deep_evidence_is_privacy_scanned():
+    leaf = {'metric': 1}
+    value = leaf
+    for _ in range(128):
+        value = [value]
+    shareable(value)
+    leaf['password'] = 'synthetic-secret'
+    with pytest.raises(ValueError, match='sensitive evidence field'):
+        shareable(value)
+
+
+def test_cyclic_yaml_privacy_walk_is_bounded(monkeypatch):
+    value = load_unique_yaml('&cycle [*cycle]')
+    with pytest.raises(ValueError, match='cyclic evidence structure'):
         shareable(value)
     shareable('vllm serve example/model --host 0.0.0.0 --port 8000')
     with pytest.raises(ValueError, match='IP'):
         shareable('vllm serve example/model --host 10.20.30.40')
+    scans = []
+    monkeypatch.setattr('contributor_bundle.safe_artifact', scans.append)
+    shareable(load_unique_yaml('items: [&shared [safe], *shared]'))
+    assert scans == ['safe']
 
 
 def test_partial_import_can_be_resumed_without_rewriting_evidence(evidence):
@@ -854,6 +996,7 @@ def test_preserve_probe_accepts_platform_uid_when_no_uid_was_authored(source):
 def test_launcher_mounts_only_selected_kubeconfig(evidence, tmp_path):
     import json
     import os
+    import shlex
     _, _, request, _, _, _ = evidence
     credentials = tmp_path / 'shared configs'
     credentials.mkdir()
@@ -861,12 +1004,17 @@ def test_launcher_mounts_only_selected_kubeconfig(evidence, tmp_path):
     selected.write_text('synthetic credentials')
     (credentials / 'unrelated.yaml').write_text('must not be mounted')
     capture = tmp_path / 'engine-args.json'
-    engine = tmp_path / 'fake-engine'
-    engine.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\n'
-                      + 'Path(' + repr(str(capture)) + ').write_text(json.dumps(sys.argv[1:]))\n')
+    tools = tmp_path / 'fake-tools'
+    tools.mkdir()
+    engine = tools / 'podman'
+    capture_script = ('import json,sys\nfrom pathlib import Path\n'
+                      'if sys.argv[1:2] == ["info"]:\n    raise SystemExit(0)\n'
+                      f'Path({str(capture)!r}).write_text(json.dumps(sys.argv[1:]))\n')
+    engine.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-c', capture_script]) + ' "$@"\n')
     engine.chmod(0o755)
+    environment = {**os.environ, 'CONTAINER_ENGINE': str(engine)}
     subprocess.run([str(tmp_path / 'package/run.sh'), str(selected), 'context', 'benchmark',
-                    str(tmp_path / 'run-output')], check=True, env={**os.environ, 'CONTAINER_ENGINE': str(engine)})
+                    str(tmp_path / 'run-output')], check=True, env=environment)
     arguments = json.loads(capture.read_text())
     mounts = [arguments[i + 1] for i, arg in enumerate(arguments) if arg == '-v']
     assert str(selected) + ':/credentials/kubeconfig:ro' in mounts

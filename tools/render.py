@@ -50,6 +50,7 @@ TEMPLATE_MAP: dict[tuple[str, str], str] = {
     ("rhoai", "tp"): "rhoai/llmisvc.yaml.j2",
     ("rhoai", "pp"): "rhoai/llmisvc-pp.yaml.j2",
     ("rhoai", "tp+pp"): "rhoai/llmisvc-pp.yaml.j2",
+    ("rhoai", "pd"): "rhoai/llmisvc-pd.yaml.j2",
 }
 
 COMPONENT_KIND: dict[tuple[str, str], str] = {
@@ -61,7 +62,10 @@ COMPONENT_KIND: dict[tuple[str, str], str] = {
     ("rhoai", "tp"): "LLMInferenceService",
     ("rhoai", "pp"): "LLMInferenceService",
     ("rhoai", "tp+pp"): "LLMInferenceService",
+    ("rhoai", "pd"): "LLMInferenceService",
 }
+
+PD_ROUTER_STRATEGIES = ("prefix", "disaggregated", "prefill-decode")
 
 
 def load_yaml_file(path: Path) -> dict:
@@ -75,6 +79,38 @@ def load_yaml_file(path: Path) -> dict:
 def sanitize_name(recipe_id: str) -> str:
     """Convert recipe_id to a valid Kubernetes resource name."""
     return re.sub(r"[^a-z0-9-]", "-", recipe_id.lower())[:63]
+
+
+def serving_mode(serving: dict) -> str:
+    """`pd` for prefill/decode disaggregation, otherwise the parallelism mode."""
+    if serving.get("prefill"):
+        return "pd"
+    return serving.get("parallelism", {}).get("mode", "")
+
+
+def role_context(serving: dict, role_name: str, constraints_flags: tuple[list[dict], list[dict]] | None) -> dict:
+    """One P/D role: its args, tensor parallelism and replica count."""
+    role = serving.get(role_name) or {}
+    parallelism = role.get("parallelism") or serving["parallelism"]
+    tp, dp = parallelism.get("tp", 1), parallelism.get("dp", 1)
+    args = resolve_role_args(serving, role_name, "leader")
+    if constraints_flags:
+        args = apply_constraint_flags(args, *constraints_flags)
+    return {"args": args, "tp": tp, "gpu_count": tp * dp, "replicas": role.get("replicas", 1)}
+
+
+def pd_problems(serving: dict) -> list[str]:
+    """What a P/D recipe asks for that the LLMInferenceService template cannot render."""
+    problems = []
+    for name in ("prefill", "decode"):
+        parallelism = (serving.get(name) or {}).get("parallelism") or serving["parallelism"]
+        for key in ("pp", "dp"):
+            if parallelism.get(key, 1) > 1:
+                problems.append(f"P/D role {name} has {key}={parallelism[key]}; P/D roles render tensor parallelism only")
+    if serving.get("router", {}).get("values"):
+        problems.append("router.values configures the standalone llm-d router; "
+                        "an LLMInferenceService takes router.scheduler, router.route and router.gateway")
+    return problems
 
 
 def select_template(stack: str, mode: str) -> str:
@@ -127,7 +163,7 @@ def build_template_context(
     if platform is None:
         platform = recipe.get("platforms", [{}])[0]
     stack = platform.get("stack", "")
-    mode = parallelism["mode"]
+    mode = serving_mode(serving)
 
     tp = parallelism.get("tp", 1)
     pp = parallelism.get("pp", 1)
@@ -157,17 +193,22 @@ def build_template_context(
         leader_args = args
         worker_args = args
 
+    constraint_flags = None
     if constraints:
         recipe_context = _build_recipe_context(recipe, model)
         recipe_context["platform"] = {"stack": stack, "version": platform.get("version", "")}
         removes, forces, _ = evaluate_constraints(constraints, recipe_context)
+        constraint_flags = (removes, forces)
         args = apply_constraint_flags(args, removes, forces)
         leader_args = apply_constraint_flags(leader_args, removes, forces)
         worker_args = apply_constraint_flags(worker_args, removes, forces)
 
     replicas = 1
+    roles = ({name: role_context(serving, name, constraint_flags) for name in ("prefill", "decode")}
+             if mode == "pd" else {})
 
     return {
+        "roles": roles,
         "name": name,
         "pvc_name": pvc_name,
         "image": serving["image"],
@@ -263,16 +304,12 @@ def run_kustomize(base_manifest: str, recipe_dir: Path) -> str:
 
 def merge_overrides(serving: dict, overrides: dict) -> dict:
     """Merge platform overrides into a copy of the serving block."""
-    merged = dict(serving)
-    if "image" in overrides:
-        merged["image"] = overrides["image"]
-        if overrides["image"] != serving.get("image"):
-            merged.pop("engine", None)
-            merged.pop("image_usage", None)
-    if "engine" in overrides:
-        merged["engine"] = overrides["engine"]
-    if "image_usage" in overrides:
-        merged["image_usage"] = overrides["image_usage"]
+    from private_images import merge_image_metadata, public_image
+    if any(key in value for value in (serving, overrides) for key in ('image', 'image_env', 'image_visibility')):
+        merged = merge_image_metadata(serving, overrides)
+        merged['image'] = public_image(merged)
+    else:
+        merged = dict(serving)
     if "served_model_name" in overrides:
         merged["served_model_name"] = overrides["served_model_name"]
     if "resources" in overrides:
@@ -316,10 +353,11 @@ def render_recipe(
     if not isinstance(serving, dict):
         return "", [f"{recipe_path}: missing serving block"]
 
-    if serving.get("prefill"):
-        return "", [f"{recipe_path}: prefill/decode disaggregated serving not yet supported by renderer"]
-    if serving.get("router", {}).get("strategy"):
-        return "", [f"{recipe_path}: router configuration not yet supported by renderer"]
+    strategy = serving.get("router", {}).get("strategy")
+    if serving.get("prefill") and strategy not in PD_ROUTER_STRATEGIES:
+        return "", [f"{recipe_path}: serving.prefill needs router.strategy {' or '.join(PD_ROUTER_STRATEGIES)}"]
+    if strategy and not serving.get("prefill"):
+        return "", [f"{recipe_path}: router strategy {strategy!r} without serving.prefill is not supported by renderer"]
 
     model_path = repo / "models" / recipe.get("model_id", "") / "model.yaml"
     if model_path.is_file():
@@ -340,7 +378,7 @@ def render_recipe(
     # Stale generated bytes must not prevent repair from corrected inputs.
     # Only omit exact template destinations; pins and authored inputs stay checked.
     regenerated_outputs = set()
-    mode = serving.get("parallelism", {}).get("mode", "")
+    mode = serving_mode(serving)
     for platform_entry in platforms:
         if platform_entry.get("blocked") or platform_entry.get("pinned_manifest"):
             continue
@@ -365,6 +403,17 @@ def render_recipe(
 
         pinned_ref = platform_entry.get("pinned_manifest")
         if pinned_ref:
+            from private_images import binding
+            try:
+                override = ((load_yaml_file(recipe_path.parent / platform_entry['overrides']) or {})
+                            if platform_entry.get('overrides') else {})
+                private = binding(serving, override).get('image_visibility') == 'private'
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                errors.append(f'{recipe_path}: cannot resolve pinned image binding: {exc}')
+                continue
+            if private:
+                errors.append(f'{recipe_path}: private images require template rendering, not pinned manifests')
+                continue
             pinned_path = recipe_path.parent / pinned_ref
             if not pinned_path.is_file():
                 errors.append(f"{recipe_path}: pinned_manifest does not exist: {pinned_ref}")
@@ -385,9 +434,13 @@ def render_recipe(
             all_rendered.append(rendered)
             continue
 
-        mode = serving.get("parallelism", {}).get("mode", "")
+        mode = serving_mode(serving)
 
-        effective_serving = serving
+        try:
+            effective_serving = merge_overrides(serving, {})
+        except ValueError as exc:
+            errors.append(f'{recipe_path}: cannot resolve image binding: {exc}')
+            continue
         overrides_ref = platform_entry.get("overrides")
         if overrides_ref:
             overrides_path = recipe_path.parent / overrides_ref
@@ -419,6 +472,9 @@ def render_recipe(
         except ValueError as exc:
             errors.append(str(exc))
             continue
+        if mode == "pd" and (problems := pd_problems(effective_serving)):
+            errors.extend(f"{recipe_path}: [{stack}-{version}] {p}" for p in problems)
+            continue
 
         context = build_template_context(effective_recipe, model, constraints, platform_entry)
         rendered = render_template(template_path, context, repo / "templates")
@@ -443,6 +499,13 @@ def render_recipe(
         kind = context["kind"]
         output_path = manifest_dir / f"{kind.lower()}.yaml"
         policy_errors = validate_manifest_text(output_path, rendered)
+        if effective_serving.get('image_visibility') == 'private':
+            from private_images import replace_serving_images
+            try:
+                documents = [document for document in yaml.safe_load_all(rendered) if document]
+                replace_serving_images(documents, effective_serving['image'], effective_serving['image'])
+            except (ValueError, yaml.YAMLError):
+                policy_errors.append('private image serving containers must retain their public placeholder')
         if policy_errors:
             errors.extend(policy_errors)
             continue

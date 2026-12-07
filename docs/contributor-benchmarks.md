@@ -1,5 +1,9 @@
 # Portable contributor benchmarks
 
+For already-collected native AIPerf exports outside this runner, use the separate
+[manual AIPerf intake](local-aiperf-evidence.md) workflow. It retains `local-aiperf`
+attribution and does not require a fabricated contributor-runner bundle.
+
 See the [Gemma/GuideLLM execution example](#contributor-benchmark-execution-example)
 for commands, configuration details, and troubleshooting.
 
@@ -31,11 +35,18 @@ python3 tools/validate.py --current
 ```
 
 The default runner is the published Linux AMD64 image
-**`quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2`**. You do not need to
+**`ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2`**. You do not need to
 build or publish an image. Preparation reads the release's immutable digest from
 [`benchmarks/runner/release.json`](../benchmarks/runner/release.json), not from a
 moving tag. The launcher pulls that digest when you run the package; anonymous
 pulls are supported. No registry write credentials are needed.
+
+For Apple Silicon, prepare with `--runner macos-arm64`. That package runs
+natively without Docker or Podman. It requires macOS ARM64 and Python 3.12; at
+launch it downloads the pinned Forge source and macOS ARM64 OpenShift CLI,
+verifies their SHA-256 digests, and installs the hash-locked Python dependencies
+in a temporary virtual environment. Preparation packages the native runner files
+from the selected Git commit and rejects uncommitted changes to them.
 
 Set `HARNESS_IMAGE` to an audited compatible GuideLLM v0.7.4 or AIPerf 0.12.0 image
 by digest. The harness image must be pullable by your cluster. For the GuideLLM
@@ -54,21 +65,26 @@ python3 tools/prepare_contributor.py \
 
 `guidellm-smoke` selects Forge's `ci-quick` plumbing check, not performance
 validation. For the full 8K/1K sweep, prepare a separate package with
-`--workload guidellm-8k1k`. The package directory must not already exist.
+`--workload guidellm-8k1k`. To select native Apple Silicon support, add
+`--runner macos-arm64`. The package directory must not already exist.
 
 Keep the **complete directory**: `run.sh`, `monitor.sh`, `monitor.py`,
-`request.json`, and `playbooks/`. Preserve the shell scripts' executable bits.
+`request.json`, and `playbooks/`; macOS packages also contain `runner/`. Preserve
+the shell scripts' executable bits.
 The scripts are trusted checkout code; the returned evidence archive is data only.
-The request pins the tested commit, platform, workload, Forge revision, images,
-input checksums, and unique run ID. A package contains no Git checkout, credentials,
-model weights, or existing results. One package is one attempt.
+The request pins the tested commit, platform, workload, Forge revision, harness
+image, runner mode or container image, input checksums, and unique run ID. A
+package contains no Git checkout, credentials, model weights, or existing results.
+One package is one attempt.
 
 ### 2. Check cluster prerequisites
 
 Review `request.json` and the selected manifest under `playbooks/`. Do not edit
 the generated package; make any necessary changes in the source checkout instead.
 
-- Use a Linux AMD64 machine with Podman or Docker and access to the runner image.
+- For the default runner, use Linux AMD64 with Podman or Docker and access to the
+  runner image. For `macos-arm64`, use an Apple Silicon Mac with Python 3.12 and
+  network access to PyPI, the pinned Forge archive, and the OpenShift mirror.
 - Provide a self-contained kubeconfig with embedded credentials/certificates and
   an explicit context. External exec authentication plugins are unsupported.
 - Use an existing namespace with enough NVIDIA GPU capacity, required controllers,
@@ -91,12 +107,13 @@ render, validate, and commit the changes, then prepare a fresh package. Keep
 make the test run. Include your source branch/commit or PR when returning evidence
 so reviewers can obtain the exact tested revision.
 
-The launcher mounts only the selected kubeconfig file read-only, not its parent
-directory or sibling credentials. Supply a dedicated, self-contained file with
-only the credentials you intend to expose; all contexts inside that file remain
-readable by the runner. On SELinux hosts, give the file a container-readable
-label. The launcher does not relabel it. The file must be readable by your
-container user.
+The Linux launcher mounts only the selected kubeconfig file read-only, not its
+parent directory or sibling credentials. The native Mac runner copies that one
+file into a temporary private directory and removes it after execution. Supply a
+dedicated, self-contained file with only the credentials you intend to expose;
+all contexts inside that file remain readable by the runner. On SELinux hosts,
+give the file a container-readable label. The launcher does not relabel it. The
+file must be readable by the container user on Linux or your account on macOS.
 
 ### 3. Run once
 
@@ -109,11 +126,13 @@ context, and namespace. The output directory must **not already exist**.
   "$HOME/playbooks-runs/gemma-output-001"
 ```
 
-Podman is preferred when both engines exist; set `CONTAINER_ENGINE=docker` to
-override. The launcher uses your UID, host networking, and inherited proxy
-variables. It does not mount your home directory or forward AWS credentials.
-The Forge test phase has a default six-hour timeout. Preflight, evidence collection,
-and packaging can take additional time.
+The default Linux launcher uses Podman when available; set
+`CONTAINER_ENGINE=docker` to override. It uses your UID, host networking, and
+inherited proxy variables. The native Mac launcher uses no container engine and
+passes only proxy variables to the runner process. Neither path mounts your home
+directory or forwards AWS credentials. The Forge test phase has a default
+six-hour timeout. Preflight, evidence collection, and packaging can take
+additional time.
 
 ### 4. Monitor from another terminal (optional)
 
@@ -152,16 +171,97 @@ gemma-output-001/
 your approved delivery channel. See [privacy and review](#privacy-and-review).
 
 For `run.sh`, exit code **0** means success; **1** means an unsuccessful attempt.
-The printed JSON and bundle `outcome` distinguish `failed`, `interrupted`, and
-`collection-failed`. Inspect `private-diagnostics/` locally on failure. Failed
-bundles are diagnostic-only and cannot be imported as successful evidence.
-Very early failures or an uncatchable kill may produce no archive.
+The printed JSON and local progress `outcome` distinguish `failed`, `interrupted`,
+and `collection-failed`. Inspect `private-diagnostics/` locally on failure.
+Unsuccessful attempts produce no evidence archive; rejected inputs and captures
+are never packaged as a fallback. Historical failed bundles remain non-importable.
 
 **For another attempt, prepare a fresh package/run ID and use a new output
 directory.** Keep each attempt separate. After a crash, ask your administrator
 to reconcile recorded run-owned resources; never force-delete unrelated objects.
 
 ## Maintainer: validate, review, and import
+
+### Recommended: prepare a review, then publish it
+
+Run the maintainer tool from a **trusted checkout**, using the Python environment
+above, Git, and an authenticated GitHub CLI (`gh`) for publication. The first
+version requires a single credential-free GitHub SSH/HTTPS `origin` push URL
+matching `--github-repo`; publication through a differently named fork is not
+supported. Git commit identity/signing and normal repository hooks remain yours.
+
+The archive is intake data, not a file to commit to the PR. Receive the archive
+and checksum through an approved channel. MLflow can be that channel: download
+both artifacts with your normal MLflow client first. This command accepts local
+files; it does not add MLflow credentials, downloads, or uploads to the runner.
+
+Choose an already available **maintainer-reviewed base** containing the tested
+recipe/configuration. The tested Git commit must also exist locally. The tool
+never fetches or checks out a ref supplied by the bundle. For a new/changed
+recipe, review its source PR first and use that trusted recipe branch as the
+local `--base` and corresponding GitHub `--pr-base`.
+
+```sh
+python3 tools/maintain_contributor.py prepare /received/evidence.tar.gz \
+  --checksum-file /received/evidence.tar.gz.sha256 \
+  --base origin/main --pr-base main \
+  --worktree "$HOME/playbooks-reviews/received-run-001" \
+  --github-repo openshift-psap/inference-playbooks
+```
+
+Preparation requires a clean source checkout and a new worktree path. It creates
+an isolated `evidence/<contributor-run-id>` branch, reuses the importer's complete
+validation/import plan, and stages **only** the expected result files and recipe
+reference. It runs schema/reference/replay validation, targeted manifest drift,
+and catalog generation using the trusted checkout's tools, not tools from the
+bundle or selected base. It does **not** acknowledge human review, upload,
+commit, push, open a PR, change maturity, or merge anything.
+
+The printed summary identifies the tested commit, platform/workload, pinned
+images, and checksum. It points to private native JSON review files and gives
+the staged-diff command. Review both:
+
+```sh
+git -C "$HOME/playbooks-reviews/received-run-001" diff --cached
+# Inspect request.json, runtime.json, kpis.json, result.json, and native exports
+# at the paths in the summary. Do not execute any returned content.
+```
+
+Check privacy, input/model/image provenance, actual workload coverage, missing
+metrics, errors/incomplete requests, and whether native exports and KPIs are
+consistent. Machine validation is not that review, nor independent execution
+attestation. Only after review:
+
+```sh
+python3 tools/maintain_contributor.py publish \
+  "$HOME/playbooks-reviews/received-run-001" --reviewed
+```
+
+Publication rechecks the archive, import plan, exact staged/file hashes, branch,
+base commit, origin destination, and validators. A read-only GitHub comparison
+requires the PR base to contain the selected review base, preventing accidental
+publication of source commits outside the staged review. It commits the reviewed diff,
+pushes only its evidence branch without force, and opens or reuses a matching PR.
+It never auto-merges or approves it. Changes to the review require a fresh review;
+the tool will not silently stage unrelated edits or overwrite existing work.
+
+The copied archive, native review files, and a versioned **local workflow receipt**
+live under the worktree's private Git metadata, outside tracked files. Keep that
+metadata for retrying publication. It is not a new bundle/evidence schema or a
+signed attestation. Push/PR failures preserve the local commit for retry; a lost
+PR response is reconciled against the existing PR rather than creating another.
+Validation failures preserve the review for inspection and revalidation. Unknown
+HEAD changes or interrupted preparation without a complete receipt stop for manual
+inspection; no reset, forced branch removal, or directory deletion is performed.
+
+For bulky exports, add `--s3-prefix s3://TEAM_OWNED_BUCKET/accepted/contributor-evidence`
+to **prepare**. Native exports remain available privately for review; the staged
+run plans a checksummed archive URI. No upload occurs until reviewed publication.
+The existing importer's conditional S3 upload/checksum/retry logic runs before
+commit/push, so upload failure does not publish a dangling reference. You cannot
+silently change the storage destination between review and publication.
+
+### Manual low-level import
 
 Use a clean, trusted feature worktree based on `main`, with the tested commit
 available in Git. Confirm the checksum through the contributor's delivery channel;
@@ -218,16 +318,35 @@ under durable retention, not an expiring intake policy.
 
 ### Supported inputs and evidence limits
 
-- Default runner release: `quay.io/rh-ee-thibrahi/inference-playbooks-runner:v0.1.2`,
+- Default runner release: `ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2`,
   pinned in host-side `benchmarks/runner/release.json` to
-  `sha256:4b8dc7e0d2f05a40949992a322a103e6650ad9136616edd60ab26e55b811ce88`.
-  The image records source commit `92c37ef84658daf997df2000c403a4abca8a033f`.
+  `sha256:3d7fe6b9fc240e2633da17da682e6b9964af5fd8cb99bb23c1ab5609af56e397`.
+  The index selects native Linux AMD64 and ARM64 images built from source commit
+  `1535e9dce4ee619e83fe846b0da6c57beda519da`.
   Release metadata is recorded after publication; it is not embedded into its
-  own image. The runtime uses the digest captured in each request.
-- Runner: Linux AMD64, Python 3.12, OpenShift CLI 4.19.0, Forge cleanup fix
-  `df3c14a5eab5e8f502402f51c48765b35067fca8`, based on PR #322 and published
-  on `thameem-abbas/forge` branch `fix/guidellm-failure-cleanup`. Archives/base image are pinned and
+  own image. Container-mode requests capture the index digest; native macOS
+  requests use the pinned downloads below. Existing packages retain their original pin.
+  Both architectures passed secret scans, public/private harness import proofs,
+  and failure-cleanup checks in
+  [release run 46114191322](https://github.com/openshift-psap/inference-playbooks/actions/runs/46114191322).
+- Current runner source: Python 3.12, OpenShift CLI 4.19.0, Forge PR #322 commit
+  `6a6165c63b480b58955b98d6a213716e4d92e87a`, published
+  on `thameem-abbas/forge` branch `feat/combined-temp`. Archives/base image are pinned and
   checksummed; Python dependencies are hash-locked.
+- Runner image architectures: one Containerfile builds `linux/amd64` and
+  `linux/arm64` from the same digest-pinned base and the same hash-locked
+  dependency set. The architecture-specific OpenShift CLI is selected from
+  [`benchmarks/runner/platforms.json`](../benchmarks/runner/platforms.json) and
+  verified at build time (archive SHA-256, ELF machine, and a live
+  `oc version --client` probe). CI builds, scans, and runs the synthetic
+  harness/cleanup/import proofs natively on both architectures. The published
+  default is selected only by `benchmarks/runner/release.json`; see
+  [runner release](#runner-release) for publication evidence and nightly opt-in.
+- Optional native runner: Apple Silicon macOS with Python 3.12, the matching
+  macOS ARM64 OpenShift CLI 4.19.0, and the same pinned Forge revision. It uses
+  the same hash-locked dependencies as the Linux image. The Linux runner image
+  can also run through a macOS podman machine; see [runner release](#runner-release)
+  for its unvalidated status and acceptance gate.
 - One platform and one self-contained manifest containing one Deployment,
   LeaderWorkerSet, or PVC-backed LLMInferenceService. Authored Services, companion
   objects, P/D, InferenceService, custom DRA, LLMInferenceService hostPath volumes,
@@ -299,12 +418,17 @@ Private diagnostics, console logs, and HTML reports can contain cluster endpoint
 or identifying details. Keep them local. Never publish credentials, private
 prompts/responses, host identifiers, or arbitrary resource/log dumps as evidence.
 
-Native JSON exports retain numeric metrics but remove recognized host-identity
+Public-image native JSON exports retain numeric metrics but remove recognized host-identity
 fields and replace the generated private endpoint with `${ENDPOINT}`.
 `runtime.json` records original/export checksums and redacted paths; these are
 sanitized exports, not byte-identical originals. **Detected prohibited fields or
 patterns block collection; unrecognized sensitive content may remain, so review
 is required.** Contributor-controlled evidence is not independent attestation.
+
+Private-image exports instead construct a typed `private-metrics-v1` projection
+with explicit omissions and original/export checksums. They contain supported
+measurements rather than the complete raw report. See the
+[private evidence contract](private-images.md#prepare-and-execute).
 
 ### Local HTML reports
 
@@ -344,23 +468,83 @@ location; removing size caps does not change repository publication policy.
 Run from the repository root. These tests use synthetic data, not model evidence:
 
 ```sh
-python3 -m pytest tests/test_contributor.py tests/test_contributor_monitor.py tests/test_runner_image_security.py -q
+python3 -m pytest tests/test_contributor.py tests/test_contributor_monitor.py \
+  tests/test_runner_image_security.py tests/test_runner_image_platform.py -q
 podman build -f benchmarks/runner/Containerfile -t localhost/contributor-runner:test .
 python3 tools/scan_runner_image.py localhost/contributor-runner:test
 podman run --rm --network none --entrypoint python \
   -v "$PWD/tests/contributor_guidellm_cleanup_smoke.py:/cleanup-smoke.py:ro,Z" \
   localhost/contributor-runner:test /cleanup-smoke.py
-podman run --rm --network none --entrypoint python \
-  -v "$PWD/tests/contributor_container_smoke.py:/smoke.py:ro,z" \
-  localhost/contributor-runner:test /smoke.py
-podman run --rm --network none --entrypoint python -e SMOKE_HARNESS=aiperf \
-  -v "$PWD/tests/contributor_container_smoke.py:/smoke.py:ro,z" \
-  localhost/contributor-runner:test /smoke.py
+python3 tests/contributor_import_smoke.py --engine podman \
+  --image localhost/contributor-runner:test --arch amd64 --workload guidellm-smoke
 ```
 
-Both smoke tests invoke the real Forge CLI and Caliper; only Kubernetes and
+`tests/contributor_import_smoke.py` closes the container/host boundary. It
+commits the shared synthetic recipe, prepares the same package a contributor
+receives, runs the built image to produce `evidence.tar.gz` with synthetic jobs,
+then runs the real maintainer importer's dry-run plan against that exact archive
+and committed revision. The archive the container wrote is what import
+validates; nothing is imported inside the image. Repeat with
+`--workload aiperf-smoke` for the second harness.
+
+Repeat both harnesses with `--private` to exercise synthetic private binding,
+in-memory injection, diagnostic omission, typed metric export and actual maintainer
+intake. No registry or cluster access is used by these smoke workloads.
+
+Runtime execution is frozen to the image ID resolved once from `--image`, so a
+tag retarget cannot change what ran. The request's `runner_image` records a
+complete `repository@digest` when the engine records one for that local image.
+When no repository is available, including when `--image` is already a frozen
+`sha256:` ID with no recorded repository digest, the field is an explicitly
+synthetic fixture reference rather than a config ID misrepresented as a digest.
+
+The container smokes invoke the real Forge CLI and Caliper; only Kubernetes and
 benchmark Jobs are simulated. Rerun these proofs after pin/CLI/dependency changes.
 Regenerate `requirements.lock` from `requirements.in` deliberately, not at runtime.
+
+The driver's `--arch` sets `SMOKE_EXPECTED_ARCH` inside the container, which
+asserts the image userland, the ELF machine of the installed `oc`, and that the
+CLI runs. Build the matching image first:
+
+```sh
+podman build --arch amd64 -f benchmarks/runner/Containerfile -t localhost/contributor-runner:amd64 .
+podman build --arch arm64 -f benchmarks/runner/Containerfile -t localhost/contributor-runner:arm64 .
+python3 tests/contributor_import_smoke.py --engine podman \
+  --image localhost/contributor-runner:arm64 --arch arm64 --workload guidellm-smoke
+```
+
+Cross-building for ARM64 needs an ARM64 builder or a registered QEMU/binfmt
+emulator; every `RUN` step, including the `oc` runtime probe, executes inside the
+target userland. Do not publish an image that was only cross-built and never
+scanned or smoke-tested. A native ARM64 host is the stronger proof.
+
+Bundle import stays a host-side maintainer step: the importer needs Git to bind
+the archived input closure to the tested commit, and the runner image
+deliberately does not ship Git. The developer driver crosses that boundary
+explicitly, so container-produced evidence is validated by the same importer
+used for contributor intake:
+
+```sh
+for workload in guidellm-smoke aiperf-smoke; do
+  python3 tests/contributor_import_smoke.py --engine podman \
+    --image localhost/contributor-runner:test --arch amd64 --workload "$workload"
+done
+```
+
+On Apple Silicon with Python 3.12, run the same request/import tests and native
+Forge/Caliper smokes without a container engine:
+
+```sh
+python3.12 -m pip install -r tools/requirements.txt pytest==8.3.4
+python3.12 -m pytest tests/test_contributor.py -q
+python3.12 tests/contributor_macos_smoke.py
+```
+
+The native smoke downloads the pinned Forge archive and OpenShift CLI, commits
+the native runner inputs, prepares a package for each smoke workload, and then
+drives the same shared smoke entry point as the container proof. It exercises
+GuideLLM, AIPerf, and cleanup with synthetic Kubernetes calls. Native macOS mode
+is still supported and is not replaced by the container path yet.
 
 ### Development runner override
 
@@ -406,16 +590,211 @@ printed or uploaded.
 CI runs the same command after the runner build and fails on secret findings,
 scanner errors, missing reports, or an image-identity mismatch. PR CI never
 publishes images. Do not rebuild or move a tag between successful scanning and
-publication; future publication automation must depend on this gate succeeding.
+publication; the runner release workflow depends on this gate succeeding before
+it pushes. Multi-architecture publication is described under
+[runner release](#runner-release).
 
 Host `__pycache__`/bytecode is excluded from the build context, and the runner
-copies only `tools/*.py`. Both container smoke tests check that no host Python
-caches entered `/opt/playbooks/tools`.
+copies only `tools/*.py`. The container smoke checks that no host Python caches
+entered `/opt/playbooks/tools`.
 
 This gate uses Trivy's built-in secret rules and allowlists/base-layer exclusions.
 It is not an exhaustive all-layer forensic audit, vulnerability scan, or guarantee
 of credential absence. Review changes to scanner pins and build inputs before
 publication; do not add broad exclusions merely to silence a finding.
+
+### Architecture support
+
+One Containerfile builds `linux/amd64` and `linux/arm64`. The base image is a
+multi-platform OCI index pinned by digest, so both builds share the same userland
+release. [`benchmarks/runner/requirements.lock`](../benchmarks/runner/requirements.lock)
+is installed with `--require-hashes` on both architectures; a missing ARM64 wheel
+fails the build instead of silently compiling or dropping a pin.
+
+The OpenShift CLI is the only architecture-specific download, selected from
+[`benchmarks/runner/platforms.json`](../benchmarks/runner/platforms.json):
+
+| Architecture | Client archive | SHA-256 |
+| --- | --- | --- |
+| `amd64` | https://mirror.openshift.com/pub/openshift-v4/clients/ocp/4.19.0/openshift-client-linux-4.19.0.tar.gz (unchanged pin) | `c90254d7ededb6da4f6d3911fbe6d7d2e35654a480d684f5d2e502e8be7cd6fd` |
+| `arm64` | https://mirror.openshift.com/pub/openshift-v4/aarch64/clients/ocp/4.19.0/openshift-client-linux-arm64-rhel9-4.19.0.tar.gz | `45425ad184d0f12f34d7038ed7061880ec5bb083356f4d1c735047e961c0042b` |
+
+[`benchmarks/runner/verify_arch.py`](../benchmarks/runner/verify_arch.py) fails
+the build unless the archive checksum matches, the extracted `oc` declares the
+target ELF machine, the declared build target agrees with the image architecture,
+and the installed binary runs and reports `Client Version: 4.19.0`. The ARM64
+client is the RHEL9 build, which requires glibc >= 2.34; the pinned Debian
+bookworm base image provides a newer glibc.
+
+CI runs one native job per architecture (`ubuntu-latest` for AMD64 and
+`ubuntu-24.04-arm` for ARM64): dependency and runner-contract tests, the image
+build, an image-architecture assertion, the OpenShift CLI probe, the Trivy
+secret-scan gate, container-produced evidence for both smoke harnesses imported
+by the real host importer, and the cleanup smoke. If ARM64 hosted runners are
+unavailable in a fork, run that matrix leg on a real ARM64 machine with a
+container engine rather than relying on an untested cross-build.
+
+The initial native Linux AMD64/ARM64 release pipeline passed in
+[run 44767680848](https://github.com/openshift-psap/inference-playbooks/actions/runs/44767680848).
+The committed `benchmarks/runner/release.json` remains authoritative for defaults;
+publishing an image does not update it.
+
+#### Runner release
+
+[`runner-release.yml`](../.github/workflows/runner-release.yml) runs only on trusted
+`main` in the upstream repository. Manual dispatch requires the exact confirm
+value `publish`; scheduled runs select the nightly channel. It builds
+`linux/amd64` and `linux/arm64` natively, disables provenance and SBOM
+attestations so each pushed platform reference is one image manifest, freezes
+the local image ID, runs the secret-scan gate, both import smokes, and the
+Forge failure-cleanup smoke against that frozen ID, refuses to overwrite an
+existing version or per-architecture tag, and then pushes the platform tags. A
+second job assembles and verifies the multi-architecture index from the
+verified child manifests and uploads a candidate `release.json`; it does not
+modify the committed default.
+
+Pull-request CI freezes the built image ID and runs the import smokes against
+that ID, exercising the release invocation path before publication.
+
+Because Docker's containerd image store can report an index digest as the local
+image ID, the workflow records the publication identity separately: the config
+digest derived from the exported scanned image. The pushed manifest must
+reference that config digest. `runner_release.py guard-tag` fails closed when
+the registry does not positively report that a tag is absent, so an
+authorization or network failure is never treated as a free tag.
+
+Index creation uses checksum-pinned `regctl` v0.11.7 to select the OCI index
+media type explicitly. This allows documentation annotations even when Docker
+publishes Docker schema-2 child manifests. The child manifests and image configs
+are not converted: their recorded digests remain authoritative. Docker Buildx
+still reads back the published index and copies its verified digest to the
+nightly alias. `regctl` reuses the workflow's Docker registry login.
+
+With `regctl` on `PATH`, run `python3 -m pytest tests/test_runner_release_oci.py -q`
+to exercise real index creation in a temporary local OCI layout with Docker,
+OCI, and mixed child formats. The assembly job runs this offline regression
+before publication.
+
+To publish, merge the release tooling to `main`, then dispatch the workflow
+with the target version and `confirm=publish`. Download the candidate artifact,
+review it, and update `benchmarks/runner/release.json` through a normal pull
+request. The committed release metadata selects the default; preparation rejects
+a release whose Forge pin differs from the current runner source.
+
+##### Package documentation
+
+The runner image labels and multi-architecture index annotations identify this
+guide with `org.opencontainers.image.documentation`. The description also includes
+the full guide URL: [GitHub documents](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images)
+displaying `org.opencontainers.image.description`, but not the documentation key
+or a configurable package README. Multi-architecture descriptions must be on the
+index; child image labels alone are insufficient. Assembly verifies both index
+annotations before recording a candidate or promoting the nightly alias.
+
+After publishing a release containing this change, open the
+[package page](https://github.com/openshift-psap/inference-playbooks/pkgs/container/inference-playbooks-runner)
+and its new version page. Check that the description shows “Runner guide” and
+the URL above, and verify whether GitHub renders that URL as a clickable link.
+Registry annotation verification does not prove GitHub UI rendering. Record the
+published tag and page-check result in issue #148 before closing it; if the URL
+is plain text, the clickable-link acceptance criterion still needs resolution.
+
+##### Nightly runner channel
+
+The same platform gates run daily at **03:23 UTC** and on explicit dispatch:
+
+```sh
+gh workflow run runner-release.yml --repo openshift-psap/inference-playbooks \
+  --ref main -f nightly=true -f confirm=publish
+```
+
+GitHub schedules can be delayed or disabled by GitHub; a cron declaration is not
+proof that a nightly has run. The first scheduled nightly still needs live
+verification after merge. Native Linux ARM64 success does **not** establish
+Apple Silicon macOS/Podman acceptance; that validation remains outstanding below.
+
+Tags are `nightly-YYYYMMDD-<full-source-sha>-<run-id>-<attempt>` (UTC selection
+date), with `-amd64` and `-arm64` platform tags. All are write-once. Only after
+both platforms pass contract tests, scanning, synthetic GuideLLM/AIPerf execution,
+cleanup and evidence import does assembly verify the index → child manifest →
+scanned config digest chain. It copies that exact index digest to `:nightly`,
+then checks the alias bytes against the verified index digest. A failed platform
+or pre-promotion identity gate leaves the previous alias intact. A failure during
+the alias write/readback can leave the alias updated; use the immutable candidate
+and inspect the registry before recovery, rather than assuming rollback occurred.
+
+Stable and nightly runs share the `runner-release` concurrency group and do not
+cancel an active run. GitHub may replace a pending run and does not guarantee FIFO
+ordering. Before nightly assembly, the workflow rejects a source SHA that is no
+longer current main. Dispatch a fresh run if main advanced during the build.
+There are no PR, `pull_request_target`, or push triggers. Workflow permissions
+default to `contents: read`; only the two publication jobs have `packages: write`.
+
+Use **Re-run all jobs**, not only failed jobs: artifact names include the attempt
+and assembly accepts only that attempt's two platform records. Every full rerun
+gets fresh nightly tags, including when the source SHA has not changed. Partial
+reruns fail closed on missing current-attempt records or existing immutable tags.
+For stable dispatch, leave `nightly=false` and supply a version as before.
+
+The `runner-release-candidate-<attempt>` artifact contains `release.json`, raw
+index and child manifests, and each platform's executed ID, scanned config digest,
+manifest digest and Forge revision. Source SHA and Forge SHA are in `release.json`;
+the built image also carries the OCI source-revision label. Successful nightly
+promotion adds `nightly-promotion.json`. Candidate artifacts are uploaded even
+if promotion fails after assembly, so their presence alone is not success.
+Check the workflow result, publication summary, and promotion record together.
+
+**Retention:** Actions platform/candidate artifacts are requested for 30 days
+(subject to repository/org limits). Registry nightly tags and their referenced
+index/config/layer objects are retained indefinitely for now, including partial
+failed attempts. There is deliberately no automatic package-version or untagged
+manifest deletion: an untagged child can still belong to a stable/supported index.
+Stable releases and digest-pinned contributor packages must remain pullable.
+Shorter registry retention requires a separately reviewed support policy and
+reference-aware cleanup; archive candidate artifacts before expiry for durable
+audit evidence. Moving `:nightly` does not delete earlier unique tags.
+
+**Explicit opt-in:** download a successful run's candidate, read its `image` field,
+and pass that immutable reference to preparation:
+
+```sh
+RUNNER_IMAGE=$(python3 -c 'import json; print(json.load(open("release.json"))["image"])')
+# Add to your normal prepare_contributor.py invocation:
+#   --runner-image "$RUNNER_IMAGE"
+```
+
+Never pass `:nightly` or a dated tag as the package's runner image, and never copy
+nightly metadata over `benchmarks/runner/release.json`. Normal preparation keeps
+the stable default; nightly metadata is rejected by the stable metadata loader.
+
+**Anonymous pulls:** GHCR package visibility must be public (configured by a
+package administrator, not by this workflow). Verify without saved credentials:
+
+```sh
+anonymous_config=$(mktemp -d)
+DOCKER_CONFIG="$anonymous_config" docker pull "$RUNNER_IMAGE"
+rmdir "$anonymous_config"
+```
+
+On Apple Silicon use Podman with a fresh empty auth file instead; that pull check
+alone is not the macOS execution acceptance test. For `denied`/`unauthorized`,
+check package visibility and the exact repository/digest; do not substitute a
+mutable tag or add credentials to contributor bundles. For missing ARM64 manifests,
+check the index artifact and both platform job results. For scan, smoke, or digest
+failures, inspect the failing Actions step, fix on main, and dispatch a fresh run.
+The always-run publication summary exposes platform/index failures; maintainers
+should enable GitHub Actions failure notifications. No issue is automatically
+opened, and a failed run never changes the stable default.
+
+macOS with Podman is implemented by the generated launcher and smoke driver:
+Podman is required, Docker Desktop and other VM-based Docker engines are
+rejected, and SELinux relabel options are omitted across the podman machine's
+virtiofs boundary. Hosted macOS CI cannot start a podman machine, so this path
+has not been validated end to end on real Apple Silicon hardware. Run
+`tests/contributor_macos_podman_smoke.py --image <digest>` on Apple Silicon with
+a running podman machine and record the observed macOS, Podman, and image
+versions before treating that combination as verified. Native `macos-arm64`
+mode remains the verified optional path and does not use Podman.
 
 ## Contributor benchmark execution example
 
@@ -438,10 +817,11 @@ Committed recipe + platform
                                       -> import and open evidence PR
 ```
 
-The **runner image** contains Forge and the supporting tools and runs on your
-machine. The **harness image** contains GuideLLM or AIPerf and runs in your
-cluster. The **serving image** comes from the recipe and serves the model in
-your cluster. You do not need to install Forge locally or build the runner.
+The default **runner image** contains Forge and the supporting tools and runs on
+your machine. The native macOS runner downloads those pinned tools at launch. The
+**harness image** contains GuideLLM or AIPerf and runs in your cluster. The
+**serving image** comes from the recipe and serves the model in your cluster.
+You do not need to build a runner image.
 
 Preparation is offline with respect to the cluster. Running deploys a workload
 and consumes cluster resources. Import is a separate maintainer operation;
@@ -450,8 +830,10 @@ No AWS, MLflow, or internal artifact credentials are needed by the contributor.
 
 ### 1. Set up the tools and select a recipe
 
-Use a Linux AMD64 runner host with Git, Python, and Podman or Docker. Run these
-commands in a new checkout:
+This walkthrough uses the default Linux AMD64 container runner. For Apple
+Silicon, add `--runner macos-arm64` when preparing the package and use Python
+3.12 when launching `run.sh`. For the Linux path, use Git, Python, and Podman or
+Docker in a new checkout:
 
 ```sh
 git clone https://github.com/openshift-psap/inference-playbooks.git
@@ -526,9 +908,10 @@ python3 -m json.tool "$PACKAGE_DIR/request.json"
 ```
 
 The package contains `run.sh`, `monitor.sh`, `monitor.py`, `request.json`, and
-`playbooks/`. If moving it to another runner host, copy the **whole directory**
-and preserve executable bits. It contains the input snapshot, not credentials,
-model weights, or a Git checkout. One package represents one execution attempt.
+`playbooks/`; native macOS packages also contain `runner/`. If moving it to
+another runner host, copy the **whole directory** and preserve executable bits.
+It contains the input snapshot, not credentials, model weights, or a Git checkout.
+One package represents one execution attempt.
 
 ### 3. Run against your cluster
 
@@ -544,11 +927,12 @@ NAMESPACE=your-benchmark-namespace
 "$PACKAGE_DIR/run.sh" "$KUBECONFIG_FILE" "$CONTEXT" "$NAMESPACE" "$OUTPUT_DIR"
 ```
 
-The launcher pulls the pinned runner image and mounts the package and kubeconfig
-read-only. Podman is preferred; prefix the command with `CONTAINER_ENGINE=docker`
-to select Docker. Keep the runner terminal alive until completion. The Forge
-test phase has a six-hour default timeout; preflight and evidence collection can
-take additional time.
+The default Linux launcher pulls the pinned runner image and mounts the package
+and kubeconfig read-only. Podman is preferred; prefix the command with
+`CONTAINER_ENGINE=docker` to select Docker. The native Mac launcher uses no
+container engine and removes its temporary environment after the run. Keep the
+runner terminal alive until completion. The Forge test phase has a six-hour
+default timeout; preflight and evidence collection can take additional time.
 
 In another terminal, watch the **same output directory** using local Python 3.9+:
 
@@ -664,3 +1048,8 @@ for replay, repeat imports, and optional S3 retention.
 
 For other supported resource kinds, AIPerf, cleanup guarantees, and current
 limitations, use the [portable contributor benchmark reference](#reference).
+## Private serving images
+
+For RC benchmarks whose image identity cannot be published, use the
+[private image workflow](private-images.md). It requires the updated runner;
+do not place private image values in package inputs or share private diagnostics.

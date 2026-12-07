@@ -556,6 +556,12 @@ def validate_benchmark_run(repo: Path, path: Path, run: dict) -> tuple[list[str]
         elif artifact_uri:
             if not artifact.get("checksum"):
                 errors.append(f"{path}: artifact[{i}] external URI requires a checksum: {artifact_uri}")
+    if run.get('evidence_source') == 'local-aiperf' and result_path and result_path.is_file():
+        from local_aiperf import replay_run
+        try:
+            replay_run(repo, path, run)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            errors.append(f'{path}: local AIPerf replay failed: {error}')
     if run.get('evidence_source') == 'contributor-forge' and result_path and result_path.is_file():
         from import_contributor import replay_run
         import subprocess
