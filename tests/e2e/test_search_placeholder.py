@@ -6,11 +6,11 @@ def test_search_unavailable_and_model_selection_still_works(page, served):
     url, payload = served
     page.goto(url)
 
-    search = page.get_by_role('textbox', name='AI Hub search unavailable', exact=True)
+    search = page.get_by_role('textbox', name='Inference Playbooks search unavailable', exact=True)
     expect(search).to_be_visible()
     expect(search).to_be_disabled()
     expect(search).to_have_attribute('placeholder', 'Search unavailable')
-    expect(search).to_have_attribute('title', 'AI Hub search is not available')
+    expect(search).to_have_attribute('title', 'Inference Playbooks search is not available')
 
     model = page.locator('input[name="catalog-model"]:checked')
     expect(model).to_be_enabled()
