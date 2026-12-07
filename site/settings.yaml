@@ -1,0 +1,4 @@
+featured:
+  model_id: glm-5.3
+  stack: vllm
+  version: v0.31.0

@@ -183,6 +183,49 @@ Kustomize v5.6.0 must be on PATH for overlay recipes. Preview over HTTP, not
 `file://`. Dirty local builds are explicitly labeled and do not invent immutable
 source permalinks. CI passes `--require-clean --source-sha "$GITHUB_SHA"`.
 
+## Featured initial selection
+
+The featured target is GLM-5.3 (`glm-5.3`) on `vllm` / `v0.31.0`, the only
+non-blocked stack/version for that model when selected. No recipe ID is pinned.
+To change it, edit `site/settings.yaml` in a normal reviewed source PR, then run
+the normal site build:
+
+```yaml
+featured:
+  model_id: <exact catalog model ID>
+  stack: <exact catalog stack>
+  version: "<exact catalog version>"
+  # recipe_id: <optional exact recipe ID>
+```
+
+The file is optional; `{}` or an omitted file preserves the existing first-model,
+first-available-entry default. These are the only supported keys. Fields must be
+non-empty strings (quote numeric-looking versions); malformed settings fail the
+build. The catalog carries the optional `featured` object without another fetch.
+A well-formed missing or blocked target emits a build warning and stays intact
+in the payload so the browser can apply the fallback policy.
+
+Only URLs with neither `model` nor `entry` use this default. Unrelated query
+parameters do not suppress it. Explicit parameters, including empty values,
+entry-only URLs, missing recipes, unknown models and mismatched entries, retain
+the existing recovery: unknown model → first catalog model; unmatched entry →
+that model's first non-blocked entry, otherwise its first blocked entry.
+
+Featured resolution matches exact model, stack, version and, when supplied,
+recipe ID. Among matching non-blocked entries, choose the lexicographically
+smallest catalog entry ID (JavaScript string/code-unit order of the JSON identity
+`[model_id, recipe_id, stack, version]`). A missing exact recipe is not relaxed.
+If unavailable, choose the smallest non-blocked entry ID across the catalog.
+If none exist, inspect the lexicographically first model with its existing
+blocked/model-only state; an empty catalog keeps its empty state. Catalog arrays,
+platform recency and label filters do not determine featured resolution.
+
+Boot, refresh and back/forward to a bare URL share this policy. The bare URL is
+not rewritten on boot. Ordinary selection/filter navigation retains its current
+URL behavior and does not reapply the feature on render. No cookies, storage,
+tracking or per-visitor preference are involved. Featuring changes no ordering,
+availability, maturity, validation or performance claim.
+
 ## CI and deployment
 
 Fork PR jobs have a read-only token, no secrets/OIDC/Pages permissions, and

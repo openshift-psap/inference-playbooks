@@ -190,8 +190,31 @@ def validation_badge(entry: dict, evidence: list[dict]) -> dict:
     return empty
 
 
+def site_settings(repo: Path) -> dict:
+    """Optional presentation settings, separate from recipe/evidence metadata."""
+    path = repo / "site/settings.yaml"
+    if not path.exists():
+        return {}
+    try:
+        settings = load_yaml(path)
+    except (ValueError, yaml.YAMLError) as error:
+        raise ValueError(f"{path}: {error}") from error
+    if set(settings) - {"featured"}:
+        raise ValueError(f"{path}: expected a mapping containing only featured")
+    if "featured" not in settings:
+        return settings
+    featured = settings["featured"]
+    required = {"model_id", "stack", "version"}
+    if (not isinstance(featured, dict) or not required <= set(featured)
+            or set(featured) - required - {"recipe_id"}
+            or any(not isinstance(value, str) or not value.strip() for value in featured.values())):
+        raise ValueError(f"{path}: featured requires non-empty string model_id, stack, version and optional recipe_id")
+    return settings
+
+
 def build_catalog(repo: Path, build: dict | None = None) -> dict:
     repo = repo.resolve()
+    settings = site_settings(repo)
     build = build_identity(repo) if build is None else build
     registry = load_schema_registry(repo)
     schemas = {name: load_schema(repo, name) for name in ("model", "recipe", "hardware-profile", "recipe-notes", "platform-overrides", "benchmark-run", "benchmark-result")}
@@ -305,7 +328,16 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
             entry["validation"] = validation_badge(entry, evidence)
             entries.append(entry)
             models[recipe["model_id"]]["entry_ids"].append(entry_id)
-    return {"schema_version": SCHEMA_VERSION, "build": build, "models": list(models.values()), "entries": entries}
+    catalog = {"schema_version": SCHEMA_VERSION, "build": build, "models": list(models.values()), "entries": entries}
+    if "featured" in settings:
+        featured = settings["featured"]
+        catalog["featured"] = featured
+        if not any(not entry["blocked"] and entry["model_id"] == featured["model_id"]
+                   and entry["platform"] == {"stack": featured["stack"], "version": featured["version"]}
+                   and ("recipe_id" not in featured or entry["recipe_id"] == featured["recipe_id"])
+                   for entry in entries):
+            print(f"Warning: site/settings.yaml featured target unavailable: {json.dumps(featured, sort_keys=True)}; dashboard will use deterministic fallback", file=sys.stderr)
+    return catalog
 
 
 def main() -> int:
