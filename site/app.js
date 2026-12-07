@@ -387,6 +387,61 @@ function renderContributorLabels(entry) {
   result.append(values);
   return result;
 }
+function renderCompareToggle(entry) {
+  const runs = Comparison.getComparisonRuns(CATALOG).filter(run => run.entry_ids.includes(entry.id));
+  if (!runs.length) return node('span');
+  const control = node('div', null, 'recipe-compare');
+  control.dataset.runIds = JSON.stringify(runs.map(run => run.id));
+  const button = node('button', 'Compare');
+  button.type = 'button';
+  button.setAttribute('aria-label', `Compare benchmarks: ${entry.recipe_id} (${platformKey(entry)})`);
+  control.append(button);
+  const selected = () => ComparisonSelection.read().run_ids;
+  const count = runs.filter(run => selected().includes(run.id)).length;
+  if (count) button.textContent = `Compare (${count})`;
+  function toggle(id, checked) {
+    if (!ComparisonSelection.toggle(id, checked)) {
+      const warning = node('p', 'Browser storage unavailable. Add this run by ID on the comparison page.', 'banner');
+      warning.setAttribute('role', 'status'); control.append(warning);
+    }
+    const ids = selected();
+    for (const other of document.querySelectorAll('.recipe-compare')) {
+      const runIds = JSON.parse(other.dataset.runIds), count = runIds.filter(id => ids.includes(id)).length;
+      const toggle = other.querySelector('button');
+      toggle.textContent = count ? `Compare (${count})` : 'Compare';
+      if (runIds.length === 1) toggle.setAttribute('aria-pressed', String(count === 1));
+      for (const checkbox of other.querySelectorAll('input[type="checkbox"]')) checkbox.checked = ids.includes(checkbox.dataset.runId);
+    }
+  }
+  if (runs.length === 1) {
+    button.setAttribute('aria-pressed', String(selected().includes(runs[0].id)));
+    button.addEventListener('click', () => {
+      toggle(runs[0].id, !selected().includes(runs[0].id));
+      button.setAttribute('aria-pressed', String(selected().includes(runs[0].id)));
+    });
+  } else {
+    const picker = node('fieldset', null, 'compare-picker');
+    picker.hidden = true;
+    picker.append(node('legend', 'Choose benchmark runs'));
+    button.setAttribute('aria-expanded', 'false');
+    for (const run of runs) {
+      const label = node('label');
+      const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = selected().includes(run.id);
+      checkbox.dataset.runId = run.id;
+      const platform = run.tested.platform;
+      const graphEligibility = Comparison.evaluateSweepSelection([run]);
+      label.append(checkbox, node('span', `${run.workload.key || (run.workload.recorded_profile ? `${run.workload.recorded_profile} (unverified manual profile)` : 'Key not recorded')} · ${run.workload.harness} · ${platform ? `${platform.stack} ${platform.version}` : 'Platform not recorded'} · ${run.id}${graphEligibility.eligible ? '' : ` · ${graphEligibility.reasons.join(', ')}`}`));
+      checkbox.addEventListener('change', () => toggle(run.id, checkbox.checked));
+      picker.append(label);
+    }
+    button.addEventListener('click', () => {
+      picker.hidden = !picker.hidden;
+      button.setAttribute('aria-expanded', String(!picker.hidden));
+    });
+    control.append(picker);
+  }
+  return control;
+}
 function renderSelectors() {
   const result = node('div', null, 'selectors');
   const models = node('fieldset', null, 'model-options');
@@ -448,7 +503,10 @@ function renderSelectors() {
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
         node('span', `${platformKey(entry)} · Engine: ${entry.engine.version || 'Unknown'}`, 'recipe-option__platform'), badges);
       if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
-      recipes.append(label);
+      const card = node('div', null, 'recipe-card');
+      card.append(label);
+      if (entry.evidence.length) card.append(renderCompareToggle(entry));
+      recipes.append(card);
     }
     result.append(recipes);
   }
@@ -681,35 +739,7 @@ function testedPlatform(run) {
   return complete(platform) ? `${platform.stack} ${platform.version}` : null;
 }
 function renderAttribution(item, entry) {
-  const block = node('div', null, 'evidence-attribution');
-  const attribution = item.attribution;
-  const platform = attribution?.tested_platform;
-  const label = platform ? `${platform.stack} ${platform.version}` : testedPlatform(item.run);
-  const origin = attribution?.origin || 'unknown';
-  let text = origin === 'unknown'
-    ? `Tested platform unknown or conflicting; these numbers cannot be attributed to the selected configuration. ${attribution?.origin_reason || ''}`
-    : `Measured on ${label}.`;
-  if (origin === 'other-platform') text += ` The selected platform, ${entry.platform.stack} ${entry.platform.version}, was not benchmarked by this run.`;
-  block.append(node('p', text));
-  const config = attribution?.configuration;
-  if (config?.state !== 'proven') block.append(node('p', config?.reason || 'Equivalence to the selected current configuration has not been established.'));
-  if (item.run.evidence_source === 'contributor-forge') block.append(node('p', 'Contributor-controlled evidence, not independent validation.'));
-  const testedEngine = attribution?.tested_engine || item.run.environment?.vllm_version;
-  if (testedEngine && attribution?.engine_relation !== 'same-engine') {
-    const prefix = attribution?.engine_relation === 'earlier-engine' ? 'Measured on earlier engine' : 'Recorded engine';
-    block.append(node('p', `${prefix}: vLLM ${testedEngine}; selected engine: ${entry.engine?.version || 'unknown'}.`));
-  }
-  block.append(sourceLink(attribution?.run_source || item.source, 'Run source'), node('span', ' · '),
-    sourceLink(attribution?.result_source || item.result_source, 'Result source'));
-  if (attribution?.tested_revision_source) block.append(node('span', ' · '), sourceLink(attribution.tested_revision_source, 'Tested recipe revision'));
-  block.append(node('p', attribution?.source_note || 'Exact tested manifest link is unavailable.'));
-  if (attribution?.origin_entry_id) {
-    const link = node('a', 'Browse originating platform (current configuration)');
-    const query = new URLSearchParams({model: entry.model_id, entry: attribution.origin_entry_id});
-    link.href = `?${query}`;
-    block.append(link);
-  }
-  return block;
+  return renderRunAttribution(item, entry, {node, sourceLink, testedPlatform});
 }
 function testedImage(run) {
   if (run.environment?.image_visibility === 'private') return 'Withheld (private pre-release image)';
@@ -869,6 +899,11 @@ function render() {
     else { app.tabIndex = -1; app.focus({ preventScroll: true }); }
   }
   app.replaceChildren();
+  ComparisonSelection.read();
+  if (ComparisonSelection.readFailed()) {
+    const warning = node('p', 'Saved comparison selections could not be read. Selection is retained only on this page.', 'banner');
+    warning.setAttribute('role', 'status'); app.append(warning);
+  }
   if (!CATALOG.models.length) { app.append(node('div', 'No models are available.', 'banner')); restoreFocus(); return; }
   const model = currentModel(), entry = currentView();
   const layout = node('div', null, 'catalog-layout');

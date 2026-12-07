@@ -210,8 +210,10 @@ Same engine produces `Validated`; a strictly newer comparable release produces
 The UI always qualifies that the selected platform was not necessarily directly
 benchmarked. Existing runs are not backfilled with invented matching snapshots.
 
-The current six entries have **no published benchmark evidence or badges**.
-The contributor's two original configurations are retained as contributed,
+At the initial catalog release, six entries had no published benchmark evidence
+or badges. Current evidence availability comes from recipe references and the
+generated comparison inventory, not that historical count.
+The contributor's two original configurations were retained as contributed,
 pinned v4 recipes. Original v3 recipes/manifests and the unsupported run/result
 remain byte-preserved under each recipe's `raw-manifest/`. They are intake
 provenance, not current measurements. Only the operational Docker Hub image
@@ -319,3 +321,10 @@ Operator setup: enable GitHub Pages deployment from Actions and protect the
 change through a reviewed PR and rebuilding main, or dispatching the main-only
 workflow at the restored main revision. Never promote a PR preview artifact.
 No publication is performed by local build/test commands.
+# Cross-run comparisons
+
+The standalone [comparison page](../site/compare.html) consumes a versioned unique
+run inventory and graph-only concurrency sweeps. See [the comparison contract](comparison-contract.md) for exact
+workload identity, qualified manual-profile overlays, selection state, metric provenance and downstream
+API ownership. Current recipe configuration and recorded tested configuration
+remain distinct.
