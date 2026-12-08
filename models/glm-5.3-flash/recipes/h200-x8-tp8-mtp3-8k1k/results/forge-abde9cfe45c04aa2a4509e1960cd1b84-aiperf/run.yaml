@@ -183,3 +183,33 @@ artifacts:
 - type: profile-snapshot
   uri: https://raw.githubusercontent.com/openshift-psap/forge/fa224233370fd14a13926f07830ba06e676bed36/projects/rhaiis/orchestration/config.d/workloads.yaml
   checksum: sha256:6bbb00930b7101d161953ce2d0c18e83f49d923e75329a520fa4cb4e93f07154
+- type: other
+  path: configuration-evidence/recipe.yaml
+  checksum: sha256:bedb16458a683b56b701f0c62b023e95ab07197b8a4e512065b46d18e176c499
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/platform.yaml
+  checksum: sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/llminferenceservice.yaml
+  checksum: sha256:5337e53e2f0cd65d12376ff4617e3ac5d1778ffc90adc2ab4b3f709c5cd00e3b
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+gpu_allocation:
+  total_gpus: 8
+  scope: deployment
+  source:
+    kind: tested-configuration
+    tested_revision: f9b12c731a8171b246fea96ec9c3ba8a804fcf11
+    platform:
+      stack: rhoai
+      version: '3.6'
+    recipe:
+      artifact: configuration-evidence/recipe.yaml
+      git_path: models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/recipe.yaml
+    platform_override:
+      artifact: configuration-evidence/platform.yaml
+      git_path: models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/platforms/rhoai-3.6.yaml
+    manifest:
+      artifact: configuration-evidence/llminferenceservice.yaml
+      git_path: models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/manifests/rhoai-3.6/llminferenceservice.yaml

@@ -159,6 +159,122 @@ v1; dates must not be inferred from Git, build time or platform introduction.
 PR08 owns orientation policy and consumes these primitives. Neither frontier nor
 orientation classification, ranking, per-GPU normalization or thresholds ship here.
 
+## Optional tested GPU allocation
+
+A run may declare a recorded integer:
+
+```yaml
+gpu_allocation:
+  total_gpus: 16
+  scope: deployment
+  source:
+    artifact: allocation.json
+    pointer: /deployment/total_gpus
+```
+
+This means the **actual total GPUs allocated to the benchmarked deployment**,
+including every serving replica and prefill/decode role. It is not node inventory,
+an accelerator-key count, parallelism shorthand, or today's recipe allocation.
+The source must be an existing local JSON run artifact with a SHA-256 checksum in
+`artifacts`. Validation confines the path to the run directory, verifies its
+checksum, resolves the RFC 6901 pointer, and requires the pointed integer to equal
+the declared positive total. Review must establish that the source's integer has
+deployment-wide allocation semantics and belongs to this execution; checksum
+equality alone is not execution attestation.
+
+The generated `tested.gpu_allocation` is null when undeclared, otherwise
+`{total_gpus, scope, qualification, source: {path, url?, pointer, checksum},
+record: {path, url?, pointer: "/gpu_allocation"}}`. This additive field does not
+change sweep eligibility. Recorded-integer backfills require cited recorded allocation proof; descriptive
+topology strings are not parsed and no automatic topology derivation ships.
+
+**Trust boundary:** this is a contributor/maintainer declaration with cited
+recorded evidence, not independently verified deployment allocation. Automated
+replay cannot tell whether an arbitrary scalar describes host inventory rather
+than the benchmarked deployment; the explicit `deployment` declaration and source
+semantics require human evidence review. The generated `qualification` states
+this limitation for every allocation, including Forge runs.
+No independent-verification badge or proven-configuration claim is added.
+Duplicate source artifact declarations, duplicate JSON keys, nonfinite JSON,
+noninteger source values, malformed pointers and escaping paths fail validation.
+
+### Configuration-derived historical counts
+
+The separate `source.kind: tested-configuration` variant describes the deployment
+GPU resources in immutable tested configuration, **not runtime-observed or
+independently verified allocation**. Ten historical Forge runs use this variant;
+the four manual AIPerf runs use the one-time recipe association below. This does not repair workload identity
+or relax comparison eligibility.
+
+The source records the original `tested_revision`, exact tested `platform`, and
+`recipe`, `platform_override`, and `manifest` references, each with an `artifact`
+path and original repository `git_path`. These are byte-faithful public YAML
+snapshots listed with SHA-256 checksums in the run's artifacts, not fabricated
+raw allocation exports. The historical recipe and selected override establish
+recipe/platform/path binding. Private-image configurations are unsupported.
+
+Replay verifies checksums, confined paths, duplicate-free YAML, recipe identity,
+tested SHA/platform equality, and the conventional tested manifest path. If the
+Git commit is available, every snapshot must exactly match `SHA:path`; a missing
+path or mismatching body is an error, never a fallback. Shallow clones can replay
+the committed snapshots without that history: historical provenance is then a
+**maintainer-reviewed declaration**, not a cryptographic proof of Git membership.
+Changing both a snapshot and its checksum cannot be independently detected in
+that mode; review owns the historical source binding.
+
+The adapter supports only the observed single-container Deployment, single-role
+LLMInferenceService and LeaderWorkerSet shapes. It uses explicit replica counts,
+matching positive GPU requests/limits, and for LWS the group size plus separate
+leader/worker resources. It computes `replicas × GPUs`, or
+`replicas × (leader GPUs + (size − 1) × worker GPUs)`, and rejects a declared
+total that differs. Additional containers, allocation mechanisms and LLMI
+prefill/worker roles are unsupported, rather than guessed. Parallelism labels
+and hardware-profile counts never supply the denominator.
+
+Kimi also cites the byte-faithful historical `config/lws-patch.yaml` through
+`composite_semantics.support`, declares the resource, `gpus_per_unit: 1`, and
+`qualification: maintainer-reviewed GPU/NIC pairing`. Replay checks the overlay's
+resource quantities against both templates. **One GPU per composite unit remains
+reviewed supporting semantics**: neither the resource name nor parsing prose
+proves the pairing.
+
+The catalog exposes `kind: configuration-derived`, a manifest `source` without
+a fictitious total pointer, `supporting_sources`, `derivation` with exact operand
+pointers/values and arithmetic, and the unchanged declaration `record`.
+Each source retains checksum, original Git path/SHA and immutable Git link.
+These fields expose the arithmetic, snapshot/original source links and composite
+qualification to catalog consumers.
+
+### One-time historical manual-run association
+
+`source.kind: reviewed-recipe` is a **one-time maintainer-approved backfill**, not
+a fallback for future runs. Validation permits only these four historical IDs:
+
+| Run | Accepted GPUs |
+|---|---:|
+| `agentx-20261125-glm53-tp8-mtp3-aiperf` | 8 |
+| `agentx-20261128-glm53-dp2-tp4-dcp4-mtp3-aiperf` | 8 |
+| `agentx-20261127-glm53-p1d1-pcp4-dcp4-dep8-mtp-aiperf` | 16 |
+| `agentx-20261128-glm53-p2d1-pcp4-dcp4-dep8-mtp-aiperf` | 24 |
+
+The source declares `association: maintainer-accepted` and repository-relative
+`recipe` and `manifest` paths with SHA-256 checksums. The owning recipe must
+reference the run and pin that manifest. Replay counts the existing bundles'
+NVIDIA GPU requests/limits across Deployment replicas and shared-template LWS
+members, including both prefill and decode groups. CPU-only sidecars, tokenizer
+and routing deployments contribute zero GPUs. `/documents/N/...` operand paths
+identify the zero-based YAML document and exact field.
+
+The catalog labels this `recipe-derived`: accepted recipe-to-run mapping,
+not runtime observation or a historical tested snapshot. No tested recipe SHA is
+invented, and original development-image attribution and missing workload-key
+restrictions remain intact. Checksummed sources pin this reviewed association;
+changes require explicit review rather than silently altering the denominator.
+
+Future CI and contributor runs must record deployment totals through the normal
+recorded-evidence contract. The four-ID exception does not accept new run IDs.
+This backfill does not implement or assert producer-side allocation capture.
+
 ## Verification
 
 Run the Python and Node-backed contract tests plus browser regressions:
