@@ -784,21 +784,14 @@ function renderEvidenceDetail(item, entry) {
   const environment = item.run.environment || {};
   const details = node('details', null, 'evidence-detail');
   details.append(node('summary', `Run: ${item.run.run_id}`));
-  const sources = node('div', null, 'evidence-detail__sources');
-  const separator = () => {
-    const dot = node('span', '•', 'evidence-attribution__separator');
-    dot.setAttribute('aria-hidden', 'true');
-    return dot;
-  };
-  sources.append(sourceLink(item.source, 'Run source'), separator(), sourceLink(item.result_source, 'Result source'));
-  details.append(sources);
+  details.append(sourceLink(item.source, 'Run source'), node('span', ' '), sourceLink(item.result_source, 'Result source'));
   const forge = item.run.forge;
   if (forge) {
     const link = (url, label) => {
       const anchor = sourceLink({ url }, label);
       if (anchor.tagName !== 'A') return;
       anchor.target = '_blank';
-      sources.append(separator(), anchor);
+      details.append(node('span', ' · '), anchor);
     };
     link(forge.mlflow_run_url, 'View run in MLflow');
     link(`${forge.mlflow_tracking_uri}/#/experiments/${encodeURIComponent(forge.mlflow_experiment_id)}/runs/${encodeURIComponent(forge.mlflow_parent_run_id)}?workspace=${encodeURIComponent(forge.mlflow_workspace)}`, 'View Forge execution');

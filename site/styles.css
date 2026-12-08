@@ -1319,21 +1319,10 @@ code {
 .evidence-detail[open] > summary {
   border-bottom: 1px solid #E8E8E8;
   border-radius: 6px 6px 0 0;
+  margin-bottom: 12px;
 }
 .evidence-detail > :not(summary) {
   padding: 0 14px;
-}
-.evidence-detail > .evidence-detail__sources {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 8px 14px;
-  font-size: 13px;
-  white-space: nowrap;
-  overflow-x: auto;
-}
-.evidence-detail__sources > * {
-  flex-shrink: 0;
 }
 .evidence-detail > table {
   margin: 8px 14px;
