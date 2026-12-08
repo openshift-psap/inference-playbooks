@@ -1,5 +1,6 @@
 """Synthetic measured cohorts exercise ties without backfilling production evidence."""
 import copy
+import re
 
 import pytest
 from playwright.sync_api import expect
@@ -44,11 +45,11 @@ def open_cohort(page, served, mutate=None):
 def test_ties_exact_inspection_controls_and_focus(page, served):
     runs = open_cohort(page, served)
     panel = page.locator(".pareto-panel")
-    expect(panel.locator('.pareto-graph [data-status="frontier"]')).to_have_count(3)
-    expect(panel.locator('.pareto-graph [data-status="dominated"]')).to_have_count(1)
+    expect(panel.locator('.pareto-graph [data-status="frontier"]')).to_have_count(6)
+    expect(panel.locator('.pareto-graph [data-status="dominated"]')).to_have_count(2)
     expect(page.locator("table")).to_have_count(0)
     expect(page.get_by_label("Pareto ITL percentile")).to_have_value("p95")
-    expect(page.get_by_label("Pareto ITL percentile").locator('option[value="p95"]')).to_have_text("p95 (4/4 recorded)")
+    expect(page.get_by_label("Pareto ITL percentile").locator('option[value="p95"]')).to_have_text("p95 (8/8 recorded)")
     for run in (runs[0], runs[3]):
         marker = panel.locator(f'.pareto-graph [data-point-id="{run["id"]}:concurrency:4"]')
         marker.focus()
@@ -61,10 +62,7 @@ def test_ties_exact_inspection_controls_and_focus(page, served):
         expect(panel.locator(".pareto-inspection")).to_contain_text("Declared deployment allocation: 2 GPUs")
         expect(panel.locator(".pareto-inspection")).to_contain_text("/sweep/0/output_tok_s")
         expect(panel.locator(".pareto-inspection")).to_contain_text("/deployment/total")
-    selector = page.get_by_label("Pareto shared concurrency")
-    selector.focus()
-    selector.select_option("8")
-    expect(selector).to_be_focused()
+    expect(page.get_by_label("Pareto shared concurrency")).to_have_count(0)
     expect(panel.locator('.pareto-graph [data-point-id$=":concurrency:8"]')).to_have_count(4)
     page.get_by_label("Pareto ITL percentile").select_option("p99")
     expect(panel).to_contain_text("No eligible numeric pairs")
@@ -74,11 +72,11 @@ def test_ties_exact_inspection_controls_and_focus(page, served):
 
 def test_mobile_readable_axes_and_coincident_identity(page, served):
     runs = open_cohort(page, served)
-    badge = page.locator(".pareto-tie-count")
-    expect(badge).to_contain_text("×2")
-    expect(badge).to_have_attribute("aria-label", f'2 coincident observations: Run 1: {runs[0]["id"]}; Run 4: {runs[3]["id"]}')
-    expect(page.locator(".pareto-tie-identities")).to_have_text(
-        "×2 coincident observations: Inspect run 1, Inspect run 4. These controls inspect the same measured coordinates.")
+    badge = page.locator(".pareto-tie-count").first
+    expect(badge).to_contain_text("×4")
+    expect(badge).to_have_attribute("aria-label", f'4 coincident observations: Run 1: {runs[0]["id"]} · concurrency 4; Run 1: {runs[0]["id"]} · concurrency 8; Run 4: {runs[3]["id"]} · concurrency 4; Run 4: {runs[3]["id"]} · concurrency 8')
+    expect(page.locator(".pareto-tie-identities")).to_contain_text(
+        "Inspect run 1 · concurrency 8")
     page.set_viewport_size({"width": 390, "height": 844})
     graph = page.locator(".pareto-graph")
     expect(graph).to_have_attribute("data-layout", "narrow")
@@ -86,41 +84,92 @@ def test_mobile_readable_axes_and_coincident_identity(page, served):
         "el => parseFloat(getComputedStyle(el).fontSize) * el.getScreenCTM().a")
     assert font_pixels >= 12
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    expect(graph.locator('[role="button"]')).to_have_count(4)
+    expect(graph.locator('[role="button"]')).to_have_count(8)
 
 
 def test_on_off_recompute_and_candidate_filter_isolation(page, served):
     runs = open_cohort(page, served)
     page.locator('details[data-section="inventory"] > summary').click()
     page.get_by_label("Workload / harness", exact=True).select_option("ineligible")
-    expect(page.locator(".pareto-graph [role=button]")).to_have_count(4)
+    expect(page.locator(".pareto-graph [role=button]")).to_have_count(8)
     for run in (runs[0], runs[2], runs[3]):
         page.get_by_role("switch", name=f'Include {run["id"]} in graphs', exact=True).uncheck()
     expect(page.locator(".selected-run-card")).to_have_count(4)
-    expect(page.locator('.pareto-graph [data-status="frontier"]')).to_have_count(1)
+    expect(page.locator('.pareto-graph [data-status="frontier"]')).to_have_count(2)
     page.get_by_role("switch", name=f'Include {runs[0]["id"]} in graphs', exact=True).check()
-    expect(page.locator('.pareto-graph [data-status="dominated"]')).to_have_count(1)
+    expect(page.locator('.pareto-graph [data-status="dominated"]')).to_have_count(2)
     page.get_by_role("button", name=f'Remove {runs[0]["id"]}', exact=True).click()
     expect(page.locator('.pareto-graph [data-status="dominated"]')).to_have_count(0)
 
 
-def test_missing_allocation_and_strict_load_gate(page, served):
+def test_missing_allocation_excludes_each_point(page, served):
     def missing(runs):
         runs[0]["tested"].pop("gpu_allocation")
     open_cohort(page, served, missing)
     expect(page.locator(".pareto-panel")).to_contain_text("unknown-tested-gpu-allocation")
-    expect(page.locator(".pareto-graph [role=button]")).to_have_count(3)
+    expect(page.locator(".pareto-graph [role=button]")).to_have_count(6)
     expect(page.locator(".comparison-graph")).to_have_count(3)
 
 
-def test_disjoint_sweeps_remain_but_no_frontier(page, served):
+def test_disjoint_sweeps_cross_concurrency_frontier(page, served):
     def disjoint(runs):
         runs[0]["points"] = [runs[0]["points"][0]]
         runs[1]["points"] = [runs[1]["points"][1]]
     open_cohort(page, served, disjoint)
-    expect(page.locator(".pareto-panel")).to_contain_text("no-common-load")
-    expect(page.locator(".pareto-graph")).to_have_count(0)
+    expect(page.locator(".pareto-panel")).to_contain_text("cross-concurrency")
+    expect(page.locator(".pareto-graph [role=button]")).to_have_count(6)
+    expect(page.locator('.pareto-graph [data-status="dominated"]')).to_have_count(1)
     expect(page.locator(".comparison-graph")).to_have_count(3)
+
+
+def test_paths_follow_numeric_concurrency_and_break_at_missing_pairs(page, served):
+    def progression(runs):
+        run = runs[0]
+        template = run["points"][0]
+        run["points"] = []
+        for concurrency, latency in [(16, 15), (2, 30), (8, None), (4, 10)]:
+            point = copy.deepcopy(template)
+            point["id"] = f'{run["id"]}:concurrency:{concurrency}'
+            point["load"]["concurrency"] = concurrency
+            point["metrics"]["itl_ms_p95"] = latency
+            run["points"].append(point)
+    runs = open_cohort(page, served, progression)
+    path = page.locator(f'.pareto-run-path[data-run-id="{runs[0]["id"]}"]')
+    d = path.get_attribute("d")
+    assert re.findall("[ML]", d) == ["M", "L", "M"]
+    coordinates = re.findall(r"[ML] ([\d.]+) ([\d.]+)", d)
+    assert float(coordinates[0][0]) > float(coordinates[1][0])
+    assert float(coordinates[2][0]) > float(coordinates[1][0])
+    expect(page.locator(".pareto-exclusions")).to_contain_text("concurrency 8")
+    button = page.locator(f'[data-focus-key="pareto-inspect:{runs[0]["id"]}:concurrency:16"]')
+    button.focus()
+    button.press("Space")
+    expect(page.locator(".pareto-inspection")).to_contain_text("Concurrency: 16")
+
+
+def test_run_styles_selected_annotation_and_inspection_order(page, served):
+    runs = open_cohort(page, served)
+    panel = page.locator(".pareto-panel")
+    paths = panel.locator(".pareto-run-path")
+    patterns = paths.evaluate_all("els => els.map(el => el.getAttribute('stroke-dasharray'))")
+    assert len(set(patterns)) == len(runs)
+    for run, pattern in zip(runs, patterns):
+        expect(panel.locator(f'.comparison-legend [data-run-id="{run["id"]}"] line')).to_have_attribute(
+            "stroke-dasharray", pattern)
+    for width in (1440, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        control = panel.locator(".pareto-point-controls button").last
+        control.focus()
+        control.press("Enter")
+        expect(control).to_be_focused()
+        expect(panel.locator(".pareto-selected-annotation")).to_have_text("Run 4 · C8")
+        assert panel.locator(".pareto-selected-annotation").evaluate("""el => {
+          const box = el.getBoundingClientRect(), graph = el.ownerSVGElement.getBoundingClientRect();
+          return box.left >= graph.left && box.right <= graph.right &&
+                 box.top >= graph.top && box.bottom <= graph.bottom;
+        }""")
+        assert panel.locator(".pareto-inspection").evaluate(
+            "el => !!(el.compareDocumentPosition(document.querySelector('.pareto-point-controls')) & Node.DOCUMENT_POSITION_FOLLOWING)")
 
 
 def test_allocation_inspection_links_and_labels_are_inert(page, served):
@@ -244,16 +293,16 @@ def test_real_catalog_allocation_coverage_and_facet_isolation(page, served):
     for run in active:
         page.get_by_label("Add by exact run ID").fill(run["id"])
         page.get_by_role("button", name="Add run", exact=True).click()
-    expect(page.locator(".pareto-graph [data-point-id]")).to_have_count(9)
+    expect(page.locator(".pareto-graph [data-point-id]")).to_have_count(sum(len(r["points"]) for r in active))
     expect(page.locator('[data-pareto-harness="guidellm"]')).to_contain_text(
-        "5/5 matched observations plotted")
+        "measured observations plotted")
     expect(page.locator('[data-pareto-harness="aiperf"]')).to_contain_text(
-        "4/4 matched observations plotted")
+        "measured observations plotted")
     disabled = active[0]["id"]
     page.get_by_role("switch", name=f"Include {disabled} in graphs", exact=True).uncheck()
     point_ids = page.locator(".pareto-graph [data-point-id]").evaluate_all(
         "els => els.map(el => el.dataset.pointId).sort()")
-    assert len(point_ids) == 8
+    assert len(point_ids) == sum(len(r["points"]) for r in active[1:])
     page.locator('details[data-section="inventory"] > summary').click()
     for dimension in ("model", "hardware", "platform", "recipe"):
         selector = page.locator(f"#run-facet-{dimension}")
