@@ -1,0 +1,32 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "abde9cfe45c04aa2a4509e1960cd1b84",
+      "files": {
+        "kpis.json": "eff3ccf27bd7eb47bd1eb5c7797879d00dfa2228",
+        "result.json": "e7ae4e1b87969546b06968c0c72bcac87c61484c",
+        "run.yaml": "6b82b322869d3f86d502304196d30621f6a05ffd"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/recipe.yaml",
+      "run_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/results/forge-abde9cfe45c04aa2a4509e1960cd1b84-aiperf/run.yaml"
+    },
+    {
+      "benchmark_run_id": "abde9cfe45c04aa2a4509e1960cd1b84",
+      "files": {
+        "kpis.json": "eff3ccf27bd7eb47bd1eb5c7797879d00dfa2228",
+        "result.json": "2981ac4db9e16fe7a5eb2f116be465c0c1926db7",
+        "run.yaml": "0a0de9e1e6b769cac4e296d34866013e53d1b238"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/recipe.yaml",
+      "run_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/results/forge-abde9cfe45c04aa2a4509e1960cd1b84-guidellm/run.yaml"
+    }
+  ],
+  "parent_run_id": "abde9cfe45c04aa2a4509e1960cd1b84",
+  "pr_number": 152,
+  "tested_revision": "f9b12c731a8171b246fea96ec9c3ba8a804fcf11",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 1,
+  "workspace": "forge-inference-playbooks"
+}

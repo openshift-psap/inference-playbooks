@@ -179,9 +179,16 @@ def serving_arguments(container):
     """Read vLLM argv, including the shell/eval form used by LWS and KServe."""
     command, args = container.get('command', []), container.get('args', [])
     try:
+        parts = [*command, *args]
+        script_index = None
+        if command and command[0].rsplit('/', 1)[-1] in ('sh', 'bash', 'dash'):
+            script_index = next((i + 1 for i, part in enumerate(parts[1:], 1)
+                                 if re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', part)), None)
         tokens = []
-        for part in [*command, *args]:
-            tokens.extend(shlex.split(part))
+        for i, part in enumerate(parts):
+            # Controller shell comments can contain unmatched quotes. Only the
+            # shell script has comments; literal argv/env values may contain #.
+            tokens.extend(shlex.split(part, comments=i == script_index))
         # KServe wraps the final invocation in eval "exec vllm serve ...".
         expanded = []
         for token in tokens:
@@ -204,6 +211,19 @@ def serving_arguments(container):
         raise ValueError('unsupported or unresolved serving arguments') from None
     positional = forwarded or start is not None or not command
     model = tokens[0] if positional and tokens and not tokens[0].startswith('-') else None
+    if script_index is not None and start is not None and model == '${KSERVE_MODEL_ARGS:-/mnt/models}':
+        # Resolve only this controller-owned expression from captured pod data;
+        # never evaluate shell code or read the importer's own environment.
+        entries = [entry for entry in container.get('env', []) if entry.get('name') == 'KSERVE_MODEL_ARGS']
+        if (len(entries) > 1 or any('value' not in entry for entry in entries)
+                or (not entries and container.get('envFrom'))):
+            raise ValueError('unresolved KServe model arguments')
+        value = entries[0]['value'] if entries else ''
+        if not isinstance(value, str):
+            raise ValueError('unsupported KServe model arguments')
+        model = value or '/mnt/models'
+        if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', model):
+            raise ValueError('unsupported KServe model arguments')
     revisions = []
     for i, token in enumerate(tokens):
         if token in ('--revision', '--model'):
@@ -364,7 +384,11 @@ def execution_values(client, parent_id, repo, expected_revision, pr_number, cont
         relative = str(path.relative_to(repo))
         profile = load_unique_yaml(checked_path(repo, recipe['hardware_profile']).read_text())
         workload_context = {'playbooks.forge_revision': bundle['forge_revision'],
-                            'playbooks.workload_selection': json.dumps(config.get('workload'))}
+                             'playbooks.workload_selection': json.dumps(config.get('workload'))}
+        from forge_gpu_allocation import read_allocation
+        allocation = read_allocation(artifact, bundle, recipe, platform, revision)
+        if allocation is not None:
+            workload_context['_gpu_allocation_export'] = allocation
     else:
         path, recipe, platform, deployment, relative, profile = legacy_execution_launch(
             client, parent_id, repo, expected_revision, config, document)
@@ -618,10 +642,12 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
         values = {**tags(parent), **tags(child)}
         manifest_bound = False
         verified_private = False
+        allocation_export = None
         # Current executions have recorded launch evidence. Even complete tags
         # must agree with it; tags cannot bypass the versioned bundle contract.
         if current_parent:
             recorded = execution_values(client, parent_id, repo, expected_revision, pr_number, context)
+            allocation_export = recorded.pop('_gpu_allocation_export', None)
             # Only execution_values' checked v3 bundle can establish this state;
             # user-controlled attribution tags never participate in authorization.
             verified_private = recorded.get('playbooks.image_visibility') == 'private'
@@ -690,9 +716,17 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
             if expectation_snapshot is not None:
                 run['workload']['expectations'] = expectation_snapshot
                 run['artifacts'].append({'type': 'profile-snapshot', **expectation_snapshot['profile_source']})
+            if allocation_export is not None:
+                run['gpu_allocation'] = {
+                    'total_gpus': allocation_export['total_gpus'], 'scope': 'deployment',
+                    'source': {'artifact': 'allocation.json', 'pointer': '/deployment/total_gpus'}}
+                run['artifacts'].append({'type': 'other', 'path': 'allocation.json',
+                                         'checksum': allocation_export['checksum']})
             directory = checked_path(repo, str(path.parent.relative_to(repo) / 'results' / result['run_id']))
             files = {'result.json': json.dumps(result, indent=2, allow_nan=False) + '\n',
                      'run.yaml': yaml.safe_dump(run, sort_keys=False), 'kpis.json': raw.decode()}
+            if allocation_export is not None:
+                files['allocation.json'] = allocation_export['raw']
             if require_parent and (directory / 'run.yaml').is_file():
                 # A newer duplicate report must not change immutable comment provenance.
                 existing_text = (directory / 'run.yaml').read_text()

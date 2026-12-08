@@ -435,6 +435,10 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
                 if not raw:
                     raise ValueError('native benchmark exports missing')
                 endpoints = runtime.pop('_private_endpoints', [])
+                from gpu_topology import runtime_allocation
+                allocation = runtime_allocation(runtime)
+                if allocation is not None:
+                    files['allocation.json'] = json_bytes(allocation)
                 tokens = set()
                 if private_image:
                     from contributor_bundle import runtime_identity

@@ -60,11 +60,13 @@ GPU model (All/B300/B200/H200/H100) are always-visible radio-button options.
 All includes every matching value; it does not select multiple recipe boxes.
 Agentic workload groups both the 128K and unlimited AgentX profiles. GPU
 matching uses the hardware profile's explicit accelerator model, not a path or
-grouping key. GPUs without any recipe for the selected model remain visible but
+grouping key. Scope uses explicit catalog `entry.scope` (recipe
+`deployment.scope`), never GPU counts, parallelism, model names or paths.
+GPUs and scopes without any recipe for the selected model remain visible but
 disabled, with an associated “No recipe available” explanation. Availability
 includes blocked entries and is independent of the selected recipe and all other
 filters; All stays enabled even for models without recipes. This describes recipe
-existence, not hardware compatibility or deployability. An enabled GPU can still
+existence, not hardware compatibility or deployability. An enabled GPU or scope can still
 produce an empty state when combined with other strict filters.
 
 Platform is a separate always-visible family selector: All, vLLM,
@@ -210,8 +212,10 @@ Same engine produces `Validated`; a strictly newer comparable release produces
 The UI always qualifies that the selected platform was not necessarily directly
 benchmarked. Existing runs are not backfilled with invented matching snapshots.
 
-The current six entries have **no published benchmark evidence or badges**.
-The contributor's two original configurations are retained as contributed,
+At the initial catalog release, six entries had no published benchmark evidence
+or badges. Current evidence availability comes from recipe references and the
+generated comparison inventory, not that historical count.
+The contributor's two original configurations were retained as contributed,
 pinned v4 recipes. Original v3 recipes/manifests and the unsupported run/result
 remain byte-preserved under each recipe's `raw-manifest/`. They are intake
 provenance, not current measurements. Only the operational Docker Hub image
@@ -319,3 +323,10 @@ Operator setup: enable GitHub Pages deployment from Actions and protect the
 change through a reviewed PR and rebuilding main, or dispatching the main-only
 workflow at the restored main revision. Never promote a PR preview artifact.
 No publication is performed by local build/test commands.
+# Cross-run comparisons
+
+The standalone [comparison page](../site/compare.html) consumes a versioned unique
+run inventory and graph-only concurrency sweeps. See [the comparison contract](comparison-contract.md) for exact
+workload identity, qualified manual-profile overlays, selection state, metric provenance and downstream
+API ownership. Current recipe configuration and recorded tested configuration
+remain distinct.

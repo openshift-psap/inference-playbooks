@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compare benchmarks | Inference Playbooks</title>
+  <link rel="icon" href="assets/branding/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="nav">
+    <a href="index.html" class="nav__brand">
+      <img src="assets/branding/inference-playbooks-logo-dark.svg" alt="" width="40" height="40">
+      <span>Inference Playbooks</span>
+    </a>
+    <nav aria-label="Primary" class="nav__links">
+      <a href="index.html" class="nav__link">Model catalog</a>
+      <a href="workloads.html" class="nav__link">Workloads</a>
+      <a href="compare.html" aria-current="page" class="nav__link nav__link--active">Compare</a>
+    </nav>
+  </div>
+  <main class="comparison-page">
+    <h1>Compare benchmarks</h1>
+    <p>Compare measured throughput and latency across concurrency sweeps. Each run retains its own measured loads; hardware, models and tested configurations may differ.</p>
+    <p>GuideLLM and AIPerf are benchmark harnesses, shown separately below. A run is one recorded harness result, not necessarily a different execution date.</p>
+    <p id="comparison-status" role="status">Loading benchmark runs…</p>
+    <div id="comparison-app"></div>
+  </main>
+  <noscript>JavaScript is required to select and compare benchmark runs.</noscript>
+  <script src="comparison.js"></script>
+  <script src="comparison-browsing.js"></script>
+  <script src="comparison-selection.js"></script>
+  <script src="evidence-attribution.js"></script>
+  <script src="comparison-graphs.js"></script>
+  <script src="pareto.js"></script>
+  <script src="pareto-ui.js"></script>
+  <script src="compare-ui.js"></script>
+</body>
+</html>

@@ -423,6 +423,11 @@ def render_recipe(
             pinned_bytes = pinned_path.read_bytes()
             rendered = pinned_bytes.decode("utf-8")
             policy_errors = validate_manifest_text(pinned_path, rendered)
+            from gpu_topology import validate_declaration
+            try:
+                validate_declaration(recipe, override, [doc for doc in yaml.safe_load_all(rendered) if doc])
+            except ValueError as exc:
+                policy_errors.append(f'{recipe_path}: GPU allocation: {exc}')
             if policy_errors:
                 errors.extend(policy_errors)
                 continue
@@ -447,6 +452,7 @@ def render_recipe(
         except ValueError as exc:
             errors.append(f'{recipe_path}: cannot resolve image binding: {exc}')
             continue
+        overrides = {}
         overrides_ref = platform_entry.get("overrides")
         if overrides_ref:
             overrides_path = recipe_path.parent / overrides_ref
@@ -505,6 +511,11 @@ def render_recipe(
         kind = context["kind"]
         output_path = manifest_dir / f"{kind.lower()}.yaml"
         policy_errors = validate_manifest_text(output_path, rendered)
+        from gpu_topology import validate_declaration
+        try:
+            validate_declaration(recipe, overrides or {}, [doc for doc in yaml.safe_load_all(rendered) if doc])
+        except ValueError as exc:
+            policy_errors.append(f'{recipe_path}: GPU allocation: {exc}')
         if effective_serving.get('image_visibility') == 'private':
             from private_images import replace_serving_images
             try:

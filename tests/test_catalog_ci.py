@@ -9,6 +9,20 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 
 
+def test_catalog_browser_images_match_pinned_playwright():
+    version = re.search(r'^playwright==(\S+)$', (REPO / 'tools/requirements-dev.txt').read_text(), re.M)[1]
+    images = []
+    for filename, job in [('pages.yml', 'build'), ('staging-pages.yml', 'check')]:
+        workflow = yaml.safe_load((REPO / '.github/workflows' / filename).read_text())
+        image = workflow['jobs'][job]['container']['image']
+        assert re.fullmatch(
+            rf'mcr\.microsoft\.com/playwright/python:v{re.escape(version)}-noble@sha256:[a-f0-9]{{64}}',
+            image,
+        ), 'Update both browser image pins when changing the Playwright requirement'
+        images.append(image)
+    assert images[0] == images[1]
+
+
 def test_workflow_separates_unprivileged_pr_and_main_deployment():
     workflow = yaml.safe_load((REPO / '.github/workflows/pages.yml').read_text())
     events = workflow.get('on', workflow.get(True))  # YAML 1.1 treats on as boolean.
