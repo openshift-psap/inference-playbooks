@@ -302,4 +302,8 @@ def test_ci_proves_each_architecture_natively_without_publishing():
     assert 'tests/contributor_import_smoke.py' in steps, 'container evidence must be imported on the host'
     assert 'guidellm-smoke' in steps and 'aiperf-smoke' in steps, 'both smoke harnesses must run per architecture'
     assert 'docker push' not in steps and 'docker login' not in steps and '--push' not in steps
-    assert 'contributor-bundles-macos' in workflow['jobs'], 'native macOS support is not retired yet'
+    native = yaml.safe_load((REPO / '.github/workflows/contributor-macos.yml').read_text())
+    assert native['jobs']['contributor-bundles-macos']['runs-on'] == 'macos-15'
+    native_steps = str(native['jobs']['contributor-bundles-macos']['steps'])
+    assert 'tests/contributor_macos_smoke.py' in native_steps
+    assert 'tests/test_contributor.py' in native_steps
