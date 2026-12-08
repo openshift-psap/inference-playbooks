@@ -1,5 +1,16 @@
 # Schema changelog
 
+## Controller-selected RHOAI runtime
+
+- Recipe v4 and platform overrides accept `image_selection: controller`.
+  This binding omits image/tag/digest and environment-variable requirements;
+  it prohibits `image`, `image_env`, `image_visibility`, `image_usage`, and
+  image-bound `engine` declarations.
+- Only template-rendered RHOAI deployments support this selection. Final serving
+  containers must omit `image`, allowing the installed controller to select it.
+  Engine metadata remains unknown; this does not grant compatibility or evidence
+  badges. Runtime attribution in benchmark evidence remains a separate contract.
+
 ## Optional recorded deployment GPU allocation
 
 - Benchmark runs may declare `gpu_allocation` with a positive integer total,
@@ -284,3 +295,12 @@
 - Benchmark environments can explicitly withhold image identity using
   `image_visibility: private` plus a qualification; `image` and `image_digest`
   are prohibited in that case. Existing public evidence still requires its digest.
+## Optional deployment GPU allocation
+
+- Recipe v4 accepts `deployment.gpu_allocation.total_gpus`; platform overrides
+  replace it through top-level `gpu_allocation.total_gpus`. Both are positive
+  deployment-wide integers. Missing allocation remains unknown.
+- Benchmark runs accept reviewed, checksummed JSON provenance for
+  producer-recorded `gpu_allocation`, alongside the historical source variants
+  above. Optional producer capture does not enforce allocation for every new
+  run; see [the allocation contract](../docs/gpu-allocation.md).

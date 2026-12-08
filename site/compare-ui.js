@@ -3,6 +3,7 @@
   'use strict';
   const app = document.getElementById('comparison-app'), status = document.getElementById('comparison-status');
   let catalog, runs, selection = ComparisonSelection.read(), filter = '';
+  let facets = {};
   const harnessMetrics = new Map(), openSections = new Map();
   let inventoryPage = 1, pageSize = 10;
   const harnessNames = {guidellm: 'GuideLLM', aiperf: 'AIPerf'};
@@ -53,6 +54,16 @@
     if (!evidence) { element.append(node('p', 'Evidence reference unavailable.')); return element; }
     element.append(renderRunAttribution(evidence, null, {node, sourceLink, testedPlatform: () => run.tested.platform ? platformLabel(run) : null}));
     element.append(node('p', `Coverage: ${run.completeness || 'Not recorded'}; workload identity source: ${run.workload.identity_source || 'Not recorded'}.`));
+    const allocation = run.tested.gpu_allocation;
+    if (allocation?.kind === 'recipe-derived') {
+      element.append(node('p', `${allocation.total_gpus} GPUs — ${allocation.qualification}`),
+        node('p', allocation.derivation.formula));
+      for (const source of [allocation.source, ...allocation.supporting_sources])
+        element.append(sourceLink(source, 'Accepted recipe allocation source'),
+          node('code', `${source.path}; ${source.checksum}`));
+      for (const operand of allocation.derivation.operands)
+        element.append(node('code', `${operand.pointer} = ${operand.value}`));
+    }
     element.append(details('Recorded tested metadata', JSON.stringify(run.tested, null, 2)),
       details('Recorded workload / configuration', JSON.stringify(evidence.run.workload, null, 2)),
       details('run.yaml', evidence.run_body), details('result.json (including unknown metric fields)', evidence.result_body));
@@ -163,7 +174,8 @@
     }
     selector.value = filter;
     selector.addEventListener('change', () => { filter = selector.value; inventoryPage = 1; render(); });
-    const visible = filter === 'ineligible' ? groups.ineligible : filter ? groups.groups.find(group => group.id === filter)?.runs || [] : runs;
+    const workloadVisible = filter === 'ineligible' ? groups.ineligible : filter ? groups.groups.find(group => group.id === filter)?.runs || [] : runs;
+    const visible = workloadVisible.filter(run => ComparisonBrowsing.matches(run, facets));
     const resolved = Comparison.resolveRunIds(runs, selection.run_ids);
     const selected = resolved.runs.filter(run => !selection.disabled_run_ids.includes(run.id));
     const unavailable = resolved.unknownIds.filter(id => !selection.disabled_run_ids.includes(id));
@@ -171,7 +183,7 @@
     chosen.append(node('h2', `Selected runs (${selection.run_ids.length})`),
       node('p', 'Toggle a run off to hide its graphs while keeping it selected. Use × to remove it.'));
     chosen.append(button('Reset comparison', () => {
-      selection = {version: 1, run_ids: [], disabled_run_ids: [], load: null, active_point_id: null}; filter = ''; inventoryPage = 1; save(); render();
+      selection = {version: 1, run_ids: [], disabled_run_ids: [], load: null, active_point_id: null}; filter = ''; facets = {}; inventoryPage = 1; save(); render();
     }));
     const selectedGrid = node('div', null, 'selected-run-grid');
     for (const id of selection.run_ids) {
@@ -198,7 +210,8 @@
       }
       const identifier = node('span', id, 'selected-run-id'); identifier.title = id;
       description.append(identifier);
-      if (!run || !visible.includes(run)) description.append(node('small', run ? '— hidden by workload filter' : '— no longer available'));
+      if (!run || !visible.includes(run)) description.append(node('small', !run ? '— no longer available'
+        : !workloadVisible.includes(run) ? '— hidden by workload filter' : '— hidden by run filters'));
       const remove = button('×', () => setRun(id, false));
       remove.className = 'selected-run-remove'; remove.setAttribute('aria-label', `Remove ${id}`);
       remove.title = 'Remove run'; remove.dataset.focusKey = `remove:${id}`;
@@ -232,6 +245,9 @@
           renderGraphs(section, cohort, harness);
         }
       }
+      if (cohort.length && !unavailable.length) ParetoUI.render(section, cohort, harness, {
+        node, sourceLink, inspect, indexOf: run => runs.indexOf(run), rerender: render
+      });
       for (const run of cohort) {
         section.append(node('p', runLabel(run)));
         const entry = catalog.entries.find(entry => entry.id === run.evidence_ref.entry_id);
@@ -246,7 +262,21 @@
     }
     app.append(chosen, add, output);
     const inventory = collapsible('inventory', `Available runs (${visible.length} of ${runs.length})`);
-    inventory.append(groupLabel, selector);
+    const filters = node('fieldset', null, 'comparison-browse-filters');
+    filters.append(node('legend', 'Filter available runs'));
+    const workloadControl = node('div'); workloadControl.append(groupLabel, selector); filters.append(workloadControl);
+    for (const {id, label: text} of ComparisonBrowsing.dimensions) {
+      const control = node('div'), label = node('label', text), select = node('select');
+      select.id = `run-facet-${id}`; select.dataset.focusKey = select.id; label.htmlFor = select.id;
+      for (const item of [{value: '', label: 'All'}, ...ComparisonBrowsing.options(runs, id)]) {
+        const option = node('option', item.label); option.value = item.value; select.append(option);
+      }
+      select.value = facets[id] || '';
+      select.addEventListener('change', () => { facets[id] = select.value; inventoryPage = 1; render(); });
+      control.append(label, select); filters.append(control);
+    }
+    filters.append(button('Clear run filters', () => { filter = ''; facets = {}; inventoryPage = 1; render(); }));
+    inventory.append(node('p', 'Filters only narrow available runs. Selected runs and their on/off states are retained.'), filters);
     const pages = Math.max(1, Math.ceil(visible.length / pageSize));
     inventoryPage = Math.min(inventoryPage, pages);
     const start = (inventoryPage - 1) * pageSize;
@@ -266,16 +296,20 @@
     size.addEventListener('change', () => { pageSize = Number(size.value); inventoryPage = 1; render(); });
     pagination.append(previous, pageInfo, next, sizeLabel, size); inventory.append(pagination);
     if (!runs.length) inventory.append(node('p', 'No referenced benchmark evidence is available.'));
-    else if (!visible.length) inventory.append(node('p', 'No runs match this workload filter.'));
+    else if (!visible.length) {
+      const empty = node('p', 'No runs match these filters. Clear run filters to show all available runs.');
+      empty.setAttribute('aria-live', 'polite'); inventory.append(empty);
+    }
     for (const run of visible.slice(start, start + pageSize)) {
       const card = node('article', null, 'comparison-run'), label = node('label'), checkbox = node('input');
       checkbox.type = 'checkbox'; checkbox.checked = selection.run_ids.includes(run.id);
       checkbox.dataset.focusKey = run.id; checkbox.setAttribute('aria-label', `Select ${run.id}`);
       checkbox.addEventListener('change', () => setRun(run.id, checkbox.checked));
       label.append(checkbox, node('span', runLabel(run)));
+      const hardware = node('p', `Recorded hardware: ${run.tested.accelerator_key || 'Not recorded'} · Profile: ${run.tested.hardware_profile || 'Not recorded'} · Revision: ${run.tested.hardware_profile_revision ?? 'Not recorded'}`);
       const id = node('input'); id.readOnly = true; id.value = run.id; id.setAttribute('aria-label', 'Copyable run ID');
       id.addEventListener('focus', () => id.select());
-      card.append(label, id, button('Copy run ID', async () => {
+      card.append(label, hardware, id, button('Copy run ID', async () => {
         try { await navigator.clipboard.writeText(run.id); status.textContent = 'Run ID copied.'; }
         catch (_) { id.focus(); id.select(); status.textContent = 'Run ID selected; use your browser’s copy command.'; }
       }), node('p', Comparison.evaluateSweepSelection([run]).eligible ? (run.workload.key ? 'Measured sweep available' : 'Manual sweep available — workload equivalence unverified') : `Unavailable for graphs: ${run.eligibility.reasons.join(', ')}`), inspect(run));

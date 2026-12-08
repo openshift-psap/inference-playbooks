@@ -17,8 +17,12 @@ QUALIFICATION = 'Results collected using a private pre-release image; image iden
 
 def binding(serving, overrides=None):
     overrides = overrides or {}
-    replaces = any(key in overrides for key in ('image', 'image_env', 'image_visibility'))
+    replaces = any(key in overrides for key in ('image', 'image_env', 'image_visibility', 'image_selection'))
     source = overrides if replaces else serving
+    if source.get('image_selection') == 'controller':
+        if any(key in source for key in ('image', 'image_env', 'image_visibility', 'engine', 'image_usage')):
+            raise ValueError('controller image selection prohibits image bindings and engine declarations')
+        return {'image_selection': 'controller'}
     visibility = source.get('image_visibility', 'public')
     if visibility == 'private':
         name = source.get('image_env', '')
@@ -32,6 +36,8 @@ def binding(serving, overrides=None):
 
 
 def public_image(value):
+    if value.get('image_selection') == 'controller':
+        return None
     return ('private.invalid/runtime:' + value['image_env']
             if value.get('image_visibility') == 'private' else value['image'])
 
@@ -40,13 +46,15 @@ def merge_image_metadata(serving, overrides):
     selected = binding(serving, overrides)
     inherit = selected == binding(serving)
     result = {key: value for key, value in serving.items()
-              if key not in {'image', 'image_env', 'image_visibility', 'engine', 'image_usage'}}
+              if key not in {'image', 'image_env', 'image_visibility', 'image_selection', 'engine', 'image_usage'}}
     result.update(selected)
     for key in ('engine', 'image_usage'):
         if key in overrides:
             result[key] = overrides[key]
         elif inherit and key in serving:
             result[key] = serving[key]
+    if selected.get('image_selection') == 'controller' and any(key in result for key in ('engine', 'image_usage')):
+        raise ValueError('controller image selection prohibits engine and image_usage metadata')
     return result
 
 
