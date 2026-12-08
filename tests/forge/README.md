@@ -44,6 +44,13 @@ checked against their earlier Git contents; historical-run restoration and its
 validation policy are future work. History remains in MLflow and Git, not in
 the current recipe tree.
 
+Replacement also removes the old run's `configuration-evidence/` snapshots:
+`recipe.yaml`, `platform.yaml`, `deployment.yaml`, `leaderworkerset.yaml`, and
+`lws-patch.yaml`. Each present snapshot must be a regular file referenced exactly
+once in that run's artifacts with a matching SHA-256 checksum. Unknown files,
+deeper directories, and symlinks stop replacement before any removal. These paths
+are allowed only for deletion; they do not expand the new-evidence upload allowlist.
+
 Re-selecting an already imported execution re-reads its Forge
 metadata and KPIs and compares the regenerated evidence with the committed
 files. Matching evidence makes no commit; this requires MLflow access but no
