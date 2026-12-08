@@ -1,5 +1,31 @@
 # Schema changelog
 
+## Optional recorded deployment GPU allocation
+
+- Benchmark runs may declare `gpu_allocation` with a positive integer total,
+  explicit `deployment` scope and a JSON pointer into a checksummed local artifact.
+  Validation replays source integrity and value equality, not execution attestation
+  or independent verification of the declared deployment-total semantics.
+- Undeclared allocations remain unknown. No hardware inventory or topology-text
+  backfill is inferred; the four-run reviewed recipe exception is explicit.
+  See "Optional tested GPU allocation" in `docs/comparison-contract.md`
+  for review and provenance requirements.
+
+### Configuration-derived tested GPU counts
+
+- Permit `reviewed-recipe` solely for four explicitly allowlisted historical
+  manual runs, with maintainer-accepted association, checksummed recipe/manifest
+  sources and replayed resource arithmetic. This one-time backfill supplies no
+  tested SHA and creates no recipe fallback for future CI/contributor runs.
+- Add the optional `gpu_allocation.source.kind: tested-configuration` variant,
+  distinct from recorded JSON integer evidence. It binds checksummed historical
+  configuration snapshots to the run's tested revision/platform and replays
+  bounded replica/role arithmetic. Composite GPU/NIC semantics require an
+  explicit maintainer-reviewed declaration and immutable supporting overlay.
+- Missing Git history permits declared-provenance snapshot replay; available
+  history must match exactly. Counts are not runtime-observed allocation.
+- Producer-side capture for future runs is not implemented by this backfill.
+
 ## Capped manual AgentX evidence
 
 - Recipes may declare `aiperf-agentx-1m` for the 1,048,576-token capped workload

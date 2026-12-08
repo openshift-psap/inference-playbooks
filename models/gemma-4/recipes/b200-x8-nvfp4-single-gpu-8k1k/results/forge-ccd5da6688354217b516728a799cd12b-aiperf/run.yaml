@@ -183,3 +183,33 @@ artifacts:
 - type: profile-snapshot
   uri: https://raw.githubusercontent.com/openshift-psap/forge/d3590baad96f0456ebeaa8999aac968e177161db/projects/rhaiis/orchestration/config.d/workloads.yaml
   checksum: sha256:de1302b1486a49d70f5a00413d46a15c8b00a61278d9078e1679d6930c883024
+- type: other
+  path: configuration-evidence/recipe.yaml
+  checksum: sha256:b5b6788180555cc3460327b53d991dfa97f66a7f62ab4ddc7830a4645d014b18
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/platform.yaml
+  checksum: sha256:3f1eb3b4a8ec7087167d4c2d9287147fd780994e9d9686124473f1cc157a3c5a
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/deployment.yaml
+  checksum: sha256:ab13ee010e882b569c316fa8ff8e5c5ff7de269251e2e1833430d45522028b0e
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+gpu_allocation:
+  total_gpus: 1
+  scope: deployment
+  source:
+    kind: tested-configuration
+    tested_revision: bff852e5bc1dbd5b81ec0840a16295cf4b7a95cd
+    platform:
+      stack: vllm
+      version: v0.31.0
+    recipe:
+      artifact: configuration-evidence/recipe.yaml
+      git_path: models/gemma-4/recipes/b200-x8-nvfp4-single-gpu-8k1k/recipe.yaml
+    platform_override:
+      artifact: configuration-evidence/platform.yaml
+      git_path: models/gemma-4/recipes/b200-x8-nvfp4-single-gpu-8k1k/platforms/vllm-v0.31.0.yaml
+    manifest:
+      artifact: configuration-evidence/deployment.yaml
+      git_path: models/gemma-4/recipes/b200-x8-nvfp4-single-gpu-8k1k/manifests/vllm-v0.31.0/deployment.yaml

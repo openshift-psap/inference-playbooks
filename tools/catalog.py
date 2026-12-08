@@ -341,6 +341,17 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
                              "result_source": source_link(repo, result_path, build),
                              "run_body": run_path.read_text(), "result_body": result_path.read_text()})
             artifact_sources = []
+            if run.get("gpu_allocation", {}).get("source", {}).get("kind") == "reviewed-recipe":
+                from recipe_allocation import derive_recipe_allocation
+                evidence[-1]["allocation_derivation"] = derive_recipe_allocation(run_path.parent, run)
+                evidence[-1]["allocation_sources"] = {
+                    key: {**source_link(repo, repo / run["gpu_allocation"]["source"][key]["path"], build),
+                          "checksum": run["gpu_allocation"]["source"][key]["checksum"]}
+                    for key in ("recipe", "manifest")
+                }
+            if run.get("gpu_allocation", {}).get("source", {}).get("kind") == "tested-configuration":
+                from configuration_allocation import derive_configuration_allocation
+                evidence[-1]["allocation_derivation"] = derive_configuration_allocation(run_path.parent, run)
             for artifact in run["artifacts"]:
                 source = (source_link(repo, required_path(run_path.parent, artifact["path"]), build)
                           if artifact.get("path") else {"url": artifact.get("uri")})
