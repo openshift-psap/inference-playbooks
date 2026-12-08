@@ -1,7 +1,6 @@
 """Four candidate facets leave explicit selection and measured sweeps untouched."""
 import copy
 import json
-from pathlib import Path
 
 from playwright.sync_api import expect
 
@@ -62,12 +61,12 @@ def test_facets_intersection_selection_and_recovery(page, served):
     expect(page.get_by_role("heading", name="Selected runs (2)", exact=True)).to_be_visible()
 
 
-def test_browsing_responsive_and_visual_capture(page, served):
+def test_browsing_responsive_and_visual_capture(page, served, tmp_path):
     url, _ = served
     page.goto(url + "/compare.html")
     page.locator('details[data-section="inventory"] > summary').click()
-    destination = Path("/tmp/opencode/pr07-browsing-visual")
-    destination.mkdir(exist_ok=True)
+    destination = tmp_path / "browsing-visual"
+    destination.mkdir()
     for width in (1440, 390):
         page.set_viewport_size({"width": width, "height": 1000})
         page.locator(".comparison-browse-filters").scroll_into_view_if_needed()
@@ -75,3 +74,4 @@ def test_browsing_responsive_and_visual_capture(page, served):
             expect(page.get_by_label(label, exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         page.screenshot(path=str(destination / f"browsing-{width}.png"))
+        assert (destination / f"browsing-{width}.png").is_file()

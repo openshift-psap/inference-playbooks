@@ -1,6 +1,7 @@
 """Synthetic measured cohorts exercise ties without backfilling production evidence."""
 import copy
 
+import pytest
 from playwright.sync_api import expect
 
 
@@ -137,11 +138,22 @@ def test_allocation_inspection_links_and_labels_are_inert(page, served):
     assert page.evaluate("window.injected === undefined")
 
 
-def test_real_configuration_derived_inspection(page, served):
-    url, catalog = served
+@pytest.mark.parametrize("snapshot_mode", ["catalog", "published", "local-preview"])
+def test_real_configuration_derived_inspection(page, served, snapshot_mode):
+    url, original = served
+    catalog = copy.deepcopy(original)
     run = next(r for r in catalog["comparison"]["runs"]
                if r["id"] == "forge-4537ff42bbeb4b0d986e3fc225f20fbf-guidellm")
     allocation = run["tested"]["gpu_allocation"]
+    sources = [allocation["source"], *allocation["supporting_sources"]]
+    if snapshot_mode != "catalog":
+        # Exercise both link modes regardless of the checkout's dirty status.
+        for index, source in enumerate(sources):
+            if snapshot_mode == "published":
+                source["url"] = f"https://example.test/snapshots/{index}"
+            else:
+                source.pop("url", None)
+        page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     page.goto(url + "/compare.html")
     page.get_by_label("Add by exact run ID").fill(run["id"])
     page.get_by_role("button", name="Add run", exact=True).click()
@@ -149,7 +161,20 @@ def test_real_configuration_derived_inspection(page, served):
     page.locator(".pareto-point-controls button").first.click()
     inspection = page.locator(".pareto-inspection")
     expect(inspection).to_contain_text("Configuration-derived deployment allocation: 16 GPUs")
-    expect(inspection).to_contain_text("(local preview; no published link) · Original tested Git source")
+    for source in sources:
+        original_link = inspection.locator(f'a[href="{source["git_url"]}"]')
+        expect(original_link).to_have_count(1)
+        # Check actual adjacent DOM nodes, not text hidden in the metadata JSON.
+        assert original_link.evaluate("el => el.previousElementSibling.textContent") == " · "
+        snapshot = original_link.locator("xpath=preceding-sibling::*[2]")
+        if source.get("url"):
+            expect(snapshot).to_have_text("Preserved configuration snapshot")
+            expect(snapshot).to_have_attribute("href", source["url"])
+            assert snapshot.evaluate("el => el.tagName") == "A"
+        else:
+            expect(snapshot).to_have_text(
+                f'Preserved configuration snapshot: {source["path"]} (local preview; no published link)')
+            assert snapshot.evaluate("el => el.tagName") == "SPAN"
     expect(inspection).to_contain_text(allocation["derivation"]["formula"])
     expect(inspection).to_contain_text("/spec/leaderWorkerTemplate/size = 2")
     expect(inspection).to_contain_text("one GPU per unit is maintainer-reviewed")
