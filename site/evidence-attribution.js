@@ -26,7 +26,6 @@ function renderRunAttribution(item, entry, {node, sourceLink, testedPlatform}) {
   block.append(sourceLink(attribution?.run_source || item.source, 'Run source'), node('span', ' · '),
     sourceLink(attribution?.result_source || item.result_source, 'Result source'));
   if (attribution?.tested_revision_source) block.append(node('span', ' · '), sourceLink(attribution.tested_revision_source, 'Tested recipe revision'));
-  block.append(node('p', attribution?.source_note || 'Exact tested manifest link is unavailable.'));
   if (entry && attribution?.origin_entry_id) {
     const link = node('a', 'Browse originating platform (current configuration)');
     const query = new URLSearchParams({model: entry.model_id, entry: attribution.origin_entry_id});
