@@ -275,7 +275,7 @@ function filterOptions(key, label, options, disabled = false) {
   group.append(node('legend', label));
   for (const [value, text] of options) {
     const selected = (state.filters[key] || '') === value;
-    const unavailable = ['platform', 'gpu_model'].includes(key) && value !== '' && !modelEntries().some(entry => dimension(entry, key) === value);
+    const unavailable = ['platform', 'gpu_model', 'scope'].includes(key) && value !== '' && !modelEntries().some(entry => dimension(entry, key) === value);
     const option = node('label', null, `filter-option${selected ? ' filter-option--selected' : ''}${unavailable ? ' filter-option--unavailable' : ''}`);
     const radio = node('input');
     radio.type = 'radio'; radio.name = `catalog-filter-${key}`; radio.value = value; radio.checked = selected;
@@ -284,7 +284,7 @@ function filterOptions(key, label, options, disabled = false) {
     radio.dataset.focusKey = `filter:${key}:${value}`;
     radio.addEventListener('change', () => { if (!radio.disabled && !group.disabled) selectFilter(key, radio.value); });
     option.append(radio, node('span', text));
-    if (unavailable && key === 'gpu_model') {
+    if (unavailable && ['gpu_model', 'scope'].includes(key)) {
       const description = node('span', 'No recipe available', 'filter-option-description');
       description.id = `filter-${key}-${value}-description`;
       radio.setAttribute('aria-label', text);
