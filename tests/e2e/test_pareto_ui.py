@@ -3,6 +3,7 @@ import copy
 
 import pytest
 from playwright.sync_api import expect
+from historical_allocation import historical_catalog, materialize
 
 
 def fixture_catalog(original):
@@ -139,9 +140,9 @@ def test_allocation_inspection_links_and_labels_are_inert(page, served):
 
 
 @pytest.mark.parametrize("snapshot_mode", ["catalog", "published", "local-preview"])
-def test_real_configuration_derived_inspection(page, served, snapshot_mode):
+def test_real_configuration_derived_inspection(page, served, snapshot_mode, tmp_path):
     url, original = served
-    catalog = copy.deepcopy(original)
+    catalog = historical_catalog(original, materialize(tmp_path))
     run = next(r for r in catalog["comparison"]["runs"]
                if r["id"] == "forge-4537ff42bbeb4b0d986e3fc225f20fbf-guidellm")
     allocation = run["tested"]["gpu_allocation"]
@@ -153,7 +154,7 @@ def test_real_configuration_derived_inspection(page, served, snapshot_mode):
                 source["url"] = f"https://example.test/snapshots/{index}"
             else:
                 source.pop("url", None)
-        page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
+    page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     page.goto(url + "/compare.html")
     page.get_by_label("Add by exact run ID").fill(run["id"])
     page.get_by_role("button", name="Add run", exact=True).click()
@@ -216,8 +217,10 @@ def test_recipe_derived_inspection_label(page, served):
     expect(inspection).to_contain_text("not runtime observation")
 
 
-def test_historical_catalog_allocation_coverage_and_facet_isolation(page, served):
+def test_historical_catalog_allocation_coverage_and_facet_isolation(page, served, tmp_path):
     url, catalog = served
+    catalog = historical_catalog(catalog, materialize(tmp_path))
+    page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     runs = catalog["comparison"]["runs"]
     expected_counts = {
         "gemma-4": 1, "glm-5.2": 8, "glm-5.3-flash": 8, "kimi-k3": 16,

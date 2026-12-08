@@ -14,12 +14,12 @@ sys.path.insert(0, str(REPO / "tools"))
 from catalog import build_catalog
 from configuration_allocation import derive_configuration_allocation
 from gpu_allocation import validate_gpu_allocation
+from historical_allocation import historical_catalog, materialize
 
 
 def fixture(tmp_path, model="gemma-4"):
-    original = next((REPO / "models" / model).glob("recipes/*/results/forge-*-aiperf/run.yaml"))
-    target = tmp_path / original.relative_to(REPO)
-    shutil.copytree(original.parent, target.parent)
+    materialize(tmp_path)
+    target = next((tmp_path / "models" / model).glob("recipes/*/results/forge-*-aiperf/run.yaml"))
     # A separate empty repository models shallow history without accidentally
     # finding the worktree's historical Git objects.
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
@@ -148,8 +148,8 @@ def test_separate_llmisvc_roles_rejected(tmp_path):
         validate_gpu_allocation(directory, run)
 
 
-def test_historical_inventory_counts_eligibility_and_metric_pointers():
-    catalog = build_catalog(REPO)
+def test_historical_inventory_counts_eligibility_and_metric_pointers(tmp_path):
+    catalog = historical_catalog(build_catalog(REPO), materialize(tmp_path))
     runs = catalog["comparison"]["runs"]
     expected = {"ccd5da6688354217b516728a799cd12b": 1, "dbd3e8a1b75a4af28bdc89cfec5e054f": 8,
                 "ec1618e0f96e4719a2af4e9b23341ebe": 8, "abde9cfe45c04aa2a4509e1960cd1b84": 8,
@@ -179,7 +179,7 @@ def test_historical_inventory_counts_eligibility_and_metric_pointers():
         assert "pointer" not in allocation["source"]  # no invented total scalar
         assert run["eligibility"]["reasons"] == (
             ["missing-workload-key"] if run["id"] == "forge-dbd3e8a1b75a4af28bdc89cfec5e054f-aiperf" else [])
-        result = json.loads((REPO / run["sources"]["result"]["path"]).read_text())
+        result = json.loads((tmp_path / run["sources"]["result"]["path"]).read_text())
         for point in run["points"]:
             original = result
             for token in point["source"]["pointer"].strip("/").split("/"):
