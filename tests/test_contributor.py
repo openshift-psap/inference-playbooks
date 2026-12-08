@@ -86,6 +86,25 @@ def test_prepare_is_pinned_scoped_and_portable(evidence, tmp_path):
     assert read_archive(bundle, digest)[0]['request'] == request
 
 
+def test_allocation_export_survives_import_and_offline_replay(evidence, tmp_path):
+    from gpu_topology import runtime_allocation
+    from import_contributor import replay_run
+    repo, root, request, files, _, _ = evidence
+    allocation = runtime_allocation(json_load(files['runtime.json']))
+    assert allocation is not None
+    files['allocation.json'] = json_bytes(allocation)
+    bundle = tmp_path / 'allocation-evidence.tar.gz'
+    digest = write_archive(bundle, request, 'succeeded', files)
+    report = import_bundle(repo, bundle, digest, apply=True, reviewed=True)
+    path = Path(report['destination']) / 'run.yaml'
+    run = load_unique_yaml(path.read_text())
+    assert run['gpu_allocation']['total_gpus'] == allocation['deployment']['total_gpus']
+    assert (path.parent / 'allocation.json').read_bytes() == files['allocation.json']
+    assert run['gpu_allocation']['source'] == {
+        'artifact': 'allocation.json', 'pointer': '/deployment/total_gpus'}
+    replay_run(repo, path, run)
+
+
 def test_macos_runner_prepares_native_package(source, tmp_path, monkeypatch):
     repo, root, _ = source
     runner_sources = ('tools/prepare_contributor.py', 'tools/bootstrap_macos.py',

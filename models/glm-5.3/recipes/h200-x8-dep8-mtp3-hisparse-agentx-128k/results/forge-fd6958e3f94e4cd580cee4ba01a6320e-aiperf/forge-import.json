@@ -1,0 +1,32 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "fd6958e3f94e4cd580cee4ba01a6320e",
+      "files": {
+        "kpis.json": "a1c8b253dfc8c152773741ac27d5676e5fb3e85a",
+        "result.json": "3c41db0c4dee6a9edf01e39e5bc382bd613906f1",
+        "run.yaml": "bd3df251603453948cb69098330cd41bbdb430fb"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/glm-5.3/recipes/h200-x8-dep8-mtp3-hisparse-agentx-128k/recipe.yaml",
+      "run_path": "models/glm-5.3/recipes/h200-x8-dep8-mtp3-hisparse-agentx-128k/results/forge-fd6958e3f94e4cd580cee4ba01a6320e-aiperf/run.yaml"
+    },
+    {
+      "benchmark_run_id": "fd6958e3f94e4cd580cee4ba01a6320e",
+      "files": {
+        "kpis.json": "a1c8b253dfc8c152773741ac27d5676e5fb3e85a",
+        "result.json": "1250b8533fc17641f9d1251deb4429eb4f281dc9",
+        "run.yaml": "d1d4a607863cd7bb73039cfbfa519e3acc6f266d"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/glm-5.3/recipes/h200-x8-dep8-mtp3-hisparse-agentx-128k/recipe.yaml",
+      "run_path": "models/glm-5.3/recipes/h200-x8-dep8-mtp3-hisparse-agentx-128k/results/forge-fd6958e3f94e4cd580cee4ba01a6320e-guidellm/run.yaml"
+    }
+  ],
+  "parent_run_id": "fd6958e3f94e4cd580cee4ba01a6320e",
+  "pr_number": 167,
+  "tested_revision": "5e0e3314d7624f9408cb66a0117819c9ef4b634f",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 1,
+  "workspace": "forge-inference-playbooks"
+}

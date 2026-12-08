@@ -52,3 +52,6 @@ deployment:
   status:
     state: needs-verification
     note: Untested RHOAI 3.6 RC2 adaptation of the RedHatAI model card; no runtime or benchmark evidence is attached.
+benchmark_runs:
+- results/forge-2b5e1bab9e8a4d31a363a7bb3da86332-guidellm/run.yaml
+- results/forge-2b5e1bab9e8a4d31a363a7bb3da86332-aiperf/run.yaml

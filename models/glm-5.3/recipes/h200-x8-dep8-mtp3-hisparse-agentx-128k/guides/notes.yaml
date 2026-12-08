@@ -9,7 +9,9 @@ decisions:
   - subjects: ["--data-parallel-size", "--enable-expert-parallel"]
     why: Each DP rank has its own KV pool, so concurrency does not queue on KV capacity; beat TP8/EP8 from 32 concurrent sessions up.
 quickstart:
-  - {step: Deploy, detail: "Create the hf-token Secret and apply manifests/vllm-v0.31.0/deployment.yaml on a node with 1.5 TiB of allocatable memory."}
+  - {step: Choose platform, detail: "Follow only one deployment path: RHOAI 3.6 or standalone vLLM."}
+  - {step: Deploy RHOAI 3.6, detail: "Follow guides/rhoai-3.6.md for checkpoint preparation and deployment of the RHOAI LLMInferenceService instead of the standalone vLLM manifest. This platform has not yet been runtime-validated."}
+  - {step: Deploy standalone vLLM, detail: "For standalone vLLM only, create the hf-token Secret and apply manifests/vllm-v0.31.0/deployment.yaml on a node meeting the resource requirements in recipe.yaml."}
 known_issues:
   - issue: vLLM's internal DP load balancer has no prefix-cache affinity.
     impact: Multi-turn traffic gets fewer prefix-cache hits than behind a prefix-aware router.

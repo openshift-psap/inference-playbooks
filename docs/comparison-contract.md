@@ -7,7 +7,7 @@ the comparison inventory and added directly. No new recipe-level measurement ID
 is introduced.
 
 The comparison surface is graph-only: overlaid measured concurrency sweeps, with
-no numeric comparison table or common-load selector. Each run uses its own numeric
+no numeric comparison table or page-wide common-load selector. Each run uses its own numeric
 concurrency axis values. Default graphs show output throughput, TTFT p95 and ITL
 p95; each graph's metric selector exposes the other explicitly defined statistics.
 GuideLLM and AIPerf have separate, initially expanded collapsible sections, each
@@ -101,6 +101,7 @@ absent is “Not recorded”, nonnumeric/nonfinite supported values are excluded
 | `groupRuns(runs)` | `{groups: [{id, key, harness, unverified, runs}], ineligible}`; manual-profile groups use a separate namespace |
 | `evaluateSelection(runs)` | `{eligible, reasons, commonLoads, unmatchedLoads}` |
 | `evaluateSweepSelection(runs)` | `{eligible, reasons, warnings, commonLoads, unmatchedLoads}`; common loads are informational, not a graph gate |
+| `evaluateParetoSelection(runs)` | Same evaluation shape; requires approved identity and valid loads, without requiring shared concurrency; manual-profile equivalence is not admitted |
 | `selectLoad(runs, load)` | `{rows: [{run, point}], excluded, sources}` |
 | `sweepSeries(runs, metricId)` | `{series: [{run, points}], excluded, warnings}` with exact measured x/y, missing reasons and metric source pointers |
 | `metricDefinition(id, definitions)` | Catalog metric descriptor or null |
@@ -150,14 +151,197 @@ extrapolation, nearest-load pairing or equal-load superiority is inferred.
 Every omitted metric point is disclosed beneath its graph. Unknown metric fields
 and full provenance remain in expandable inspectors; there is no numeric table.
 
-Sweep visualization is distinct from PR06's future Pareto policy: use `selectLoad`
-for a matched-load frontier, not the union of all points in the displayed sweeps.
+Sweep visualization is distinct from the Pareto panel: Pareto uses approved-key
+eligibility and the union of observed points, while exploratory sweeps may admit
+qualified manual profiles. `selectLoad` retains its strict matched-load contract.
 
-PR07 may add model, hardware, tested platform/version, recipe and execution-date
-facets over this inventory. No canonical execution-date adapter is established in
-v1; dates must not be inferred from Git, build time or platform introduction.
-PR08 owns orientation policy and consumes these primitives. Neither frontier nor
-orientation classification, ranking, per-GPU normalization or thresholds ship here.
+### Candidate browsing
+
+Available runs has four additional facets: owning model, recorded accelerator
+hardware key, exact tested stack/version, and model-qualified recipe. Options come
+from the canonical run inventory, including unknown facts and graph-ineligible
+runs, rather than current recipe targets or a fixed GPU list. Hardware profiles
+and their recorded revisions remain visible even when accelerator keys match.
+Missing facts are explicit options; no recipe-name or current-configuration
+inference supplies them. Stack/version pairs and model/recipe pairs retain
+distinct identities even when their component labels collide.
+
+All facets intersect strictly with the existing workload/harness filter. Changes
+reset pagination to page one without changing selected IDs, on/off states,
+eligibility or graph populations. Selected cards disclose hidden selections;
+their existing switches and removal controls remain available. Clear run filters
+restores all candidates without clearing selections. Reset comparison clears
+both selection and filters. Facets persist across in-page rerenders only.
+
+`site/comparison-browsing.js` owns pure `fact`, `options` and `matches` helpers;
+it consumes canonical run metadata without mutating it or the selection store.
+Execution-date filtering and normalization are deferred; dates must not be
+inferred from Git, build time or platform introduction.
+
+PR08 owns future orientation policy and consumes these primitives. Orientation
+classification and thresholds remain deferred; the Pareto extension is described below.
+
+## Pareto: cross-concurrency, per-GPU measurements
+
+Each harness section offers a recorded ITL p50/p95/p99 selector (default p95).
+The Pareto panel plots all observed concurrencies from each selected/on run.
+Existing concurrency sweeps keep their independent load axes and metrics.
+`site/pareto.js` consumes `evaluateParetoSelection`, never exploratory sweep
+eligibility. Missing approved keys and incompatible active runs block the
+frontier; disjoint loads are allowed. Candidate visibility does not affect
+the selected/on population; unknown active IDs block it as they do sweeps.
+
+The axes minimize recorded ITL in milliseconds and maximize recorded
+`output_tok_s / tested.gpu_allocation.total_gpus` in tokens/s/GPU. The derived
+descriptor lives in `Pareto.definition`, not the recorded sweep metric list.
+Coverage counts show selected-percentile availability among all observed
+observations, before GPU-allocation exclusions. Missing, invalid or negative
+values and unknown allocations are explicitly excluded; zero remains valid.
+No mean, TPOT, other percentile, total token throughput or reference-load fallback
+is substituted. Dominance requires no worse values on both axes and a strict
+improvement on one; exact ties remain distinct and all optimal ties are frontier.
+Comparison uses unrounded numbers and no epsilon.
+
+`Pareto.project(runs, percentile = 'p95')` returns `{points, excluded, coverage, total}`.
+Each projected point retains its original run/point, output and latency value/
+pointer, allocation provenance, derived throughput, status and exclusion reasons.
+It never mutates recorded data. Frontier membership is not a recommendation,
+classification, evidence promotion or claim about unmeasured performance.
+
+### Optional tested GPU allocation
+
+A run may declare a recorded integer:
+
+```yaml
+gpu_allocation:
+  total_gpus: 16
+  scope: deployment
+  source:
+    artifact: allocation.json
+    pointer: /deployment/total_gpus
+```
+
+This means the **actual total GPUs allocated to the benchmarked deployment**,
+including every serving replica and prefill/decode role. It is not node inventory,
+an accelerator-key count, parallelism shorthand, or today's recipe allocation.
+The source must be an existing local JSON run artifact with a SHA-256 checksum in
+`artifacts`. Validation confines the path to the run directory, verifies its
+checksum, resolves the RFC 6901 pointer, and requires the pointed integer to equal
+the declared positive total. Review must establish that the source's integer has
+deployment-wide allocation semantics and belongs to this execution; checksum
+equality alone is not execution attestation.
+
+The generated `tested.gpu_allocation` is null when undeclared, otherwise
+`{total_gpus, scope, qualification, source: {path, url?, pointer, checksum},
+record: {path, url?, pointer: "/gpu_allocation"}}`. This additive field does not
+change sweep eligibility. Recorded-integer backfills require cited recorded allocation proof; descriptive
+topology strings are not parsed and no automatic topology derivation ships.
+
+**Trust boundary:** this is a contributor/maintainer declaration with cited
+recorded evidence, not independently verified deployment allocation. Automated
+replay cannot tell whether an arbitrary scalar describes host inventory rather
+than the benchmarked deployment; the explicit `deployment` declaration and source
+semantics require human evidence review. The generated `qualification` and the
+panel/inspector state this limitation for every allocation, including Forge runs.
+No independent-verification badge or proven-configuration claim is added.
+Duplicate source artifact declarations, duplicate JSON keys, nonfinite JSON,
+noninteger source values, malformed pointers and escaping paths fail validation.
+
+#### Configuration-derived historical counts
+
+The separate `source.kind: tested-configuration` variant describes the deployment
+GPU resources in immutable tested configuration, **not runtime-observed or
+independently verified allocation**. Ten historical Forge runs use this variant;
+the four manual AIPerf runs use the one-time recipe association below. This does not repair workload identity
+or relax comparison eligibility.
+
+The source records the original `tested_revision`, exact tested `platform`, and
+`recipe`, `platform_override`, and `manifest` references, each with an `artifact`
+path and original repository `git_path`. These are byte-faithful public YAML
+snapshots listed with SHA-256 checksums in the run's artifacts, not fabricated
+raw allocation exports. The historical recipe and selected override establish
+recipe/platform/path binding. Private-image configurations are unsupported.
+
+Replay verifies checksums, confined paths, duplicate-free YAML, recipe identity,
+tested SHA/platform equality, and the conventional tested manifest path. If the
+Git commit is available, every snapshot must exactly match `SHA:path`; a missing
+path or mismatching body is an error, never a fallback. Shallow clones can replay
+the committed snapshots without that history: historical provenance is then a
+**maintainer-reviewed declaration**, not a cryptographic proof of Git membership.
+Changing both a snapshot and its checksum cannot be independently detected in
+that mode; review owns the historical source binding.
+
+The adapter supports only the observed single-container Deployment, single-role
+LLMInferenceService and LeaderWorkerSet shapes. It uses explicit replica counts,
+matching positive GPU requests/limits, and for LWS the group size plus separate
+leader/worker resources. It computes `replicas × GPUs`, or
+`replicas × (leader GPUs + (size − 1) × worker GPUs)`, and rejects a declared
+total that differs. Additional containers, allocation mechanisms and LLMI
+prefill/worker roles are unsupported, rather than guessed. Parallelism labels
+and hardware-profile counts never supply the denominator.
+
+Kimi also cites the byte-faithful historical `config/lws-patch.yaml` through
+`composite_semantics.support`, declares the resource, `gpus_per_unit: 1`, and
+`qualification: maintainer-reviewed GPU/NIC pairing`. Replay checks the overlay's
+resource quantities against both templates. **One GPU per composite unit remains
+reviewed supporting semantics**: neither the resource name nor parsing prose
+proves the pairing.
+
+The catalog exposes `kind: configuration-derived`, a manifest `source` without
+a fictitious total pointer, `supporting_sources`, `derivation` with exact operand
+pointers/values and arithmetic, and the unchanged declaration `record`.
+Each source retains checksum, original Git path/SHA and immutable Git link.
+Pareto visibly qualifies configuration-derived counts and its point inspector
+shows the arithmetic, snapshot/original source links and composite qualification.
+
+#### One-time historical manual-run association
+
+`source.kind: reviewed-recipe` is a **one-time maintainer-approved backfill**, not
+a fallback for future runs. Validation permits only these four historical IDs:
+
+| Run | Accepted GPUs |
+|---|---:|
+| `agentx-20261125-glm53-tp8-mtp3-aiperf` | 8 |
+| `agentx-20261128-glm53-dp2-tp4-dcp4-mtp3-aiperf` | 8 |
+| `agentx-20261127-glm53-p1d1-pcp4-dcp4-dep8-mtp-aiperf` | 16 |
+| `agentx-20261128-glm53-p2d1-pcp4-dcp4-dep8-mtp-aiperf` | 24 |
+
+The source declares `association: maintainer-accepted` and repository-relative
+`recipe` and `manifest` paths with SHA-256 checksums. The owning recipe must
+reference the run and pin that manifest. Replay counts the existing bundles'
+NVIDIA GPU requests/limits across Deployment replicas and shared-template LWS
+members, including both prefill and decode groups. CPU-only sidecars, tokenizer
+and routing deployments contribute zero GPUs. `/documents/N/...` operand paths
+identify the zero-based YAML document and exact field.
+
+The catalog/inspector labels this `recipe-derived`: accepted recipe-to-run mapping,
+not runtime observation or a historical tested snapshot. No tested recipe SHA is
+invented, and original development-image attribution and missing workload-key
+restrictions remain intact. Checksummed sources pin this reviewed association;
+changes require explicit review rather than silently altering the denominator.
+
+Future CI and contributor runs must record deployment totals through the normal
+recorded-evidence contract. The four-ID exception does not accept new run IDs.
+This backfill does not implement or assert producer-side allocation capture.
+
+### Graph-only inspection
+
+SVG markers use shape and text as well as color: outlined diamonds
+for frontier and circles for dominated observations. Every point, including exact
+ties, has its own keyboard marker and separate pointer/keyboard inspection
+button. Inspection retains raw output throughput, total GPUs, derived throughput,
+selected ITL statistic, exact source pointers/checksum, and the existing run
+provenance inspector and exact concurrency. Each run has one dashed path ordered
+by increasing numeric concurrency, never latency order or smoothing. Missing
+numeric pairs break paths. Lines guide measured progression, not dominance order
+or measured intervening performance. The frontier is explicitly cross-concurrency
+among selected evidence, not a matched-load recommendation. Run colors match the
+existing sweeps; deterministic per-run dash patterns and matching legend swatches
+distinguish runs that share a palette color. The active marker has a bounded
+run/concurrency annotation without moving its coordinates. Its exact-value
+inspection appears immediately below the chart, before the individual tie/point
+controls. No numeric table is introduced, following the user's
+graph-only acceptance decision superseding #162's original table checkbox.
 
 ## Verification
 

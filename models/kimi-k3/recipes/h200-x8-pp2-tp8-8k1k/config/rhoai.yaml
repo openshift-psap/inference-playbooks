@@ -1,0 +1,68 @@
+# Use controller-managed LocalModelCache storage and paired-device allocation.
+- op: add
+  path: /spec/template/containers/0/image
+  value: &image registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+- op: add
+  path: /spec/worker/containers/0/image
+  value: *image
+- op: replace
+  path: /spec/model/uri
+  # Without a matching LocalModelCache, change this to pvc://<fast-rwx-pvc>/<model-path>.
+  # Prepopulate the same checkpoint on a fast ReadWriteMany PVC in the serving
+  # namespace so both PP nodes can read it; keep model-artifact attachment enabled.
+  value: hf://moonshotai/Kimi-K3:f831ab66814297da540d832a5235f8e904f29d06
+# Cache-backed PVC injection requires the model-artifact attachment path.
+- op: remove
+  path: /spec/storageInitializer
+- op: add
+  path: /spec/template/serviceAccountName
+  value: default
+- op: add
+  path: /spec/worker/serviceAccountName
+  value: default
+- op: add
+  path: /spec/template/securityContext
+  value: {runAsNonRoot: true}
+- op: add
+  path: /spec/worker/securityContext
+  value: {runAsNonRoot: true}
+- op: replace
+  path: /spec/template/containers/0/resources
+  value: &resources
+    requests: {cpu: '32', memory: 512Gi, composite.dra.io/gpu-nic-pair: '8'}
+    limits: {memory: 512Gi, composite.dra.io/gpu-nic-pair: '8'}
+- op: replace
+  path: /spec/worker/containers/0/resources
+  value: *resources
+# Inherit the installed PP config's TLS-aware probe handler.
+- op: replace
+  path: /spec/template/containers/0/startupProbe
+  value: {failureThreshold: 1440, periodSeconds: 10}
+- op: add
+  path: /spec/template/containers/0/readinessProbe
+  value: {timeoutSeconds: 7200}
+- op: remove
+  path: /spec/template/containers/0/env/0
+- op: remove
+  path: /spec/worker/containers/0/env/0
+- op: add
+  path: /spec/template/containers/0/env/-
+  value: {name: HF_MODULES_CACHE, value: /tmp/huggingface/modules}
+- op: add
+  path: /spec/worker/containers/0/env/-
+  value: {name: HF_MODULES_CACHE, value: /tmp/huggingface/modules}
+- op: add
+  path: /spec/template/containers/0/env/-
+  value: {name: TIKTOKEN_CACHE_DIR, value: /tmp/tiktoken-cache}
+- op: add
+  path: /spec/worker/containers/0/env/-
+  value: {name: TIKTOKEN_CACHE_DIR, value: /tmp/tiktoken-cache}
+# Let the controller inject the cache-backed model volume and mount for each role.
+- op: remove
+  path: /spec/template/volumes/1
+- op: remove
+  path: /spec/worker/volumes/1
+- op: remove
+  path: /spec/template/containers/0/volumeMounts/1
+- op: remove
+  path: /spec/worker/containers/0/volumeMounts/1

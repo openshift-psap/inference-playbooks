@@ -131,6 +131,19 @@ class SanitizeNameTests(unittest.TestCase):
 class BuildContextTests(unittest.TestCase):
     """Test template context building."""
 
+    def test_rhoai_single_node_dp_launches_all_local_expert_ranks(self):
+        recipe = make_recipe(stack="rhoai", version="3.6", mode="dp", dp=8,
+                             args=[{"flag": "--enable-expert-parallel"}])
+        context = build_template_context(recipe, {}, None)
+        manifest = yaml.safe_load(render_template(select_template("rhoai", "dp"), context))
+        self.assertEqual(manifest["kind"], "LLMInferenceService")
+        self.assertEqual(manifest["spec"]["parallelism"], {"tensor": 1, "data": 8, "dataLocal": 8})
+        self.assertNotIn("worker", manifest["spec"])
+        container = manifest["spec"]["template"]["containers"][0]
+        self.assertEqual(container["resources"]["requests"]["nvidia.com/gpu"], "8")
+        args = shlex.split(next(e["value"] for e in container["env"] if e["name"] == "VLLM_ADDITIONAL_ARGS"))
+        self.assertEqual(args, ["--data-parallel-size", "8", "--data-parallel-size-local", "8", "--enable-expert-parallel"])
+
     def test_basic_tp_context(self):
         recipe = make_recipe(tp=1)
         context = build_template_context(recipe, {}, None)
@@ -500,6 +513,43 @@ class RenderRecipeIntegrationTests(unittest.TestCase):
         self.assertFalse(errors, errors)
         self.assertIn("kind: Deployment", rendered)
         self.assertNotIn("LLMInferenceService", rendered)
+
+    def test_render_rhoai_single_node_dp_writes_manifest(self):
+        from render import render_recipe
+        (self.recipe_dir / "platforms" / "rhoai-3.6.yaml").write_text("{}\n")
+        recipe = make_recipe(stack="rhoai", version="3.6", mode="dp", dp=8,
+                             args=[{"flag": "--enable-expert-parallel"}])
+        recipe_path = self._write_recipe(recipe)
+        rendered, errors = render_recipe(self.tmpdir, recipe_path, dry_run=False)
+        self.assertFalse(errors, errors)
+        output = self.recipe_dir / "manifests" / "rhoai-3.6" / "llminferenceservice.yaml"
+        self.assertTrue(output.is_file())
+        manifest = yaml.safe_load(output.read_text())
+        self.assertEqual(manifest["kind"], "LLMInferenceService")
+        self.assertEqual(manifest["spec"]["parallelism"],
+                         {"tensor": 1, "data": 8, "dataLocal": 8})
+        self.assertIn("kind: LLMInferenceService", rendered)
+
+    def test_render_rhoai_multi_node_dp_rejected_without_blocking_vllm(self):
+        from render import render_recipe
+        (self.recipe_dir / "platforms" / "rhoai-3.6.yaml").write_text("{}\n")
+        recipe = make_recipe(stack="rhoai", version="3.6", mode="dp", dp=8)
+        recipe["deployment"]["scope"] = "multi-node"
+        recipe["platforms"].append({
+            "stack": "vllm", "version": "v0.24.0",
+            "overrides": "platforms/vllm-v0.24.0.yaml",
+        })
+        recipe_path = self._write_recipe(recipe)
+        rendered, errors = render_recipe(self.tmpdir, recipe_path, dry_run=False)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("RHOAI DP rendering currently supports single-node scope only",
+                      errors[0])
+        self.assertFalse((self.recipe_dir / "manifests" / "rhoai-3.6").exists())
+        self.assertNotIn("LLMInferenceService", rendered)
+        output = self.recipe_dir / "manifests" / "vllm-v0.24.0" / "deployment.yaml"
+        self.assertTrue(output.is_file())
+        self.assertEqual(yaml.safe_load(output.read_text())["kind"], "Deployment")
+        self.assertIn("kind: Deployment", rendered)
 
     def test_render_pinned_manifest_copies_verbatim(self):
         from render import render_recipe

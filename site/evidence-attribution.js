@@ -23,15 +23,29 @@ function renderRunAttribution(item, entry, {node, sourceLink, testedPlatform}) {
     const prefix = entry && attribution?.engine_relation === 'earlier-engine' ? 'Measured on earlier engine' : 'Recorded engine';
     block.append(node('p', `${prefix}: vLLM ${testedEngine}${entry ? `; selected engine: ${entry.engine?.version || 'unknown'}` : ''}.`));
   }
-  block.append(sourceLink(attribution?.run_source || item.source, 'Run source'), node('span', ' · '),
-    sourceLink(attribution?.result_source || item.result_source, 'Result source'));
-  if (attribution?.tested_revision_source) block.append(node('span', ' · '), sourceLink(attribution.tested_revision_source, 'Tested recipe revision'));
-  block.append(node('p', attribution?.source_note || 'Exact tested manifest link is unavailable.'));
+  const sources = node('p', null, 'evidence-attribution__sources');
+  const compactSource = (source, label) => {
+    const link = sourceLink(source, label);
+    if (source?.path && link.tagName === 'SPAN') {
+      link.textContent = `${label} (local preview)`;
+      link.title = source.path;
+    }
+    return link;
+  };
+  const separator = () => {
+    const dot = node('span', '•', 'evidence-attribution__separator');
+    dot.setAttribute('aria-hidden', 'true');
+    return dot;
+  };
+  sources.append(compactSource(attribution?.run_source || item.source, 'Run source'), separator(),
+    compactSource(attribution?.result_source || item.result_source, 'Result source'));
+  if (attribution?.tested_revision_source) sources.append(separator(), compactSource(attribution.tested_revision_source, 'Tested recipe revision'));
+  block.append(sources);
   if (entry && attribution?.origin_entry_id) {
     const link = node('a', 'Browse originating platform (current configuration)');
     const query = new URLSearchParams({model: entry.model_id, entry: attribution.origin_entry_id});
     link.href = `?${query}`;
-    block.append(link);
+    sources.append(separator(), link);
   }
   return block;
 }

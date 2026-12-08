@@ -16,7 +16,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools'))
 from fetch_forge_evidence import Client, NoKpiArtifactsError, NoRedirect, append_reference, import_parent, safe_artifact, serving_arguments
-from forge_model_identity import validate_model_identity
+from forge_model_identity import compatible_model_declarations, validate_model_identity
 from ingest_forge import selected_run
 from forge_admission import admitted_execution, load_admissions
 from normalize_kpis import normalize
@@ -785,6 +785,152 @@ def test_lws_local_path_is_bound_to_tested_manifest(distributed_intake):
     assert len(yaml.safe_load(path.read_text())['benchmark_runs']) == 2
 
 
+@pytest.fixture
+def hf_intake(parent_intake):
+    data = distributed_fixture(parent_intake, 'LLMInferenceService')
+    repo, _, _, _, _, artifacts, _, _, source, pod_path = data
+
+    def configure(revision, cached, local=False):
+        if local:
+            path = data[1]
+            recipe = yaml.safe_load(path.read_text())
+            recipe['serving']['model'] = '/models/checkpoint'
+            path.write_text(yaml.safe_dump(recipe))
+            (repo / 'models/test/model.yaml').write_text(yaml.safe_dump({
+                'huggingface_id': 'example/base-FP8', 'quantizations': [{'name': 'fp8'}]}))
+            document = json.loads(data[6])
+            for test in document['tests']:
+                test['labels'].update(model_name='example/base-FP8', served_model='/models/checkpoint')
+            raw = json.dumps(document).encode()
+            data[3].kpis = lambda run_id: ('01__test/002__postprocessing/kpis/kpis.json', raw)
+        manifest = yaml.safe_load(artifacts[source])
+        manifest['apiVersion'] = 'serving.kserve.io/v1alpha2'
+        manifest['metadata'] = {'name': 'server-12345678', 'namespace': 'test'}
+        uri = 'hf://example/base-FP8' + (':' + revision if revision else '')
+        manifest['spec']['model']['uri'] = uri
+        captured = copy.deepcopy(manifest)
+        captured['metadata']['labels'] = {'internal.serving.kserve.io/localmodel': 'test-cache'}
+        captured['metadata']['annotations'] = {
+            'internal.serving.kserve.io/localmodel-sourceuri': uri,
+            'internal.serving.kserve.io/localmodel-pvc-name': 'existing-weights'}
+        capture_path = pod_path.replace('.pods.yaml', '.yaml')
+        artifacts[capture_path] = yaml.safe_dump(captured)
+        pods = yaml.safe_load(artifacts[pod_path])
+        for pod in pods['items'][:2]:
+            container = pod['spec']['containers'][0]
+            if cached:
+                key = hashlib.sha256(uri.encode()).hexdigest()[:16]
+                container['volumeMounts'][0]['subPath'] = f'models/{key}/'
+            else:
+                container['command'][2] = container['command'][2].replace('/weights/checkpoint', 'example/base-FP8')
+                # An unrelated PVC must not turn native HF loading into cache loading.
+                if revision:
+                    container['env'][0]['value'] += ' --revision ' + revision
+        artifacts[source], artifacts[pod_path] = yaml.safe_dump(manifest), yaml.safe_dump(pods)
+        tested_revision = record_launch(repo, artifacts, source)
+        return (*data[:2], tested_revision, *data[3:6], raw if local else data[6], *data[7:], capture_path)
+    return configure
+
+
+@pytest.mark.parametrize('revision', [None, 'a' * 40, 'release/model-v2'])
+@pytest.mark.parametrize('cached', [False, True])
+@pytest.mark.parametrize('local', [False, True])
+def test_hf_revision_import_and_replay(hf_intake, revision, cached, local):
+    repo, path, tested, client, _, artifacts, raw, _, _, _, _ = hf_intake(revision, cached, local)
+    import_parent(client, repo, 'd' * 32, tested, 34, 123, require_parent=True)
+    for reference in yaml.safe_load(path.read_text())['benchmark_runs']:
+        run_path = path.parent / reference
+        run = yaml.safe_load(run_path.read_text())
+        assert run['environment']['model_revision'] == (revision or 'main')
+        assert run['environment']['image_digest'] == 'sha256:' + 'c' * 64
+        assert (run_path.parent / 'kpis.json').read_bytes() == raw
+        assert validate_benchmark_run(repo, run_path, run)[0] == []
+    commit_evidence(repo)
+    assert len(load_admissions(repo)) == 1
+
+
+@pytest.mark.parametrize('failure', ['missing', 'ambiguous', 'checkpoint', 'served-model', 'base-model', 'quantization'])
+def test_local_checkpoint_identity_rejected_before_write(hf_intake, failure):
+    repo, path, tested, client, _, artifacts, raw, _, source, _, _ = hf_intake('a' * 40, True, True)
+    model_path = repo / 'models/test/model.yaml'
+    model = yaml.safe_load(model_path.read_text())
+    if failure == 'missing':
+        model.pop('huggingface_id')
+    elif failure == 'ambiguous':
+        model['quantizations'].append({'name': 'int4', 'huggingface_id': 'other/model'})
+    elif failure == 'checkpoint':
+        model['huggingface_id'] = 'other/model'
+    else:
+        document = json.loads(raw)
+        key = {'served-model': 'served_model', 'base-model': 'model_name', 'quantization': 'quantization'}[failure]
+        document['tests'][0]['labels'][key] = 'wrong'
+        client.kpis = lambda run_id: ('01__test/002__postprocessing/kpis/kpis.json', json.dumps(document).encode())
+    if failure in {'missing', 'ambiguous', 'checkpoint'}:
+        model_path.write_text(yaml.safe_dump(model))
+        tested = record_launch(repo, artifacts, source)
+    before = {p: p.read_bytes() for p in repo.glob('models/**/*') if p.is_file()}
+    with pytest.raises(ValueError, match='checkpoint|attribution'):
+        import_parent(client, repo, 'd' * 32, tested, 34, require_parent=True)
+    assert before == {p: p.read_bytes() for p in repo.glob('models/**/*') if p.is_file()}
+
+
+@pytest.mark.parametrize('failure', [
+    'checkpoint', 'empty-revision', 'malformed-revision', 'wrong-revision',
+    'missing-revision', 'wrong-path', 'wrong-claim', 'wrong-subpath',
+    'missing-source', 'wrong-source', 'wrong-service', 'wrong-namespace',
+    'wrong-service-uri', 'missing-cache-label', 'missing-capture', 'cached-wrong-revision',
+])
+@pytest.mark.parametrize('local', [False, True])
+def test_hf_revision_or_storage_mismatch_does_not_write(hf_intake, failure, local):
+    cached = failure not in {'wrong-revision', 'missing-revision'}
+    repo, path, tested, client, _, artifacts, _, _, source, pod_path, capture_path = hf_intake('a' * 40, cached, local)
+    manifest = yaml.safe_load(artifacts[source])
+    captured = yaml.safe_load(artifacts[capture_path])
+    pods = yaml.safe_load(artifacts[pod_path])
+    container = pods['items'][0]['spec']['containers'][0]
+    if failure in {'checkpoint', 'empty-revision', 'malformed-revision'}:
+        uri = {'checkpoint': 'hf://other/model:' + 'a' * 40,
+               'empty-revision': 'hf://example/base-FP8:',
+               'malformed-revision': 'hf://example/base-FP8:../bad'}[failure]
+        manifest['spec']['model']['uri'] = captured['spec']['model']['uri'] = uri
+    elif failure == 'wrong-revision':
+        container['env'][0]['value'] = container['env'][0]['value'].replace('a' * 40, 'b' * 40)
+    elif failure == 'missing-revision':
+        container['env'][0]['value'] = '--kv-cache-dtype fp8'
+    elif failure == 'cached-wrong-revision':
+        container['env'][0]['value'] += ' --revision ' + 'b' * 40
+    elif failure == 'wrong-path':
+        container['command'][2] = container['command'][2].replace('/weights/checkpoint', '/unbound')
+    elif failure == 'wrong-claim':
+        pods['items'][0]['spec']['volumes'][0]['persistentVolumeClaim']['claimName'] = 'wrong'
+    elif failure == 'wrong-subpath':
+        container['volumeMounts'][0]['subPath'] = 'models/wrong'
+    elif failure == 'missing-source':
+        del captured['metadata']['annotations']['internal.serving.kserve.io/localmodel-sourceuri']
+    elif failure == 'wrong-source':
+        captured['metadata']['annotations']['internal.serving.kserve.io/localmodel-sourceuri'] = 'hf://example/base-FP8:main'
+    elif failure == 'wrong-service':
+        captured['metadata']['name'] = 'wrong'
+    elif failure == 'wrong-namespace':
+        captured['metadata']['namespace'] = 'wrong'
+    elif failure == 'wrong-service-uri':
+        captured['spec']['model']['uri'] = 'hf://other/model'
+    elif failure == 'missing-cache-label':
+        captured['metadata']['labels'] = {}
+    artifacts[source] = yaml.safe_dump(manifest)
+    artifacts[pod_path] = yaml.safe_dump(pods)
+    artifacts[capture_path] = yaml.safe_dump(captured)
+    if failure in {'checkpoint', 'empty-revision', 'malformed-revision'}:
+        tested = record_launch(repo, artifacts, source)
+    if failure == 'missing-capture':
+        del artifacts[capture_path]
+    before = path.read_bytes()
+    with pytest.raises(KeyError if failure == 'missing-capture' else ValueError):
+        import_parent(client, repo, 'd' * 32, tested, 34, 123, require_parent=True)
+    assert path.read_bytes() == before
+    assert not (path.parent / 'results').exists()
+
+
 def test_llmisvc_local_path_must_use_declared_pvc(distributed_intake):
     repo, path, revision, client, _, artifacts, _, kind, _, pod_path = distributed_intake
     if kind != 'LLMInferenceService':
@@ -1050,6 +1196,70 @@ def legacy_presentation_intake(intake):
     model_path.write_text('{}\n')
     commit_evidence(repo)
     return repo, path, revision, client, parent, values
+
+
+def test_unused_quantization_addition_allows_import_replay_and_admission(parent_intake):
+    repo, path, revision, client, _, _, _ = parent_intake
+    model_path = repo / 'models/test/model.yaml'
+    model = yaml.safe_load(model_path.read_text())
+    model['quantizations'].append({'name': 'nvfp4', 'huggingface_id': 'other/base-NVFP4'})
+    model_path.write_text(yaml.safe_dump(model))
+    commit_evidence(repo)
+    import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
+    for reference in yaml.safe_load(path.read_text())['benchmark_runs']:
+        run_path = path.parent / reference
+        run = yaml.safe_load(run_path.read_text())
+        assert run['forge']['tested_revision'] == revision
+        assert validate_benchmark_run(repo, run_path, run)[0] == []
+    commit_evidence(repo)
+    for method in ('run', 'children', 'kpis', 'request'):
+        setattr(client, method, lambda *args, **kwargs: pytest.fail('admitted execution must stay local'))
+    assert admitted_execution(repo, load_admissions(repo), client, 'd' * 32, revision, 34, {})
+
+
+@pytest.mark.parametrize('checkpoint', ['/models/base', './models/base', 'undeclared/model'])
+def test_quantization_additions_require_known_hf_checkpoint(checkpoint):
+    tested = {'huggingface_id': 'example/base', 'quantizations': [{'name': 'fp8'}]}
+    current = copy.deepcopy(tested)
+    current['quantizations'].append({'name': 'nvfp4', 'huggingface_id': 'other/base-NVFP4'})
+    assert not compatible_model_declarations(tested, current, checkpoint)
+
+
+@pytest.mark.parametrize('failure', [
+    'same-name', 'same-checkpoint', 'base-checkpoint', 'missing-checkpoint', 'duplicate',
+    'remove', 'edit', 'base-model', 'unknown-field', 'override',
+])
+def test_unused_quantization_exception_rejects_other_changes(parent_intake, failure):
+    repo, path, revision, client, _, _, _ = parent_intake
+    model_path = repo / 'models/test/model.yaml'
+    model = yaml.safe_load(model_path.read_text())
+    addition = {'name': 'nvfp4', 'huggingface_id': 'other/base-NVFP4'}
+    if failure == 'same-name':
+        addition['name'] = 'fp8'
+    elif failure == 'same-checkpoint':
+        addition['huggingface_id'] = 'example/base-FP8'
+    elif failure == 'base-checkpoint':
+        addition['huggingface_id'] = 'example/base'
+    elif failure == 'missing-checkpoint':
+        addition.pop('huggingface_id')
+    elif failure == 'duplicate':
+        model['quantizations'].append(copy.deepcopy(addition))
+    elif failure == 'remove':
+        model['quantizations'].pop()
+    elif failure == 'edit':
+        model['quantizations'][0]['huggingface_id'] = 'changed/model'
+    elif failure == 'base-model':
+        model['huggingface_id'] = 'changed/model'
+    elif failure == 'unknown-field':
+        model['future_field'] = 'changed'
+    elif failure == 'override':
+        (path.parent / 'platforms/vllm.yaml').write_text('args: [changed]\n')
+    model['quantizations'].append(addition)
+    model_path.write_text(yaml.safe_dump(model))
+    commit_evidence(repo)
+    with pytest.raises(ValueError, match='merged deployment inputs differ'):
+        import_parent(client, repo, 'd' * 32, revision, 34, require_parent=True)
+    assert not (path.parent / 'results').exists()
 
 
 def test_removed_legacy_model_presentation_allows_import_and_local_admission(legacy_presentation_intake):

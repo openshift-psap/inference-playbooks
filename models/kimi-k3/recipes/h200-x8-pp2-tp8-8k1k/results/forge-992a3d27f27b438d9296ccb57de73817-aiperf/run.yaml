@@ -1,0 +1,180 @@
+schema_version: 2
+evidence_source: forge-kpis
+run_id: forge-992a3d27f27b438d9296ccb57de73817-aiperf
+recipe_id: kimi-k3-vllm-h200-pp2-tp8
+deployment_scope: multi-node
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-roce-r1.yaml
+hardware_profile_revision: 3
+platform: &id001
+  stack: rhoai
+  version: '3.6'
+harness: aiperf
+result: result.json
+forge:
+  mlflow_tracking_uri: https://mlflow.apps.psap-automation.ibm.rhperfscale.org
+  mlflow_workspace: forge-inference-playbooks
+  mlflow_experiment_id: '495'
+  mlflow_parent_run_id: 992a3d27f27b438d9296ccb57de73817
+  mlflow_benchmark_run_id: 992a3d27f27b438d9296ccb57de73817
+  mlflow_run_url: https://mlflow.apps.psap-automation.ibm.rhperfscale.org/#/experiments/495/runs/992a3d27f27b438d9296ccb57de73817?workspace=forge-inference-playbooks
+  pr_number: 166
+  tested_revision: 7b7c9d1dc29eb2a0693730f0392e66c53ac40607
+  kpis_artifact_path: 01__test/002__postprocessing/kpis/kpis.json
+  kpis_checksum: sha256:9c013fb4c7e70cfb744b58de733fec01c5fdf18b5a0e1fc08a6bd984c7bbabea
+  completeness: full-sweep
+  pr_comment_id: 7487681311
+  expected_concurrencies:
+    aiperf:
+    - 4
+    - 8
+    - 16
+    - 32
+    - 64
+    guidellm:
+    - 1
+    - 4
+    - 16
+    - 32
+    - 64
+    - 128
+command: /usr/bin/python3 /app/forge/projects/inference_playbooks/orchestration/ci.py
+  test
+environment:
+  model_revision: f831ab66814297da540d832a5235f8e904f29d06
+  image_digest: sha256:328cdb33550ba94463bf259b152d5bf6470897576587400c9956264ab53bb88f
+  platform: *id001
+workload:
+  tests:
+  - model_name: moonshotai/Kimi-K3
+    product_version: '3.6'
+    deployment_profile: pp2-tp8
+    guidellm_loadshape: aiperf-agentx-128k
+    gpu_type: NVIDIA-H200
+    platform: OCP
+    test_harness: forge-inference-playbooks
+    benchmark_key: aiperf-agentx-128k
+    benchmark_tool: aiperf
+    served_model: /models/Kimi-K3
+    phase: benchmark
+    sweep_id: 6e79fda81426451d9a4727dcf345e555
+    concurrency: '4'
+  - model_name: moonshotai/Kimi-K3
+    product_version: '3.6'
+    deployment_profile: pp2-tp8
+    guidellm_loadshape: aiperf-agentx-128k
+    gpu_type: NVIDIA-H200
+    platform: OCP
+    test_harness: forge-inference-playbooks
+    benchmark_key: aiperf-agentx-128k
+    benchmark_tool: aiperf
+    served_model: /models/Kimi-K3
+    phase: benchmark
+    sweep_id: 6e79fda81426451d9a4727dcf345e555
+    concurrency: '8'
+  - model_name: moonshotai/Kimi-K3
+    product_version: '3.6'
+    deployment_profile: pp2-tp8
+    guidellm_loadshape: aiperf-agentx-128k
+    gpu_type: NVIDIA-H200
+    platform: OCP
+    test_harness: forge-inference-playbooks
+    benchmark_key: aiperf-agentx-128k
+    benchmark_tool: aiperf
+    served_model: /models/Kimi-K3
+    phase: benchmark
+    sweep_id: 6e79fda81426451d9a4727dcf345e555
+    concurrency: '16'
+  - model_name: moonshotai/Kimi-K3
+    product_version: '3.6'
+    deployment_profile: pp2-tp8
+    guidellm_loadshape: aiperf-agentx-128k
+    gpu_type: NVIDIA-H200
+    platform: OCP
+    test_harness: forge-inference-playbooks
+    benchmark_key: aiperf-agentx-128k
+    benchmark_tool: aiperf
+    served_model: /models/Kimi-K3
+    phase: benchmark
+    sweep_id: 6e79fda81426451d9a4727dcf345e555
+    concurrency: '32'
+  - model_name: moonshotai/Kimi-K3
+    product_version: '3.6'
+    deployment_profile: pp2-tp8
+    guidellm_loadshape: aiperf-agentx-128k
+    gpu_type: NVIDIA-H200
+    platform: OCP
+    test_harness: forge-inference-playbooks
+    benchmark_key: aiperf-agentx-128k
+    benchmark_tool: aiperf
+    served_model: /models/Kimi-K3
+    phase: benchmark
+    sweep_id: 6e79fda81426451d9a4727dcf345e555
+    concurrency: '64'
+  expectations:
+    version: 1
+    forge_revision: fa224233370fd14a13926f07830ba06e676bed36
+    profile_source:
+      uri: https://raw.githubusercontent.com/openshift-psap/forge/fa224233370fd14a13926f07830ba06e676bed36/projects/rhaiis/orchestration/config.d/workloads.yaml
+      checksum: sha256:6bbb00930b7101d161953ce2d0c18e83f49d923e75329a520fa4cb4e93f07154
+    workloads:
+    - key: IP-8k/1k
+      harness: guidellm
+      profile_concurrencies:
+      - 1
+      - 4
+      - 16
+      - 32
+      - 64
+      - 128
+      invocations:
+      - test_run_id: 001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k
+        artifact_path: 01__test/001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k/001__run_guidellm_benchmark/src/guidellm-job.yaml
+        checksum: sha256:c32f995ce300c7a138971df0475b814a7e3a3d6bf00ba4d5108e969c0b7ca7a1
+        concurrencies:
+        - 1
+        - 4
+        - 16
+        - 32
+        - 64
+        - 128
+    - key: aiperf-agentx-128k
+      harness: aiperf
+      profile_concurrencies:
+      - 4
+      - 8
+      - 16
+      - 32
+      - 64
+      invocations:
+      - test_run_id: 001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4
+        artifact_path: 01__test/001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:aa49d7b62d19a9ec62a9b276779de41ecff03e269cbf12d7ab19b23e339ffbd2
+        concurrencies:
+        - 4
+      - test_run_id: 001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8
+        artifact_path: 01__test/001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:5d32dc18ca4be2714190d9516574e814b0b6c0dc8812a048126f7bb5aa11c8b1
+        concurrencies:
+        - 8
+      - test_run_id: 001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16
+        artifact_path: 01__test/001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:faaf0e7236d20f1f64aafcf985edf2eefdadf3adae0d39fd3b31c8799586b593
+        concurrencies:
+        - 16
+      - test_run_id: 001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32
+        artifact_path: 01__test/001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:11458529bdf41a3c912dad655d68266200f9387a7b1a5057ce6f5236d8e2bf84
+        concurrencies:
+        - 32
+      - test_run_id: 001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64
+        artifact_path: 01__test/001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:d2c7bafa7d05e7e4fec5a891a258f8a4ce24e199abcd512680667a3ae388c5c1
+        concurrencies:
+        - 64
+artifacts:
+- type: raw-output
+  path: kpis.json
+  checksum: sha256:9c013fb4c7e70cfb744b58de733fec01c5fdf18b5a0e1fc08a6bd984c7bbabea
+- type: profile-snapshot
+  uri: https://raw.githubusercontent.com/openshift-psap/forge/fa224233370fd14a13926f07830ba06e676bed36/projects/rhaiis/orchestration/config.d/workloads.yaml
+  checksum: sha256:6bbb00930b7101d161953ce2d0c18e83f49d923e75329a520fa4cb4e93f07154
