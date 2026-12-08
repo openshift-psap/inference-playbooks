@@ -125,12 +125,56 @@ def comparison_run(model_id, item, artifacts):
     if not points:
         reasons.append("missing-load")
     environment = run.get("environment", {})
+    allocation = run.get("gpu_allocation")
+    gpu_allocation = None
+    if allocation and allocation["source"].get("kind") == "reviewed-recipe":
+        from recipe_allocation import QUALIFICATION
+        gpu_allocation = {
+            "total_gpus": allocation["total_gpus"], "scope": allocation["scope"],
+            "kind": "recipe-derived", "qualification": QUALIFICATION,
+            "source": item["allocation_sources"]["manifest"],
+            "supporting_sources": [item["allocation_sources"]["recipe"]],
+            "derivation": item["allocation_derivation"],
+            "record": {**item["source"], "pointer": "/gpu_allocation"},
+        }
+    elif allocation and allocation["source"].get("kind") == "tested-configuration":
+        from configuration_allocation import QUALIFICATION
+        from urllib.parse import quote
+        source = allocation["source"]
+        def snapshot_source(reference):
+            artifact = next(value for value in artifacts if value.get("path") == reference["artifact"])
+            return {**artifact["source"], "checksum": artifact["checksum"],
+                    "git_path": reference["git_path"], "tested_revision": source["tested_revision"],
+                    "git_url": "https://github.com/openshift-psap/inference-playbooks/blob/"
+                    + source["tested_revision"] + "/" + quote(reference["git_path"], safe="/")}
+        manifest_source = snapshot_source(source["manifest"])
+        references = [source[key] for key in ("recipe", "platform_override")]
+        if source.get("composite_semantics"):
+            references.append(source["composite_semantics"]["support"])
+        gpu_allocation = {
+            "total_gpus": allocation["total_gpus"], "scope": allocation["scope"],
+            "kind": "configuration-derived", "qualification": QUALIFICATION,
+            "source": manifest_source, "supporting_sources": [snapshot_source(ref) for ref in references],
+            "derivation": item["allocation_derivation"],
+            "composite_semantics": source.get("composite_semantics"),
+            "record": {**item["source"], "pointer": "/gpu_allocation"},
+        }
+    elif allocation:
+        artifact = next(value for value in artifacts if value.get("path") == allocation["source"]["artifact"])
+        gpu_allocation = {
+            "total_gpus": allocation["total_gpus"], "scope": allocation["scope"],
+            "qualification": "Declared deployment total with cited evidence; source integrity replayed, not independently verified allocation.",
+            "source": {**artifact["source"], "pointer": allocation["source"]["pointer"],
+                       "checksum": artifact["checksum"]},
+            "record": {**item["source"], "pointer": "/gpu_allocation"},
+        }
     return {
         "id": run["run_id"], "model_id": model_id, "recipe_id": run["recipe_id"], "entry_ids": [],
         "evidence_source": run.get("evidence_source"),
         "workload": {**workload, "recorded_profile": (
             run.get("workload", {}).get("profile") if run.get("evidence_source") == "local-aiperf" else None)},
         "tested": {"hardware_profile": run.get("hardware_profile"),
+                   "gpu_allocation": gpu_allocation,
                    "hardware_profile_revision": run.get("hardware_profile_revision"),
                    "accelerator_key": result.get("accelerator_key"),
                    "model_revision": environment.get("model_revision"),

@@ -29,6 +29,17 @@ def validate_gpu_allocation(directory, run):
             or allocation["scope"] != "deployment"):
         raise ValueError("gpu_allocation requires a positive integer deployment total")
     source = allocation["source"]
+    if isinstance(source, dict) and source.get("kind") == "reviewed-recipe":
+        from recipe_allocation import derive_recipe_allocation
+        derive_recipe_allocation(directory, run)
+        return
+    if isinstance(source, dict) and source.get("kind") == "tested-configuration":
+        from configuration_allocation import derive_configuration_allocation
+        try:
+            derive_configuration_allocation(directory, run)
+        except (KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise ValueError("gpu_allocation configuration: malformed or unsupported source") from exc
+        return
     if (not isinstance(source, dict) or set(source) != {"artifact", "pointer"}
             or not isinstance(source["artifact"], str) or not source["artifact"]
             or not isinstance(source["pointer"], str)

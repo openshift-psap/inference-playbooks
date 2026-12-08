@@ -41,12 +41,21 @@ artifacts:
     checksum: sha256:<actual-file-checksum>
 ```
 
-The source must be a checksummed, run-local JSON artifact with a positive integer
+For producer-recorded allocation, the source must be a checksummed, run-local JSON artifact with a positive integer
 at the JSON pointer. Maintainers must review that its semantics cover the entire
 tested deployment, including replicas and roles. A checksum proves integrity,
 not execution or semantic correctness. Historical backfills require that review;
-never fill missing values from today's recipe, profile, name, or parallelism.
+never automatically fill missing values from today's recipe, profile, name, or parallelism.
 No normalized metrics, tested revisions, or maturity change with this metadata.
+
+Historical allocation also supports two separately qualified source variants:
+`tested-configuration` replays checksummed configuration snapshots bound to the
+tested revision/platform, while `reviewed-recipe` is a one-time maintainer-accepted
+exception restricted to four explicit historical manual run IDs. The latter
+replays checksummed recipe/manifest arithmetic without claiming a known tested
+revision or runtime observation. These preserve the 14 reviewed historical
+backfills; they do not authorize a recipe fallback for future producer imports.
+See [comparison provenance](comparison-contract.md#optional-tested-gpu-allocation).
 
 The contributor runner emits optional `allocation.json` for supported fixed
 topologies only when before/after serving-pod resource totals match the launch
@@ -64,3 +73,17 @@ then preserves the exact bytes as a local checksummed artifact. Unknown export
 fields fail closed. Older producers without allocation metadata remain unknown.
 This contract matches the allocation producer in Forge PR #322; producer changes
 must be coordinated with this reader.
+
+## Remaining capture limits
+
+Future CI/contributor evidence should record actual allocation, but this change
+does not enforce a mandatory-allocation gate for every new run. Contributor
+capture is optional for unsupported topology; legacy archives without
+`allocation.json` still import with unknown allocation. Hosted imports without
+bundle allocation metadata likewise remain unknown, even if an artifact exists.
+Local final-manifest validation rejects controller-expanded LLMI
+workers/prefill/baseRefs and the unsupported resource forms listed above; it
+does not provide full topology parity with Forge's producer. Missing allocation
+must not be replaced with a historical recipe association. Broader capture
+coverage and mandatory admission policy require coordinated producer/consumer
+follow-up.
