@@ -1,0 +1,9 @@
+image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+image_usage: {kind: default, variant: cuda}
+engine:
+  name: vllm
+  # Upstream component version from com.redhat.aiplatform.vllm.version;
+  # the source identifies the vendor build shipped in this pinned image.
+  version: 0.31.0
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  source: https://github.com/neuralmagic/nm-vllm-ent/tree/v0.31.0%2Brhaiv.8

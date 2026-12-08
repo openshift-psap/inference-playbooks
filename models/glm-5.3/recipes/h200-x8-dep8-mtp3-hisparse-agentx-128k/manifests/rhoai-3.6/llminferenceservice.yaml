@@ -1,0 +1,60 @@
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: glm-5-3-dep8-mtp3-hisparse
+spec:
+  model:
+    name: zai-org/GLM-5.3
+    uri: pvc://model-pvc
+  parallelism:
+    data: 8
+    dataLocal: 8
+    expert: true
+    tensor: 1
+  replicas: 1
+  storageInitializer:
+    enabled: true
+  template:
+    containers:
+    - env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            key: HF_TOKEN
+            name: hf-token
+      - name: VLLM_ADDITIONAL_ARGS
+        value: --data-parallel-size 8 --data-parallel-size-local 8 --revision 30333038ada1f1dacb294a93270305a890b50c14
+          --trust-remote-code --enable-expert-parallel --kv-cache-dtype fp8_ds_mla
+          --moe-backend deep_gemm --kernel-config '{"enable_flashinfer_autotune":false,"linear_backend":"deep_gemm"}'
+          --speculative-config '{"method":"mtp","num_speculative_tokens":3}' --attention-config
+          '{"hisparse_config":{}}' --kv-transfer-config '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"HiSparseConnector","kv_role":"kv_both","kv_connector_extra_config":{"host_pool_gib":48}},{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"spec_name":"TieringOffloadingSpec","cpu_bytes_to_use":17179869184}}]}}'
+          --max-model-len 142000 --max-num-seqs 64 --gpu-memory-utilization 0.95 --enable-auto-tool-choice
+          --tool-call-parser glm47 --reasoning-parser glm45
+      - name: HOME
+        value: /tmp
+      - name: HF_HOME
+        value: /home/nobody/.cache/huggingface
+      - name: VLLM_ENGINE_READY_TIMEOUT_S
+        value: "1800"
+      image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+      name: main
+      resources:
+        limits:
+          cpu: "128"
+          memory: 1500Gi
+          nvidia.com/gpu: "8"
+        requests:
+          cpu: "32"
+          memory: 800Gi
+          nvidia.com/gpu: "8"
+      startupProbe:
+        failureThreshold: 120
+        periodSeconds: 30
+      volumeMounts:
+      - mountPath: /dev/shm
+        name: dshm
+    volumes:
+    - emptyDir:
+        medium: Memory
+        sizeLimit: 192Gi
+      name: dshm

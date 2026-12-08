@@ -25,7 +25,7 @@
     }
     return { groups: [...groups.values()].sort((a, b) => a.id.localeCompare(b.id)), ineligible };
   }
-  function evaluate(runs, sweep) {
+  function evaluate(runs, sweep, requireCommonLoad = !sweep) {
     const reasons = [], warnings = [], loads = [];
     if (!runs.length) reasons.push('no-selection');
     if (unique(runs.map(run => run.id)).length !== runs.length) reasons.push('duplicate-run');
@@ -49,12 +49,13 @@
     }
     const common = loads.length ? loads[0].filter(key => loads.every(keys => keys.includes(key))) : [];
     const commonLoads = unique(common).map(Number).sort((a, b) => a - b).map(concurrency => ({kind: 'concurrency', concurrency}));
-    if (!sweep && runs.length && !commonLoads.length) reasons.push('no-common-load');
+    if (requireCommonLoad && runs.length && !commonLoads.length) reasons.push('no-common-load');
     return { eligible: !reasons.length, reasons: unique(reasons), warnings: unique(warnings), commonLoads,
       unmatchedLoads: runs.map(run => ({run_id: run.id, points: run.points.filter(point => !common.includes(loadKey(point.load)))})) };
   }
   const evaluateSelection = runs => evaluate(runs, false);
   const evaluateSweepSelection = runs => evaluate(runs, true);
+  const evaluateParetoSelection = runs => evaluate(runs, false, false);
   function selectLoad(runs, load) {
     const evaluation = evaluateSelection(runs), key = loadKey(load);
     if (!evaluation.eligible || key === null || !evaluation.commonLoads.some(value => loadKey(value) === key))
@@ -83,7 +84,7 @@
   }
   const metricDefinition = (id, definitions) => definitions.find(metric => metric.id === id) || null;
   const api = {getComparisonRuns, resolveRunIds, groupRuns, evaluateSelection, evaluateSweepSelection,
-    selectLoad, sweepSeries, metricDefinition, metricValue};
+    evaluateParetoSelection, selectLoad, sweepSeries, metricDefinition, metricValue};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Comparison = api;
 })(globalThis);

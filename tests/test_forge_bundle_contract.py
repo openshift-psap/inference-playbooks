@@ -112,6 +112,54 @@ def bundle_intake(request, parent_intake, monkeypatch):
     return repo, path, revision, client, parent, artifacts, raw, selected
 
 
+def test_hosted_allocation_is_imported_as_checksummed_local_source(bundle_intake):
+    from test_forge_gpu_allocation import fixture
+    repo, path, _, client, _, artifacts, _, selected = bundle_intake
+    source = yaml.safe_load(selected.read_text())
+    if source['kind'] != 'Deployment':
+        pytest.skip('single Deployment allocation fixture')
+    source['spec']['replicas'] = 1
+    source['spec']['template']['spec']['containers'][0]['resources'] = {
+        'limits': {'nvidia.com/gpu': '4'}}
+    selected.write_text(yaml.safe_dump(source))
+    recipe = yaml.safe_load(path.read_text())
+    recipe['deployment']['gpu_allocation'] = {'total_gpus': 4}
+    path.write_text(yaml.safe_dump(recipe))
+    commit_evidence(repo)
+    revision = git(repo, 'rev-parse', 'HEAD')
+    fjob_path = '01__test/000__ci_metadata/fournos_fjob.yaml'
+    fjob = yaml.safe_load(artifacts[fjob_path])
+    fjob['spec']['env']['FORGE_FOREIGN_TESTING_PULL_PULL_SHA'] = revision
+    artifacts[fjob_path] = yaml.safe_dump(fjob)
+    metadata = yaml.safe_load(artifacts[SOURCE + '/bundle-metadata.yaml'])
+    metadata.update(recipe_revision=revision, gpu_allocation={'total_gpus': 4, 'declared_by': 'recipe'})
+    metadata['source_files'][0]['sha256'] = hashlib.sha256(selected.read_bytes()).hexdigest()
+    submitted = copy.deepcopy(source)
+    submitted['metadata']['namespace'] = metadata['target_namespace']
+    for name, value in [('source', source), ('submitted', submitted)]:
+        text = yaml.safe_dump(value)
+        artifacts[f'{SOURCE}/{name}-bundle.yaml'] = text
+        metadata[f'{name}_bundle_sha256'] = hashlib.sha256(text.encode()).hexdigest()
+    artifacts[SOURCE + '/bundle-metadata.yaml'] = yaml.safe_dump(metadata)
+    _, _, pods, record = fixture()
+    record['provenance'].update(
+        recipe_id=recipe['recipe_id'], recipe_path=metadata['recipe_path'], recipe_revision=revision,
+        platform={key: recipe['platforms'][0][key] for key in ('stack', 'version')})
+    for name in ('source', 'submitted'):
+        record['provenance']['evidence'][name + '_bundle']['sha256'] = metadata[name + '_bundle_sha256']
+    directory = SOURCE.rsplit('/', 1)[0]
+    artifacts[directory + '/artifacts/deployment.pods.yaml'] = pods
+    raw = json.dumps(record) + '\n'
+    artifacts[directory + '/allocation.json'] = raw
+    import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
+    for reference in yaml.safe_load(path.read_text())['benchmark_runs']:
+        run_path = path.parent / reference
+        run = yaml.safe_load(run_path.read_text())
+        assert run['gpu_allocation']['total_gpus'] == 4
+        assert (run_path.parent / 'allocation.json').read_text() == raw
+        assert validate_benchmark_run(repo, run_path, run)[0] == []
+
+
 def test_bundle_import_replay_and_receipt(bundle_intake):
     repo, path, revision, client, _, artifacts, raw, selected = bundle_intake
     import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)

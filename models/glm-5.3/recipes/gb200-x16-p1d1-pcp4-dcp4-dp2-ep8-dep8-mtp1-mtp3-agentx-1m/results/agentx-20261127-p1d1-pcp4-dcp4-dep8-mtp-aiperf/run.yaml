@@ -1,4 +1,16 @@
 schema_version: 2
+gpu_allocation:
+  total_gpus: 16
+  scope: deployment
+  source:
+    kind: reviewed-recipe
+    association: maintainer-accepted
+    recipe:
+      path: models/glm-5.3/recipes/gb200-x16-p1d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m/recipe.yaml
+      checksum: sha256:785e7ec30167530ac906d5437baca00d6826a3aa04e0e882cb648ab017b35644
+    manifest:
+      path: models/glm-5.3/recipes/gb200-x16-p1d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m/manifests/vllm-v0.34.0/deployment.yaml
+      checksum: sha256:62f2102f0d2f0eda09a16dcdc117e58bdac5385e9e867b2cf10054fc8ee306eb
 evidence_source: local-aiperf
 run_id: agentx-20261127-glm53-p1d1-pcp4-dcp4-dep8-mtp-aiperf
 recipe_id: glm-5.3-gb200-x16-p1d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m

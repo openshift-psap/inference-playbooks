@@ -19,8 +19,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, HTTPSHand
 import yaml
 
 from normalize_kpis import normalize
-from forge_model_identity import validate_model_identity
-from forge_serving_contract import model_mount_matches, validate_launch
+from forge_model_identity import checkpoint_identity, compatible_model_declarations, validate_model_identity
+from forge_serving_contract import cached_model_uri, hf_model_reference, model_mount_matches, validate_launch
 from recipe_evidence import load_unique_yaml
 
 
@@ -245,7 +245,7 @@ def serving_arguments(container):
     return model, revisions[0] if revisions else None
 
 
-def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
+def distributed_serving_values(manifest, pods, checkpoint, *, private=False, captured_service=None):
     """Use the producer's scoped pod capture, not sidecar/init images or aliases."""
     kind, spec = manifest['kind'], manifest['spec']
     if kind == 'Deployment':
@@ -270,10 +270,17 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
         servers.append(selected[0])
 
     uri = spec.get('model', {}).get('uri', '') if kind == 'LLMInferenceService' else ''
+    hf_revision, storage_uri = None, uri
     if kind == 'LLMInferenceService':
         # PVC contents are not inspected or independently attributed. The recipe
         # and ordinary run model labels supply identity (checked by PR54).
-        if not uri.startswith('pvc://') and uri != 'hf://' + checkpoint:
+        if uri.startswith('hf://'):
+            hf_checkpoint, hf_revision = hf_model_reference(uri)
+            if hf_checkpoint != checkpoint:
+                raise ValueError('LLMInferenceService HF checkpoint disagrees with recipe')
+            if captured_service is not None:
+                storage_uri = cached_model_uri(manifest, captured_service)
+        elif not uri.startswith('pvc://'):
             raise ValueError('unsupported LLMInferenceService model URI or checkpoint')
 
     if pods.get('kind') not in ('List', 'PodList') or not isinstance(pods.get('items'), list):
@@ -298,8 +305,12 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             # invocation is a serving container for LLMInferenceService.
             if kind == 'LLMInferenceService' and model is None:
                 continue
-            if kind == 'LLMInferenceService' and not model_mount_matches(pod, container, uri, model):
+            if kind == 'LLMInferenceService' and not model_mount_matches(pod, container, storage_uri, model):
                 raise ValueError('runtime model path disagrees with declared model storage')
+            if hf_revision is not None:
+                if ((revision is not None and revision != hf_revision) or
+                        (storage_uri == uri and revision != hf_revision)):
+                    raise ValueError('runtime model revision disagrees with declared HF URI')
             for i in matches:
                 declared_model, declared_revision = serving_arguments(servers[i])
                 if declared_model is not None and model != declared_model:
@@ -314,7 +325,7 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             digests.add(observed_digest(status[0], private))
             # A model-less LWS worker participates in the leader's model load.
             if model is not None or revision is not None:
-                revisions.add(revision or 'main')
+                revisions.add(hf_revision or revision or 'main')
             observed.update(matches)
             matched = True
         serving_pods += matched
@@ -384,12 +395,23 @@ def execution_values(client, parent_id, repo, expected_revision, pr_number, cont
         relative = str(path.relative_to(repo))
         profile = load_unique_yaml(checked_path(repo, recipe['hardware_profile']).read_text())
         workload_context = {'playbooks.forge_revision': bundle['forge_revision'],
-                            'playbooks.workload_selection': json.dumps(config.get('workload'))}
+                             'playbooks.workload_selection': json.dumps(config.get('workload'))}
+        from forge_gpu_allocation import read_allocation
+        allocation = read_allocation(artifact, bundle, recipe, platform, revision)
+        if allocation is not None:
+            workload_context['_gpu_allocation_export'] = allocation
     else:
         path, recipe, platform, deployment, relative, profile = legacy_execution_launch(
             client, parent_id, repo, expected_revision, config, document)
+    checkpoint = recipe['serving']['model']
+    if (deployment['kind'] == 'LLMInferenceService' and
+            deployment['spec'].get('model', {}).get('uri', '').startswith('hf://')):
+        model = load_unique_yaml((path.parent.parent.parent / 'model.yaml').read_text())
+        checkpoint = checkpoint_identity(recipe, model)
     return {**execution_runtime_values(client, parent_id, recipe, platform, deployment, relative,
-                                      profile, revision, pr_number, artifact, document, private=private), **workload_context}
+                                      profile, revision, pr_number, artifact, document,
+                                      checkpoint=checkpoint,
+                                      private=private), **workload_context}
 
 
 def legacy_execution_launch(client, parent_id, repo, expected_revision, config, document):
@@ -434,12 +456,12 @@ def legacy_execution_launch(client, parent_id, repo, expected_revision, config, 
 
 
 def execution_runtime_values(client, parent_id, recipe, platform, deployment, relative,
-                             profile, revision, pr_number, artifact, document, *, private=False):
+                             profile, revision, pr_number, artifact, document, *, checkpoint, private=False):
     kind = deployment['kind']
     log = artifact('01__test/run.log')
     if private and kind == 'Deployment':
         pods = document('01__test/001__inference_playbooks_test_dir/artifacts/deployment.pods.yaml')
-        model_revision, _ = distributed_serving_values(deployment, pods, recipe['serving']['model'], private=True)
+        model_revision, _ = distributed_serving_values(deployment, pods, checkpoint, private=True)
         values = {'recipe_path': relative, 'tested_revision': revision, 'pr_number': str(pr_number),
                   'hardware_profile': recipe['hardware_profile'], 'hardware_profile_revision': str(profile['profile_revision']),
                   'platform_stack': platform['stack'], 'platform_version': platform['version'],
@@ -454,7 +476,17 @@ def execution_runtime_values(client, parent_id, recipe, platform, deployment, re
             raise ValueError('execution serving state capture is missing or ambiguous')
         basename = 'leaderworkerset' if kind == 'LeaderWorkerSet' else 'llminferenceservice'
         pods = document(captures[0] + '/artifacts/' + basename + '.pods.yaml')
-        model_revision, image_digest = distributed_serving_values(deployment, pods, recipe['serving']['model'], private=private)
+        captured_service = None
+        if (kind == 'LLMInferenceService' and
+                deployment['spec'].get('model', {}).get('uri', '').startswith('hf://') and
+                any(container.get('name') == 'main' and
+                    (serving_arguments(container)[0] or '').startswith('/')
+                    for pod in pods.get('items', [])
+                    for container in pod.get('spec', {}).get('containers', []))):
+            captured_service = document(captures[0] + '/artifacts/llminferenceservice.yaml')
+        model_revision, image_digest = distributed_serving_values(
+            deployment, pods, checkpoint, private=private,
+            captured_service=captured_service)
         values = {'recipe_path': relative, 'tested_revision': revision, 'pr_number': str(pr_number),
                   'hardware_profile': recipe['hardware_profile'], 'hardware_profile_revision': str(profile['profile_revision']),
                   'platform_stack': platform['stack'], 'platform_version': platform['version'],
@@ -549,11 +581,7 @@ def tested_inputs(repo, relative, expected_revision, require_clean=None):
         tested_model = load_unique_yaml(subprocess.run(
             ['git', '-C', str(repo), 'show', f'{expected_revision}:{model_relative}'],
             check=True, capture_output=True, text=True).stdout)
-        # Retired catalog-only metadata may occur in tested historical snapshots.
-        # All remaining model fields, including unknown future fields, must agree.
-        for model in (tested_model, current_model):
-            model.pop('presentation', None)
-        if tested_model != current_model:
+        if not compatible_model_declarations(tested_model, current_model, recipe['serving']['model']):
             raise ValueError('merged deployment inputs differ from tested revision')
     untracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--others', '--', *inputs,
                                 str(path.parent.relative_to(repo) / 'config')],
@@ -638,10 +666,12 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
         values = {**tags(parent), **tags(child)}
         manifest_bound = False
         verified_private = False
+        allocation_export = None
         # Current executions have recorded launch evidence. Even complete tags
         # must agree with it; tags cannot bypass the versioned bundle contract.
         if current_parent:
             recorded = execution_values(client, parent_id, repo, expected_revision, pr_number, context)
+            allocation_export = recorded.pop('_gpu_allocation_export', None)
             # Only execution_values' checked v3 bundle can establish this state;
             # user-controlled attribution tags never participate in authorization.
             verified_private = recorded.get('playbooks.image_visibility') == 'private'
@@ -710,9 +740,17 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
             if expectation_snapshot is not None:
                 run['workload']['expectations'] = expectation_snapshot
                 run['artifacts'].append({'type': 'profile-snapshot', **expectation_snapshot['profile_source']})
+            if allocation_export is not None:
+                run['gpu_allocation'] = {
+                    'total_gpus': allocation_export['total_gpus'], 'scope': 'deployment',
+                    'source': {'artifact': 'allocation.json', 'pointer': '/deployment/total_gpus'}}
+                run['artifacts'].append({'type': 'other', 'path': 'allocation.json',
+                                         'checksum': allocation_export['checksum']})
             directory = checked_path(repo, str(path.parent.relative_to(repo) / 'results' / result['run_id']))
             files = {'result.json': json.dumps(result, indent=2, allow_nan=False) + '\n',
                      'run.yaml': yaml.safe_dump(run, sort_keys=False), 'kpis.json': raw.decode()}
+            if allocation_export is not None:
+                files['allocation.json'] = allocation_export['raw']
             if require_parent and (directory / 'run.yaml').is_file():
                 # A newer duplicate report must not change immutable comment provenance.
                 existing_text = (directory / 'run.yaml').read_text()
