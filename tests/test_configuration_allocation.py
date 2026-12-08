@@ -48,21 +48,32 @@ def test_offline_snapshot_replay(tmp_path, model, total):
     assert result["operands"][0] == {"pointer": "/spec/replicas", "value": 1}
 
 
-def test_checksum_and_available_git_mismatch_never_downgrade(tmp_path, monkeypatch):
+def test_checksum_and_available_git_mismatch_never_downgrade(tmp_path):
     directory, run = fixture(tmp_path)
+    source = run["gpu_allocation"]["source"]
+    # Own the available history: old PR SHAs need not exist in a fresh checkout,
+    # even when all current branch history has been fetched.
+    for key in ("recipe", "platform_override", "manifest"):
+        reference = source[key]
+        original = tmp_path / reference["git_path"]
+        original.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(directory / reference["artifact"], original)
+        subprocess.run(["git", "add", reference["git_path"]], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Allocation Test", "-c", "user.email=allocation@example.invalid",
+         "-c", "commit.gpgsign=false", "commit", "-qm", "Historical configuration fixture"],
+        cwd=tmp_path, check=True,
+    )
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    source["tested_revision"] = run["forge"]["tested_revision"] = revision
+    validate_gpu_allocation(directory, run)
+
     path = directory / run["gpu_allocation"]["source"]["manifest"]["artifact"]
     path.write_bytes(path.read_bytes() + b"# changed\n")
     with pytest.raises(ValueError, match="checksum mismatch"):
         validate_gpu_allocation(directory, run)
     artifact = next(a for a in run["artifacts"] if a.get("path") == str(path.relative_to(directory)))
     artifact["checksum"] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-    actual_run = subprocess.run
-
-    def use_real_git(args, **kwargs):
-        kwargs["cwd"] = REPO
-        return actual_run(args, **kwargs)
-
-    monkeypatch.setattr("configuration_allocation.subprocess.run", use_real_git)
     with pytest.raises(ValueError, match="differs from available Git"):
         validate_gpu_allocation(directory, run)
 
