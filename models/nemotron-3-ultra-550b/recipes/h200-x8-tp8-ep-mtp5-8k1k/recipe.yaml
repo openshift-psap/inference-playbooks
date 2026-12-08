@@ -1,0 +1,54 @@
+schema_version: 4
+recipe_id: nemotron-3-ultra-h200-x8-tp8-ep-mtp5-8k1k
+model_id: nemotron-3-ultra-550b
+platforms:
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp8-aggregated-ep-mtp5
+optimization_intent: latency
+maturity: day-zero
+quantization: FP8-block
+features:
+  tool_calling: true
+  reasoning_parser: nemotron_v3
+  speculative_decoding: mtp
+  prefix_caching: true
+serving:
+  image_selection: controller
+  model: RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block
+  parallelism: {mode: tp, tp: 8}
+  config_overrides: true
+  resources:
+    requests: {cpu: "32", memory: 768Gi}
+    limits: {cpu: "32", memory: 768Gi}
+  env:
+    - {name: HOME, value: /tmp}
+  port: 8000
+  args:
+    - {flag: --enable-expert-parallel, required: true, why: Preserve expert parallelism from the checkpoint's deployment recipe.}
+    - {flag: --max-model-len, value: "262144", required: true, why: Preserve the checkpoint's native context limit.}
+    - {flag: --gpu-memory-utilization, value: "0.90", required: true, why: Preserve the checkpoint recipe's memory budget.}
+    - {flag: --max-num-batched-tokens, value: "32768", required: true, why: Preserve the checkpoint recipe's prefill token budget.}
+    - {flag: --enable-chunked-prefill, required: true, why: Preserve chunked prefill from the checkpoint recipe.}
+    - {flag: --enable-prefix-caching, required: true, why: Reuse repeated prompt prefixes.}
+    - {flag: --reasoning-parser, value: nemotron_v3, required: true, why: Parse Nemotron reasoning output.}
+    - {flag: --enable-auto-tool-choice, required: true, why: Enable model-selected tool calls.}
+    - {flag: --tool-call-parser, value: qwen3_coder, required: true, why: Use the parser declared in the checkpoint card.}
+    - {flag: --mamba-ssm-cache-dtype, value: float16, required: true, why: Preserve the checkpoint recipe's FP16 Mamba state configuration.}
+    - {flag: --mamba-backend, value: flashinfer, required: true, why: Preserve the checkpoint recipe's FlashInfer Mamba backend.}
+    - {flag: --enable-mamba-cache-stochastic-rounding, required: true, why: Preserve stochastic rounding for FP16 Mamba state.}
+    - {flag: --mamba-cache-philox-rounds, value: "5", required: true, why: Preserve the checkpoint recipe's stochastic rounding setting.}
+    - {flag: --speculative-config, value: '{"method":"mtp","num_speculative_tokens":5}', required: true, why: Use five-token MTP with the standard vLLM 0.31.0 method spelling.}
+    - {flag: --model-loader-extra-config, value: '{"enable_multithread_load":true,"num_threads":96}', required: true, why: Preserve the checkpoint recipe's multithreaded loading configuration.}
+    - {flag: --trust-remote-code, required: true, why: Preserve the checkpoint recipe's model-loading option.}
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    why: The RHOAI overlay selects a pinned HF URI; a matching LocalModelCache supplies the controller-managed PVC and model mount.
+  status:
+    state: needs-verification
+    note: Untested RHOAI 3.6 RC2 adaptation of the RedHatAI model card; no runtime or benchmark evidence is attached.

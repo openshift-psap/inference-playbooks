@@ -1,5 +1,16 @@
 # Schema changelog
 
+## Controller-selected RHOAI runtime
+
+- Recipe v4 and platform overrides accept `image_selection: controller`.
+  This binding omits image/tag/digest and environment-variable requirements;
+  it prohibits `image`, `image_env`, `image_visibility`, `image_usage`, and
+  image-bound `engine` declarations.
+- Only template-rendered RHOAI deployments support this selection. Final serving
+  containers must omit `image`, allowing the installed controller to select it.
+  Engine metadata remains unknown; this does not grant compatibility or evidence
+  badges. Runtime attribution in benchmark evidence remains a separate contract.
+
 ## Optional recorded deployment GPU allocation
 
 - Benchmark runs may declare `gpu_allocation` with a positive integer total,
