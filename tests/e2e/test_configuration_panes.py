@@ -44,6 +44,51 @@ def test_configuration_panes_preserve_artifacts_metadata_and_role_arguments(page
     expect(page.locator('.configuration-layout')).to_be_visible()
 
 
+def test_desktop_panes_share_bounded_height_and_scroll_independently(page, served):
+    entry = next(entry for entry in served[1]['entries'] if entry['roles'].get('worker'))
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    page.goto(served[0] + '/?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
+    page.evaluate('document.fonts.ready')
+    page.locator('.configuration-layout').scroll_into_view_if_needed()
+    manifests = page.locator('.configuration-manifests')
+    details = page.locator('.configuration-details')
+    left, right = [pane.bounding_box() for pane in (manifests, details)]
+    assert abs(left['y'] - right['y']) < 1
+    assert abs(left['height'] - right['height']) < 1
+    assert 540 <= left['height'] <= 700
+    left_heading = manifests.get_by_role('heading', name='Manifests', exact=True).bounding_box()
+    assert left_heading['y'] >= left['y']
+    manifest_body = page.locator('.configuration-manifests__body')
+    # One manifest fills the card without making the whole manifest body scroll.
+    assert manifest_body.evaluate('el => el.scrollHeight <= el.clientHeight + 1')
+    code = manifests.locator('.drawer__code').first
+    assert code.evaluate('el => el.scrollHeight > el.clientHeight')
+    # Details scroll alone while the card heading stays put.
+    details_body = page.locator('.configuration-details .configuration-pane__body')
+    assert details_body.evaluate('el => el.scrollHeight > el.clientHeight')
+    heading_y = details.get_by_role('heading', name='Configuration details', exact=True).bounding_box()['y']
+    details_body.focus()
+    page.keyboard.press('PageDown')
+    expect(details_body).to_be_focused()
+    page.wait_for_function("document.querySelector('.configuration-details .configuration-pane__body').scrollTop > 0")
+    assert details.get_by_role('heading', name='Configuration details', exact=True).bounding_box()['y'] == heading_y
+
+
+def test_multiple_manifests_use_one_vertical_scroll_body(page, served):
+    payload = copy.deepcopy(served[1])
+    entry = next(entry for entry in payload['entries'] if entry['roles'].get('worker'))
+    entry['artifacts'].append(copy.deepcopy(entry['artifacts'][0]))
+    entry['artifacts'][1]['name'] = 'second-manifest.yaml'
+    page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    page.goto(served[0] + '/?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
+    manifest_body = page.locator('.configuration-manifests__body')
+    expect(manifest_body.locator('.drawer')).to_have_count(2)
+    assert manifest_body.evaluate('el => el.scrollHeight > el.clientHeight')
+    assert page.locator('.configuration-manifests .drawer__code').evaluate_all(
+        "codes => codes.every(code => getComputedStyle(code).overflowY !== 'auto')")
+
+
 def test_precision_is_never_inferred_from_checkpoint_name(page, served):
     payload = copy.deepcopy(served[1])
     entry = payload['entries'][0]
