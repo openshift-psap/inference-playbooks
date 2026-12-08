@@ -1,0 +1,47 @@
+schema_version: 4
+recipe_id: deepseek-v4.1-flash-h200-x8
+model_id: deepseek-v4.1-flash
+platforms:
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: 2x-tp4-aggregated-dspark5
+optimization_intent: throughput
+maturity: day-zero
+quantization: native-MXFP8-MXFP4
+features:
+  kv_cache_dtype: fp8
+  tool_calling: true
+  reasoning_parser: deepseek_v41
+  speculative_decoding: dspark
+serving:
+  image_selection: controller
+  model: deepseek-ai/DeepSeek-V4.1-Flash-1017
+  parallelism: {mode: tp, tp: 4}
+  config_overrides: true
+  resources:
+    requests: {cpu: "16", memory: 384Gi}
+    limits: {cpu: "16", memory: 384Gi}
+  env:
+    - {name: HOME, value: /tmp}
+    - {name: VLLM_ENGINE_READY_TIMEOUT_S, value: "3600"}
+  port: 8000
+  args:
+    - {flag: --tokenizer-mode, value: deepseek_v41, required: true, why: Select the V4.1 prompt encoding.}
+    - {flag: --kv-cache-dtype, value: fp8, required: true, why: Use the model-specific packed KV format on Hopper.}
+    - {flag: --engram-config, value: '{"cpu_offload":true}', required: true, why: Place Engram tables in pinned host memory for TP4.}
+    - {flag: --tool-call-parser, value: deepseek_v41, required: true, why: Decode V4.1 tool calls.}
+    - {flag: --enable-auto-tool-choice, required: true, why: Allow model-selected tool calls.}
+    - {flag: --reasoning-parser, value: deepseek_v41, required: true, why: Separate reasoning from final answers.}
+    - {flag: --speculative-config, value: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":true}', required: true, why: Use the checkpoint DSpark head with adaptive verification.}
+    - {flag: --language-model-only, required: true, why: Skip the vision encoder for text workloads.}
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    why: Bind the revision-pinned model URI to a pre-populated LocalModelCache.
+  status:
+    state: needs-verification
+    note: Targets RHOAI 3.6 GA with vLLM 0.31.0; actual runtime and performance are unverified.

@@ -1,0 +1,14 @@
+schema_version: 2
+model_id: deepseek-v4.1-flash
+name: DeepSeek-V4.1-Flash
+family: DeepSeek
+parameters: 552B backbone
+huggingface_id: deepseek-ai/DeepSeek-V4.1-Flash
+license: mit
+source: huggingface
+model_type: deepseek_v41
+architectures:
+  - DeepseekV41ForCausalLM
+quantizations:
+  - name: native-MXFP8-MXFP4
+    huggingface_id: deepseek-ai/DeepSeek-V4.1-Flash-1017

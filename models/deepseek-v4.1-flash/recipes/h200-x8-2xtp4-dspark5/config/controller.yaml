@@ -1,0 +1,29 @@
+# Omit the image so the installed RHOAI controller selects its runtime.
+# Match the pre-populated LocalModelCache by its exact source URI.
+- op: replace
+  path: /spec/model/uri
+  value: hf://deepseek-ai/DeepSeek-V4.1-Flash-1017:08c8657f02291e11b6f6b63e0e16014f8e748518
+# Keep artifact attachment enabled so the controller mounts the cache-backed PVC.
+- op: replace
+  path: /spec/storageInitializer/enabled
+  value: true
+# This public checkpoint is pre-cached; serving does not require an HF token.
+- op: test
+  path: /spec/template/containers/0/env/0/name
+  value: HF_TOKEN
+- op: remove
+  path: /spec/template/containers/0/env/0
+- op: add
+  path: /spec/template/containers/0/resources/limits/cpu
+  value: "16"
+# Inherit the controller's TLS-aware probe handler.
+- op: replace
+  path: /spec/template/containers/0/startupProbe
+  value: {failureThreshold: 720, periodSeconds: 10}
+# Both TP4 pods must share the single node selected during cache preparation.
+- op: replace
+  path: /spec/replicas
+  value: 2
+- op: add
+  path: /spec/template/nodeSelector
+  value: {inference-playbooks.openshift.io/deepseek-tp4-pair: "true"}
