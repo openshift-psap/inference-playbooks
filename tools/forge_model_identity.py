@@ -1,4 +1,46 @@
 """Exact, declaration-based Forge KPI identity checks shared by intake and replay."""
+import re
+
+
+def compatible_model_declarations(tested, current, checkpoint):
+    """Permit only new, explicitly separate quantizations of an unchanged model."""
+    tested, current = dict(tested), dict(current)
+    for model in (tested, current):
+        model.pop('presentation', None)
+    if tested == current:
+        return True
+    before = tested.pop('quantizations', [])
+    after = current.pop('quantizations', [])
+    if tested != current or not isinstance(before, list) or not isinstance(after, list):
+        return False
+    # Local paths cannot prove which declared repository is in use.
+    if not isinstance(checkpoint, str) or not re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+', checkpoint):
+        return False
+    identities = {tested.get('huggingface_id')}
+    names = set()
+    for item in before:
+        if not isinstance(item, dict) or not isinstance(item.get('name'), str) or item['name'] in names:
+            return False
+        names.add(item['name'])
+        identities.add(item.get('huggingface_id'))
+    if checkpoint not in identities:
+        return False
+    retained = []
+    for item in after:
+        if item in before:
+            retained.append(item)
+            continue
+        if not isinstance(item, dict):
+            return False
+        name, identity = item.get('name'), item.get('huggingface_id')
+        if (not isinstance(name, str) or not name or name in names or
+                not isinstance(identity, str) or
+                not re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+', identity) or
+                identity in identities):
+            return False
+        names.add(name)
+        identities.add(identity)
+    return retained == before
 
 
 def kpi_labels(test):

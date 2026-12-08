@@ -16,7 +16,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools'))
 from fetch_forge_evidence import Client, NoKpiArtifactsError, NoRedirect, append_reference, import_parent, safe_artifact, serving_arguments
-from forge_model_identity import validate_model_identity
+from forge_model_identity import compatible_model_declarations, validate_model_identity
 from ingest_forge import selected_run
 from forge_admission import admitted_execution, load_admissions
 from normalize_kpis import normalize
@@ -1157,6 +1157,70 @@ def legacy_presentation_intake(intake):
     model_path.write_text('{}\n')
     commit_evidence(repo)
     return repo, path, revision, client, parent, values
+
+
+def test_unused_quantization_addition_allows_import_replay_and_admission(parent_intake):
+    repo, path, revision, client, _, _, _ = parent_intake
+    model_path = repo / 'models/test/model.yaml'
+    model = yaml.safe_load(model_path.read_text())
+    model['quantizations'].append({'name': 'nvfp4', 'huggingface_id': 'other/base-NVFP4'})
+    model_path.write_text(yaml.safe_dump(model))
+    commit_evidence(repo)
+    import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
+    for reference in yaml.safe_load(path.read_text())['benchmark_runs']:
+        run_path = path.parent / reference
+        run = yaml.safe_load(run_path.read_text())
+        assert run['forge']['tested_revision'] == revision
+        assert validate_benchmark_run(repo, run_path, run)[0] == []
+    commit_evidence(repo)
+    for method in ('run', 'children', 'kpis', 'request'):
+        setattr(client, method, lambda *args, **kwargs: pytest.fail('admitted execution must stay local'))
+    assert admitted_execution(repo, load_admissions(repo), client, 'd' * 32, revision, 34, {})
+
+
+@pytest.mark.parametrize('checkpoint', ['/models/base', './models/base', 'undeclared/model'])
+def test_quantization_additions_require_known_hf_checkpoint(checkpoint):
+    tested = {'huggingface_id': 'example/base', 'quantizations': [{'name': 'fp8'}]}
+    current = copy.deepcopy(tested)
+    current['quantizations'].append({'name': 'nvfp4', 'huggingface_id': 'other/base-NVFP4'})
+    assert not compatible_model_declarations(tested, current, checkpoint)
+
+
+@pytest.mark.parametrize('failure', [
+    'same-name', 'same-checkpoint', 'base-checkpoint', 'missing-checkpoint', 'duplicate',
+    'remove', 'edit', 'base-model', 'unknown-field', 'override',
+])
+def test_unused_quantization_exception_rejects_other_changes(parent_intake, failure):
+    repo, path, revision, client, _, _, _ = parent_intake
+    model_path = repo / 'models/test/model.yaml'
+    model = yaml.safe_load(model_path.read_text())
+    addition = {'name': 'nvfp4', 'huggingface_id': 'other/base-NVFP4'}
+    if failure == 'same-name':
+        addition['name'] = 'fp8'
+    elif failure == 'same-checkpoint':
+        addition['huggingface_id'] = 'example/base-FP8'
+    elif failure == 'base-checkpoint':
+        addition['huggingface_id'] = 'example/base'
+    elif failure == 'missing-checkpoint':
+        addition.pop('huggingface_id')
+    elif failure == 'duplicate':
+        model['quantizations'].append(copy.deepcopy(addition))
+    elif failure == 'remove':
+        model['quantizations'].pop()
+    elif failure == 'edit':
+        model['quantizations'][0]['huggingface_id'] = 'changed/model'
+    elif failure == 'base-model':
+        model['huggingface_id'] = 'changed/model'
+    elif failure == 'unknown-field':
+        model['future_field'] = 'changed'
+    elif failure == 'override':
+        (path.parent / 'platforms/vllm.yaml').write_text('args: [changed]\n')
+    model['quantizations'].append(addition)
+    model_path.write_text(yaml.safe_dump(model))
+    commit_evidence(repo)
+    with pytest.raises(ValueError, match='merged deployment inputs differ'):
+        import_parent(client, repo, 'd' * 32, revision, 34, require_parent=True)
+    assert not (path.parent / 'results').exists()
 
 
 def test_removed_legacy_model_presentation_allows_import_and_local_admission(legacy_presentation_intake):

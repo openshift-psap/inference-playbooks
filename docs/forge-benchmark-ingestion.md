@@ -204,7 +204,14 @@ Recipe, model, profile, overrides, pinned manifests, and config inputs must
 match the tested Git snapshot. Only additions to `benchmark_runs` are ignored
 for recipe replay/idempotence. Model comparisons ignore the retired top-level
 `presentation` metadata in historical snapshots; this does not restore a current
-model field. Every other model field must match, including unknown fields.
+model field. Additive unused quantizations are also allowed when the recipe
+serves an HF repository already declared in the tested model: each addition
+must have a new name and an explicit HF repository distinct from the base and
+all existing quantizations. Existing entries must remain unchanged and in order.
+Missing repository identities, local serving paths, duplicate names/identities,
+removals, and edits do not qualify for this exception. This permits catalog
+expansion without rerunning an unchanged deployment or changing its tested SHA.
+Every other model field must match, including unknown fields.
 Other deployment inputs retain exact Git comparisons, and receipt admission
 still requires clean, committed inputs. Updating an existing immutable run with
 different content is rejected. Distinct workloads within one harness artifact are

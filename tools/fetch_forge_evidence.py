@@ -19,7 +19,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, HTTPSHand
 import yaml
 
 from normalize_kpis import normalize
-from forge_model_identity import validate_model_identity
+from forge_model_identity import compatible_model_declarations, validate_model_identity
 from forge_serving_contract import cached_model_uri, hf_model_reference, model_mount_matches, validate_launch
 from recipe_evidence import load_unique_yaml
 
@@ -574,11 +574,7 @@ def tested_inputs(repo, relative, expected_revision, require_clean=None):
         tested_model = load_unique_yaml(subprocess.run(
             ['git', '-C', str(repo), 'show', f'{expected_revision}:{model_relative}'],
             check=True, capture_output=True, text=True).stdout)
-        # Retired catalog-only metadata may occur in tested historical snapshots.
-        # All remaining model fields, including unknown future fields, must agree.
-        for model in (tested_model, current_model):
-            model.pop('presentation', None)
-        if tested_model != current_model:
+        if not compatible_model_declarations(tested_model, current_model, recipe['serving']['model']):
             raise ValueError('merged deployment inputs differ from tested revision')
     untracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--others', '--', *inputs,
                                 str(path.parent.relative_to(repo) / 'config')],
