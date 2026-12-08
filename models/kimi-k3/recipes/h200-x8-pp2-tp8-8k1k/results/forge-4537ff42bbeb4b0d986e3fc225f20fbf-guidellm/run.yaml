@@ -137,3 +137,44 @@ artifacts:
 - type: profile-snapshot
   uri: https://raw.githubusercontent.com/openshift-psap/forge/4118c2a7f078660386f2081c690959c70c993f5f/projects/rhaiis/orchestration/config.d/workloads.yaml
   checksum: sha256:cd6512480b7a5ec949dd64de5e058c04935ca3650c115564a5ec4f1a07f127c2
+- type: other
+  path: configuration-evidence/recipe.yaml
+  checksum: sha256:40f89646872bf4d8be18143e3c55b28ee457ee4a52ec3b7d218ef44566ed3d0f
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/platform.yaml
+  checksum: sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/leaderworkerset.yaml
+  checksum: sha256:1eefafd5045791df089824a5d08b8fac3070f40375a37a7ffded90403ea536a8
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/lws-patch.yaml
+  checksum: sha256:fcc90b24827514cdbd8a1ef49f20079010afc297de6067a6ad3b5a7c5f88e052
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+gpu_allocation:
+  total_gpus: 16
+  scope: deployment
+  source:
+    kind: tested-configuration
+    tested_revision: 69c51de1c7a66fbdfcff2a0256add4ae68e61e5a
+    platform:
+      stack: vllm
+      version: v0.29.0
+    recipe:
+      artifact: configuration-evidence/recipe.yaml
+      git_path: models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/recipe.yaml
+    platform_override:
+      artifact: configuration-evidence/platform.yaml
+      git_path: models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/platforms/vllm-v0.29.0.yaml
+    manifest:
+      artifact: configuration-evidence/leaderworkerset.yaml
+      git_path: models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/manifests/vllm-v0.29.0/leaderworkerset.yaml
+    composite_semantics:
+      resource: composite.dra.io/gpu-nic-pair
+      gpus_per_unit: 1
+      qualification: maintainer-reviewed GPU/NIC pairing
+      support:
+        artifact: configuration-evidence/lws-patch.yaml
+        git_path: models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/config/lws-patch.yaml

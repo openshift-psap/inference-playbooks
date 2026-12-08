@@ -5,9 +5,10 @@ from urllib.parse import urlencode
 from playwright.sync_api import expect
 
 
-def intercepted(page, served, payload):
+def intercepted(page, served, payload, entry=None):
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
-    page.goto(served[0])
+    query = '?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}) if entry else ''
+    page.goto(served[0] + query)
 
 
 def test_all_recipe_platform_entries_reachable(page, served):
@@ -60,7 +61,7 @@ def test_empty_catalog_and_model_without_recipes(page, served):
 def test_blocked_entry_reason_not_fake_option_universe(page, served):
     payload = copy.deepcopy(served[1])
     entry = payload['entries'][0]; entry['blocked'] = True; entry['reason'] = 'Synthetic missing prerequisite'
-    intercepted(page, served, payload)
+    intercepted(page, served, payload, entry)
     page.locator('input[name="catalog-recipe"]').first.check()
     expect(page.locator('.banner--pending')).to_contain_text(entry['reason'])
     expect(page.locator('.recipe-option--selected .recipe-option__badges')).to_contain_text('Blocked')
@@ -79,9 +80,10 @@ def hostile_payload(served):
 def test_hostile_text_and_exact_copy_download(page, served, tmp_path):
     payload, entry = hostile_payload(served)
     page.add_init_script("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => {window.copiedText = text;}}});")
-    intercepted(page, served, payload)
+    intercepted(page, served, payload, entry)
     expect(page.locator('.model-card')).to_contain_text('<img src=x')
-    assert page.locator('img').count() == 0
+    # Catalog text must not create images; the static navigation has a logo.
+    assert page.locator('#app img').count() == 0
     assert page.locator('a[href^="javascript:"]').count() == 0
     assert page.evaluate('window.PWNED') is None
     drawer = page.locator('.drawer').first
@@ -109,7 +111,7 @@ def test_metrics_preserve_zero_unknown_units_and_unfamiliar_fields(page, served)
         'zero': {'value': 0, 'unit': None, 'statistic': 'unknown-statistic', 'unfamiliar': 'kept'}, 'missing': None}},
         'source': {'path': 'synthetic/run.yaml', 'url': None}, 'result_source': {'path': 'synthetic/result.json', 'url': None},
         'run_body': 'run_id: synthetic-run\n', 'result_body': '{"synthetic":true}\n'}]
-    intercepted(page, served, payload)
+    intercepted(page, served, payload, entry)
     page.get_by_role('button', name='Benchmark', exact=True).click()
     expect(page.locator('.panel')).to_contain_text('"value":0')
     expect(page.locator('.panel')).to_contain_text('"unit":null')

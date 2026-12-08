@@ -318,7 +318,7 @@
       "pattern": "^hardware-profiles/[a-z0-9][a-z0-9._-]+\\.yaml$"
     },
     "workload_profile": {
-      "enum": ["guidellm-8k1k", "aiperf-agentx-128k", "aiperf-agentx-unlimited-context"]
+      "enum": ["guidellm-8k1k", "aiperf-agentx-128k", "aiperf-agentx-1m", "aiperf-agentx-unlimited-context"]
     },
     "deployment_mode": {
       "type": "string",
@@ -328,6 +328,19 @@
       "type": "string",
       "minLength": 1,
       "description": "Catalog label. Use latency or throughput when applicable; custom text is allowed."
+    },
+    "custom_labels": {
+      "type": "array",
+      "description": "Recipe-wide contributor declarations, not verified performance claims. Source order is preserved.",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 48,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?![\\s\\S])",
+        "not": {"enum": ["throughput-oriented", "latency-oriented"]}
+      }
     },
     "maturity": {"enum": ["day-zero", "contributed", "validated", "production"]},
     "quantization": {
@@ -355,6 +368,13 @@
       "required": ["scope"],
       "properties": {
         "scope": {"enum": ["single-node", "multi-node"]},
+        "gpu_allocation": {
+          "type": "object",
+          "description": "Complete configured serving deployment GPU total across all replicas and roles. Omission means unknown, not hardware inventory.",
+          "required": ["total_gpus"],
+          "properties": {"total_gpus": {"type": "integer", "minimum": 1}},
+          "additionalProperties": false
+        },
         "status": {"$ref": "#/$defs/status"},
         "storage": {
           "type": "object",

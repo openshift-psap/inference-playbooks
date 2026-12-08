@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 OPTIONS = {
     'scope': ('Scope', ['All', 'Single-node', 'Multi-node']),
     'workload': ('Workload', ['All', '8k/1k', 'Agentic workload']),
-    'gpu_model': ('GPU model', ['All', 'B300', 'B200', 'H200', 'H100']),
+    'gpu_model': ('GPU model', ['All', 'B300', 'B200', 'GB200', 'H200', 'H100']),
 }
 
 
@@ -47,11 +47,15 @@ def test_single_recipe_model_still_shows_all_filter_options(page, served, width)
     expect(page.get_by_role('radiogroup', name='Platform', exact=True)).to_be_visible()
     expect(page.get_by_role('radiogroup', name='Version', exact=True)).to_be_visible()
 
-    group = page.locator('[data-filter="gpu_model"]')
-    group.get_by_role('radio', name='B300', exact=True).check()
-    expect(group.get_by_role('radio', name='B300', exact=True)).to_be_checked()
-    expect(page.locator('.recipe-option')).to_have_count(0)
-    expect(page.locator('.banner')).to_contain_text('No recipes match')
+    expect(page.get_by_role('radiogroup', name='GPU model').get_by_role('radio', name='B300', exact=True)).to_be_disabled()
+    entry = next(entry for entry in payload['entries'] if entry['model_id'] == model['id'])
+    group = page.locator('[data-filter="scope"]')
+    incompatible = 'Multi-node' if entry['scope'] == 'single-node' else 'Single-node'
+    expect(group.get_by_role('radio', name=incompatible, exact=True)).to_be_disabled()
+    compatible = 'Single-node' if entry['scope'] == 'single-node' else 'Multi-node'
+    group.get_by_role('radio', name=compatible, exact=True).check()
+    expect(group.get_by_role('radio', name=compatible, exact=True)).to_be_checked()
+    expect(page.locator('.recipe-option')).to_have_count(1)
     assert_options_fit(page)
     selected = group.locator('.filter-option--selected')
     assert selected.evaluate('el => getComputedStyle(el).boxShadow') != 'none'

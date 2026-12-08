@@ -1,5 +1,47 @@
 # Schema changelog
 
+## Optional recorded deployment GPU allocation
+
+- Benchmark runs may declare `gpu_allocation` with a positive integer total,
+  explicit `deployment` scope and a JSON pointer into a checksummed local artifact.
+  Validation replays source integrity and value equality, not execution attestation
+  or independent verification of the declared deployment-total semantics.
+- Undeclared allocations remain unknown. No hardware inventory or topology-text
+  backfill is inferred; the four-run reviewed recipe exception is explicit.
+  See "Optional tested GPU allocation" in `docs/comparison-contract.md`
+  for review and provenance requirements.
+
+### Configuration-derived tested GPU counts
+
+- Permit `reviewed-recipe` solely for four explicitly allowlisted historical
+  manual runs, with maintainer-accepted association, checksummed recipe/manifest
+  sources and replayed resource arithmetic. This one-time backfill supplies no
+  tested SHA and creates no recipe fallback for future CI/contributor runs.
+- Add the optional `gpu_allocation.source.kind: tested-configuration` variant,
+  distinct from recorded JSON integer evidence. It binds checksummed historical
+  configuration snapshots to the run's tested revision/platform and replays
+  bounded replica/role arithmetic. Composite GPU/NIC semantics require an
+  explicit maintainer-reviewed declaration and immutable supporting overlay.
+- Missing Git history permits declared-provenance snapshot replay; available
+  history must match exactly. Counts are not runtime-observed allocation.
+- Producer-side capture for future runs is not implemented by this backfill.
+
+## Capped manual AgentX evidence
+
+- Recipes may declare `aiperf-agentx-1m` for the 1,048,576-token capped workload
+  recorded in manual AIPerf exports. This names the measured workload accurately;
+  it does not add contributor-runner support or grant validation qualification.
+
+## Contributor custom labels
+
+- Recipe v4 adds optional `custom_labels`: up to 12 unique lowercase ASCII
+  kebab-case strings of 1–48 characters. Null and noncanonical values are rejected.
+  Only `throughput-oriented` and `latency-oriented` are reserved.
+- Omitted/empty labels remain supported; labels are recipe-wide declarations,
+  independent of serving configuration, evidence, maturity and optimization intent.
+  This is an additive v4 change; catalog JSON version 2 adds `custom_labels: []`
+  to each entry. See `CONTRIBUTING.md` and `docs/catalog-contract.md`.
+
 ## Native local AIPerf replay
 
 - Benchmark-run v2 `local-aiperf` now requires a versioned `local_aiperf`
@@ -242,3 +284,12 @@
 - Benchmark environments can explicitly withhold image identity using
   `image_visibility: private` plus a qualification; `image` and `image_digest`
   are prohibited in that case. Existing public evidence still requires its digest.
+## Optional deployment GPU allocation
+
+- Recipe v4 accepts `deployment.gpu_allocation.total_gpus`; platform overrides
+  replace it through top-level `gpu_allocation.total_gpus`. Both are positive
+  deployment-wide integers. Missing allocation remains unknown.
+- Benchmark runs accept reviewed, checksummed JSON provenance for
+  producer-recorded `gpu_allocation`, alongside the historical source variants
+  above. Optional producer capture does not enforce allocation for every new
+  run; see [the allocation contract](../docs/gpu-allocation.md).

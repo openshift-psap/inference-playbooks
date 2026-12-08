@@ -1,0 +1,199 @@
+---
+schema_version: 4
+recipe_id: glm-5.3-gb200-x24-p2d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m
+model_id: glm-5.3
+platforms:
+- stack: vllm
+  version: v0.34.0
+  overrides: platforms/vllm-v0.34.0.yaml
+  pinned_manifest: manifests/vllm-v0.34.0/deployment.yaml
+  pinned_reason: The P2D1 topology requires two prefill LeaderWorkerSets, one decode
+    LeaderWorkerSet, EPP routing, a tokenizer deployment, and role-specific PCP/DCP/DP
+    settings not emitted by the current single-server recipe renderer.
+hardware_profile: hardware-profiles/oci-gb200-4x-rack3-r1.yaml
+workload_profile: aiperf-agentx-1m
+deployment_mode: p2d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m
+optimization_intent: throughput
+maturity: contributed
+quantization: NVFP4
+features:
+  tool_calling: true
+  speculative_decoding: mtp
+  reasoning_parser: glm45
+  prefix_caching: true
+  kv_cache_dtype: fp8
+serving:
+  router:
+    strategy: disaggregated
+  image: docker.io/vllm/vllm-openai:v0.34.0
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.34.0
+    image: docker.io/vllm/vllm-openai:v0.34.0
+    source: https://github.com/vllm-project/vllm/releases/tag/v0.34.0
+  model: RedHatAI/GLM-5.3-NVFP4
+  served_model_name: RedHatAI/GLM-5.3-NVFP4
+  parallelism:
+    mode: tp+dp
+    tp: 4
+    dp: 4
+  resources:
+    requests:
+      cpu: '32'
+      memory: 800Gi
+    limits:
+      memory: 800Gi
+  env:
+  - name: VLLM_USE_V2_MODEL_RUNNER
+    value: '1'
+  - name: VLLM_USE_RUST_FRONTEND
+    value: '0'
+  - name: VLLM_SERVER_DEV_MODE
+    value: '0'
+  - name: UCX_TLS
+    value: cuda_copy,cuda_ipc,rc
+  - name: VLLM_KV_CACHE_LAYOUT
+    value: BLHNC
+  - name: VLLM_USE_NCCL_SYMM_MEM
+    value: '1'
+  - name: VLLM_USE_DEEP_GEMM
+    value: '1'
+  - name: NCCL_MNNVL_ENABLE
+    value: '1'
+  - name: NCCL_NVLS_ENABLE
+    value: '1'
+  port: 8000
+  args:
+  - flag: "--trust-remote-code"
+    required: true
+    why: Loads the checkpoint implementation.
+  - flag: "--kv-cache-dtype"
+    required: true
+    why: Uses the FP8 KV cache used by the benchmark.
+    value: fp8
+  - flag: "--max-model-len"
+    required: true
+    why: Preserves the 1,048,576-token context limit.
+    value: '1048576'
+  - flag: "--reasoning-parser"
+    required: true
+    why: Parses GLM reasoning tokens.
+    value: glm45
+  - flag: "--tool-call-parser"
+    required: true
+    why: Parses GLM tool calls.
+    value: glm47
+  - flag: "--enable-auto-tool-choice"
+    required: true
+    why: Enables model-selected tool calls.
+  - flag: "--attention-backend"
+    required: true
+    why: Matches the measured sparse MLA decoder.
+    value: FLASHMLA_SPARSE
+  - flag: "--block-size"
+    required: true
+    why: Matches the measured KV block size.
+    value: '64'
+  prefill:
+    args:
+    - flag: "--prefill-context-parallel-size"
+      required: true
+      why: Prefill context parallelism is PCP4.
+      value: '4'
+    - flag: "--decode-context-parallel-size"
+      required: true
+      why: Prefill-side DCP4.
+      value: '4'
+    - flag: "--dcp-comm-backend"
+      required: true
+      why: Matches the measured DCP communication backend.
+      value: ag_rs
+    - flag: "--enable-expert-parallel"
+      required: true
+      why: Matches the prefill EP configuration.
+    - flag: "--data-parallel-size"
+      required: true
+      why: Two prefill DP ranks per prefill replica.
+      value: '2'
+    - flag: "--data-parallel-multi-port-external-lb"
+      required: true
+      why: Uses the node-local supervisor for external routing across prefill DP ranks.
+    - flag: "--attention-config"
+      required: true
+      why: Matches the captured PCP/DCP sparse-MLA setting.
+      value: '{"sparse_mla_force_mqa":true}'
+    - flag: "--cp-kv-cache-interleave-size"
+      required: true
+      why: Matches the captured PCP/DCP KV layout setting.
+      value: '64'
+    - flag: "--max-num-batched-tokens"
+      required: true
+      why: Matches the measured prefill token budget.
+      value: '16384'
+    - flag: "--long-prefill-token-threshold"
+      required: true
+      why: Matches the measured prefill threshold.
+      value: '4096'
+    - flag: "--max-num-seqs"
+      required: true
+      why: Matches the measured prefill sequence limit.
+      value: '16'
+    - flag: "--speculative-config"
+      required: true
+      why: MTP1 with probabilistic draft sampling on prefill.
+      value: '{"method":"mtp","num_speculative_tokens":1,"draft_sample_method":"probabilistic"}'
+    - flag: "--all2all-backend"
+      required: true
+      why: Matches the captured prefill all-to-all backend.
+      value: allgather_reducescatter
+    - flag: "--enable-flashinfer-autotune"
+      required: true
+      why: Matches the measured prefill autotune setting.
+  decode:
+    args:
+    - flag: "--enable-expert-parallel"
+      required: true
+      why: Matches the decode EP configuration.
+    - flag: "--data-parallel-size"
+      required: true
+      why: DEP8 decode.
+      value: '8'
+    - flag: "--max-num-batched-tokens"
+      required: true
+      why: Matches the measured decode token budget.
+      value: '128'
+    - flag: "--max-num-seqs"
+      required: true
+      why: Matches the measured decode sequence limit.
+      value: '32'
+    - flag: "--speculative-config"
+      required: true
+      why: MTP3 with probabilistic draft sampling on decode.
+      value: '{"method":"mtp","num_speculative_tokens":3,"draft_sample_method":"probabilistic"}'
+    - flag: "--all2all-backend"
+      required: true
+      why: Matches the captured decode all-to-all backend.
+      value: allgather_reducescatter
+    - flag: "--enable-flashinfer-autotune"
+      required: true
+      why: Matches the measured decode autotune setting.
+deployment:
+  scope: multi-node
+  storage:
+    type: pvc
+    pvc:
+      name: lustre-pvc-vllm
+  status:
+    state: needs-verification
+    note: The pinned deployment describes the measured topology, with Services omitted
+      per repository policy. The serving image is the vLLM v0.34.0 release, while
+      attached benchmark evidence is from historical development images and does not
+      validate this release-image configuration. Role-specific NIXL/P2P transfer parameters
+      are preserved in the pinned manifest; their ports are generated from pod rank
+      at launch.
+notes: guides/notes.yaml
+benchmark_runs:
+- results/agentx-20261128-p2d1-pcp4-dcp4-dep8-mtp-aiperf/run.yaml

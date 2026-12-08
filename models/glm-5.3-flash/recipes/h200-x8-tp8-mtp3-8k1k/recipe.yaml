@@ -1,0 +1,54 @@
+schema_version: 4
+recipe_id: glm-5.3-flash-h200-x8-mtp3
+model_id: glm-5.3-flash
+platforms:
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp8-mtp3
+optimization_intent: latency
+maturity: day-zero
+quantization: FP8
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+  config_overrides: true
+  image_usage: {kind: default, variant: cuda}
+  engine:
+    name: vllm
+    version: 0.31.0+rhaiv.5
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+    source: https://github.com/neuralmagic/nm-vllm-ent/tree/v0.31.0%2Brhaiv.5
+  model: zai-org/GLM-5.3-Flash
+  parallelism: {mode: tp, tp: 8}
+  resources:
+    requests: {cpu: "32", memory: 384Gi}
+    limits: {cpu: "32", memory: 384Gi}
+  env:
+    - {name: HOME, value: /tmp}
+    - {name: HF_HOME, value: /home/nobody/.cache/huggingface}
+    - {name: VLLM_USE_RUST_FRONTEND, value: "0"}
+    - {name: VLLM_ENGINE_READY_TIMEOUT_S, value: "1800"}
+  port: 8000
+  args:
+    - {flag: --revision, value: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c, required: true, why: Pin the public checkpoint.}
+    - {flag: --dtype, value: bfloat16, required: true, why: Hold compute dtype constant.}
+    - {flag: --kv-cache-dtype, value: fp8, required: true, why: Common FP8 KV cache across candidates.}
+    - {flag: --limit-mm-per-prompt, value: '{"image":0,"video":0}', required: true, why: Text-only candidate.}
+    - {flag: --enable-auto-tool-choice, required: true, why: Enable tool-call validation.}
+    - {flag: --tool-call-parser, value: glm47, required: true, why: GLM tool-call format.}
+    - {flag: --reasoning-parser, value: glm47, required: true, why: GLM reasoning extraction.}
+    - {flag: --speculative-config, value: '{"method":"mtp","num_speculative_tokens":3}', required: true, why: Isolate MTP3 against the baseline.}
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: glm53-flash-model
+      size: 400Gi
+      access_modes: [ReadWriteOnce]
+    why: Pre-populated verified checkpoint under GLM-5.3-Flash; the overlay selects that subdirectory.
+benchmark_runs:
+- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-guidellm/run.yaml
+- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-aiperf/run.yaml

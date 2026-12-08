@@ -1,0 +1,900 @@
+# Sanitized AgentX deployment manifest. EPP precise-cache block size 64 matches vLLM --block-size 64; historical results used EPP block size 16.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: glm53-dcp4-d265be65
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: model-server
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: glm53-dcp4-55e3744c
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: monitoring
+data:
+  custom-counters.csv: |-
+    DCGM_FI_PROF_NVLINK_TX_BYTES, gauge, NVLink transmit bytes per second
+    DCGM_FI_PROF_NVLINK_RX_BYTES, gauge, NVLink receive bytes per second
+    DCGM_FI_DEV_GPU_UTIL, gauge, GPU utilization
+    DCGM_FI_DEV_FB_USED, gauge, Framebuffer memory used
+    DCGM_FI_DEV_FB_FREE, gauge, Framebuffer memory free
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: benchmark-vllm-dp2-tp4-dcp4-mtp3
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: model-server
+    llm-d.ai/role: decode
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+      llm-d.ai/role: decode
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 100%
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: manifesto
+        app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+        llm-d.ai/owner: inference-playbooks
+        app.kubernetes.io/component: model-server
+        llm-d.ai/role: decode
+        llm-d.ai/inferenceServing: 'true'
+        llm-d.ai/model: glm-5.3-nvfp4
+        llm-d.ai/deployment: aggregated
+      annotations:
+        llm-d.ai/active-ports: '8000'
+    spec:
+      serviceAccountName: glm53-dcp4-d265be65
+      terminationGracePeriodSeconds: 0
+      volumes:
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 600Gi
+      - name: shared-storage
+        persistentVolumeClaim:
+          claimName: lustre-pvc-vllm
+      - name: local-nvme
+        hostPath:
+          path: "/mnt/numa0"
+          type: Directory
+      - name: dcgm-metrics
+        configMap:
+          name: glm53-dcp4-55e3744c
+      - name: sys
+        hostPath:
+          path: "/sys"
+          type: Directory
+      - name: proc
+        hostPath:
+          path: "/proc"
+          type: Directory
+      containers:
+      - name: vllm
+        image: docker.io/vllm/vllm-openai:v0.34.0
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          capabilities:
+            add:
+            - IPC_LOCK
+            - SYS_RAWIO
+          runAsGroup: 0
+          runAsUser: 0
+        command:
+        - "/bin/bash"
+        - "-c"
+        args:
+        - |-
+          set -euo pipefail
+          LOG_DIR=/mnt/lustre/logs/decode
+          mkdir -p "$LOG_DIR"
+          LOG_FILE="$LOG_DIR/${HOSTNAME}_$(date +%Y%m%d-%H%M%S).log"
+          exec > >(tee -a "$LOG_FILE") 2>&1
+          echo "=== Pod $HOSTNAME started at $(date -Iseconds) ==="
+
+          find /mnt/lustre/benchmark/vllm-dev/vllm -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
+          if [ -n "${MANIFESTO_VLLM_DEV_VENV:-}" ] && [ -d "${MANIFESTO_VLLM_DEV_VENV}" ]; then
+            echo "Using dev venv at ${MANIFESTO_VLLM_DEV_VENV}"
+            source "${MANIFESTO_VLLM_DEV_VENV}/bin/activate"
+          elif [ -f /opt/vllm/bin/activate ]; then
+            source /opt/vllm/bin/activate
+          fi
+
+          echo '=== Running pre-launch hooks ==='
+          uv pip install --system nvshmem4py-cu13==0.4.1
+
+          DP_SIZE_LOCAL=1
+          START_RANK=0
+          KV_EVENTS_BASE=$(( 5557 - START_RANK ))
+          KV_EVENTS_CONFIG='{"enable_kv_cache_events":true,"publisher":"zmq","endpoint":"tcp://*:__KV_EVENTS_BASE__","topic":"kv@__POD_IP__:8000@RedHatAI/GLM-5.3-NVFP4"}'
+          KV_EVENTS_CONFIG=${KV_EVENTS_CONFIG/__KV_EVENTS_BASE__/$KV_EVENTS_BASE}
+          KV_EVENTS_CONFIG=${KV_EVENTS_CONFIG/__POD_IP__/$POD_IP}
+
+          PROFILER_ARGS=""
+
+          for R in $(seq 0 $((DP_SIZE_LOCAL - 1))); do
+            GPU_START=$((R * 4))
+            GPUS=$(seq -s, $GPU_START $((GPU_START + 4 - 1)))
+            RANK=$((START_RANK + R))
+            PORTS=(8000)
+            PORT=${PORTS[$R]}
+            VLLM_CACHE_ROOT=${VLLM_CACHE_ROOT}/rank${RANK} \
+            FLASHINFER_CACHE_DIR=${FLASHINFER_CACHE_DIR}/rank${RANK} \
+            FLASH_ATTENTION_CUTE_DSL_CACHE_DIR=${FLASH_ATTENTION_CUTE_DSL_CACHE_DIR}/decode_rank${RANK} \
+            TILELANG_CACHE_DIR=${TILELANG_CACHE_DIR}/decode_rank${RANK} \
+            vllm \
+              serve \
+              RedHatAI/GLM-5.3-NVFP4 \
+              --device-ids $GPUS \
+              --port $PORT \
+              --tensor-parallel-size 4 \
+              --decode-context-parallel-size 4 \
+              --dcp-comm-backend ag_rs \
+              --kv-events-config "$KV_EVENTS_CONFIG" \
+              --kv_transfer_config '{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"spec_name":"TieringOffloadingSpec","cpu_bytes_to_use":536870912000,"self_describing_kv_events":true}}' \
+              --served-model-name RedHatAI/GLM-5.3-NVFP4 \
+              --load-format auto \
+              --disable-uvicorn-access-log \
+              --disable-custom-all-reduce \
+              --trust-remote-code \
+              --enable-cumem-allocator \
+              --no-disable-hybrid-kv-cache-manager \
+              --enable-flashinfer-autotune \
+              --moe-backend auto \
+              --kv-cache-dtype fp8 \
+              --enable-scale-out \
+              --max-model-len 1048576 \
+              --disable-access-log-for-endpoints /health,/metrics \
+              --enable-prompt-tokens-details \
+              --reasoning-parser glm47 \
+              --tool-call-parser glm47 \
+              --enable-auto-tool-choice \
+              --gpu-memory-utilization 0.93 \
+              --block-size 64 \
+              --max-num-seqs 64 \
+              --max-num-batched-tokens 8192 \
+              --max-cudagraph-capture-size 64 \
+              --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","mode":0}' \
+              --kv-cache-metrics \
+              --kv-cache-metrics-sample 0.25 \
+              --speculative-config '{"method":"mtp","num_speculative_tokens":3,"draft_sample_method":"probabilistic"}' \
+              --attention-config '{"sparse_mla_shard_q":false}' \
+              &
+          done
+
+          wait -n
+          kill $(jobs -p) 2>/dev/null || true
+          exit 1
+        env:
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: hf-secret
+              key: HF_TOKEN
+              optional: true
+        - name: FLASHINFER_CACHE_DIR
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/flashinfer"
+        - name: FLASHINFER_WORKSPACE_BASE
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/flashinfer-workspace"
+        - name: FLASH_ATTENTION_CUTE_DSL_CACHE_DIR
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/fa-cute-dsl"
+        - name: FLASH_ATTENTION_CUTE_DSL_CACHE_ENABLED
+          value: '1'
+        - name: HF_HOME
+          value: "/mnt/local/hf_cache"
+        - name: HOME
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/home"
+        - name: KV_OFFLOAD_CPU_BYTES
+          value: '536870912000'
+        - name: MANIFESTO_VLLM_DEV_VENV
+          value: ''
+        - name: NCCL_CUMEM_ENABLE
+          value: '1'
+        - name: NCCL_MNNVL_ENABLE
+          value: '1'
+        - name: NCCL_NVLS_ENABLE
+          value: '1'
+        - name: NVIDIA_GDRCOPY
+          value: enabled
+        - name: OMP_NUM_THREADS
+          value: '1'
+        - name: PYTHONHASHSEED
+          value: '0'
+        - name: TILELANG_CACHE_DIR
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/tilelang"
+        - name: TORCHINDUCTOR_CACHE_DIR
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/torchinductor"
+        - name: TORCH_SYMMMEM
+          value: NVSHMEM
+        - name: TQDM_DISABLE
+          value: '1'
+        - name: TRITON_CACHE_DIR
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/triton"
+        - name: TRITON_LIBCUDA_PATH
+          value: "/usr/lib64"
+        - name: UCX_MEMTYPE_CACHE
+          value: 'n'
+        - name: UCX_NET_DEVICES
+          value: mlx5_0:1,mlx5_1:1,mlx5_3:1,mlx5_4:1
+        - name: VLLM_ALLREDUCE_USE_FLASHINFER
+          value: '1'
+        - name: VLLM_ALLREDUCE_USE_SYMM_MEM
+          value: '0'
+        - name: VLLM_CACHE_ROOT
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/vllm"
+        - name: VLLM_ENGINE_READY_TIMEOUT_S
+          value: '3600'
+        - name: VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS
+          value: '1800'
+        - name: VLLM_FLASHINFER_ALLREDUCE_BACKEND
+          value: auto
+        - name: VLLM_HTTP_TIMEOUT_KEEP_ALIVE
+          value: '120'
+        - name: VLLM_LOGGING_LEVEL
+          value: INFO
+        - name: VLLM_NO_USAGE_STATS
+          value: '1'
+        - name: VLLM_RPC_TIMEOUT
+          value: '600000'
+        - name: VLLM_SERVER_DEV_MODE
+          value: '0'
+        - name: VLLM_USE_DIRECT_DCP_A2A
+          value: '0'
+        - name: VLLM_USE_DIRECT_DCP_KV_GATHER
+          value: '0'
+        - name: VLLM_USE_DIRECT_DCP_Q_GATHER
+          value: '0'
+        - name: VLLM_USE_NCCL_SYMM_MEM
+          value: '0'
+        - name: VLLM_USE_RUST_FRONTEND
+          value: '1'
+        - name: VLLM_USE_V2_MODEL_RUNNER
+          value: '1'
+        - name: XDG_CACHE_HOME
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/xdg"
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        ports:
+        - containerPort: 8000
+          name: vllm-0
+          protocol: TCP
+        - containerPort: 5557
+          name: kv-events-0
+          protocol: TCP
+        readinessProbe:
+          exec:
+            command:
+            - "/bin/bash"
+            - "-c"
+            - curl -sf http://localhost:8000/v1/models | grep -q '"id"'
+          periodSeconds: 5
+          failureThreshold: 120
+        resources:
+          requests:
+            cpu: '48'
+            memory: 900Gi
+            ephemeral-storage: 256Gi
+            nvidia.com/gpu: '4'
+          limits:
+            memory: 900Gi
+            ephemeral-storage: 256Gi
+            nvidia.com/gpu: '4'
+          claims:
+          - name: compute-domain-channel
+        volumeMounts:
+        - name: dshm
+          mountPath: "/dev/shm"
+        - name: shared-storage
+          mountPath: "/mnt/lustre"
+        - name: local-nvme
+          mountPath: "/mnt/local"
+        workingDir: "/code"
+      - name: dcgm-exporter
+        image: nvcr.io/nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04
+        imagePullPolicy: IfNotPresent
+        args:
+        - "-f"
+        - "/etc/dcgm-exporter/custom-counters.csv"
+        ports:
+        - containerPort: 9400
+          name: dcgm
+          protocol: TCP
+        env:
+        - name: NVIDIA_VISIBLE_DEVICES
+          value: all
+        - name: NVIDIA_DRIVER_CAPABILITIES
+          value: utility
+        - name: DCGM_EXPORTER_KUBERNETES_GPU_ID_TYPE
+          value: uid
+        volumeMounts:
+        - name: dcgm-metrics
+          mountPath: "/etc/dcgm-exporter/custom-counters.csv"
+          subPath: custom-counters.csv
+          readOnly: true
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+      - name: node-exporter
+        image: quay.io/prometheus/node-exporter:v1.9.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - "--collector.disable-defaults"
+        - "--collector.infiniband"
+        - "--collector.netstat"
+        - "--collector.pressure"
+        - "--collector.schedstat"
+        - "--collector.cpu"
+        - "--path.sysfs=/host/sys"
+        - "--path.procfs=/host/proc"
+        ports:
+        - containerPort: 9100
+          name: node-metrics
+          protocol: TCP
+        volumeMounts:
+        - name: sys
+          mountPath: "/host/sys"
+          readOnly: true
+        - name: proc
+          mountPath: "/host/proc"
+          readOnly: true
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/hpc-rack-3
+                operator: Exists
+              - key: nvidia.com/gpu.product
+                operator: In
+                values:
+                - NVIDIA-GB200
+      tolerations:
+      - key: nvidia.com/gpu
+        operator: Exists
+        effect: NoSchedule
+      resourceClaims:
+      - name: compute-domain-channel
+        resourceClaimTemplateName: llm-d-dev-claim
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: glm53-dcp4-43d48363
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: tokenizer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: manifesto
+      app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+      llm-d.ai/owner: inference-playbooks
+      app.kubernetes.io/component: tokenizer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: manifesto
+        app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+        llm-d.ai/owner: inference-playbooks
+        app.kubernetes.io/component: tokenizer
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/hpc-rack-3
+                operator: Exists
+              - key: nvidia.com/gpu.product
+                operator: In
+                values:
+                - NVIDIA-GB200
+      tolerations:
+      - key: nvidia.com/gpu
+        operator: Exists
+        effect: NoSchedule
+      serviceAccountName: glm53-dcp4-d265be65
+      containers:
+      - name: tokenizer
+        image: docker.io/vllm/vllm-openai:v0.34.0
+        command:
+        - bash
+        - "-c"
+        args:
+        - |-
+          set -e
+          if [ -n "${MANIFESTO_VLLM_DEV_VENV:-}" ] && [ -f "$MANIFESTO_VLLM_DEV_VENV/bin/activate" ]; then
+            source "$MANIFESTO_VLLM_DEV_VENV/bin/activate"
+          elif [ -f /opt/vllm/bin/activate ]; then
+            source /opt/vllm/bin/activate
+          fi
+          exec "$(python3 -c 'from vllm import envs; print(envs.VLLM_RUST_FRONTEND_PATH)')" render RedHatAI/GLM-5.3-NVFP4 --host 0.0.0.0 --port 8000 --served-model-name RedHatAI/GLM-5.3-NVFP4 --reasoning-parser glm47 --tool-call-parser glm47
+        env:
+        - name: CUDA_VISIBLE_DEVICES
+          value: ''
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: hf-secret
+              key: HF_TOKEN
+              optional: true
+        - name: HF_HOME
+          value: "/mnt/local/hf_cache"
+        - name: HOME
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/home"
+        - name: MANIFESTO_VLLM_DEV_VENV
+          value: ''
+        - name: VLLM_CACHE_ROOT
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/vllm"
+        - name: VLLM_NO_USAGE_STATS
+          value: '1'
+        - name: VLLM_USE_RUST_FRONTEND
+          value: '1'
+        - name: XDG_CACHE_HOME
+          value: "/mnt/lustre/benchmark/jit-cache/gb200/cu13/v0.34.0/glm53-dp2-tp4-dcp4-mtp3-precise-cache-20261125/xdg"
+        ports:
+        - name: http
+          containerPort: 8000
+        readinessProbe:
+          httpGet:
+            path: "/health"
+            port: http
+        resources:
+          requests:
+            cpu: '2'
+            memory: 4Gi
+        volumeMounts:
+        - name: shared-storage
+          mountPath: "/mnt/lustre"
+      volumes:
+      - name: shared-storage
+        persistentVolumeClaim:
+          claimName: lustre-pvc-vllm
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: glm53-dcp4-d59f8e03
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: epp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: glm53-dcp4-7569b7f9
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: epp
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - inference.networking.k8s.io
+  resources:
+  - inferencepools
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - llm-d.ai
+  resources:
+  - inferenceobjectives
+  - inferencemodelrewrites
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - inference.networking.x-k8s.io
+  resources:
+  - inferencemodelrewrites
+  - inferencemodels
+  - inferenceobjectives
+  - inferencepoolimports
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: glm53-dcp4-7569b7f9
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: epp
+subjects:
+- kind: ServiceAccount
+  name: glm53-dcp4-d59f8e03
+  namespace: vllm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: glm53-dcp4-7569b7f9
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: glm53-dcp4-1a48ce95
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: routing
+data:
+  plugins.yaml: |
+    apiVersion: llm-d.ai/v1alpha1
+    kind: EndpointPickerConfig
+    plugins:
+    - type: token-producer
+      parameters:
+        modelName: RedHatAI/GLM-5.3-NVFP4
+        vllm:
+          url: http://glm53-dcp4-43d48363.vllm.svc:8000
+          timeout: 5s
+    - type: endpoint-notification-source
+    - type: precise-prefix-cache-producer
+      parameters:
+        tokenProcessorConfig:
+          blockSizeTokens: 64
+        speculativeIndexing: false
+        indexerConfig:
+          kvBlockIndexConfig:
+            enableMetrics: true
+            inMemoryConfig:
+              size: 10000000
+              podCacheSize: 1024
+          kvCacheBackendConfigs:
+          - name: gpu
+            weight: 1.0
+          - name: cpu
+            weight: 0.7
+        kvEventsConfig:
+          topicFilter: kv@
+          concurrency: 8
+          discoverPods: true
+          podDiscoveryConfig:
+            podNamespace: vllm
+            podLabelSelector: app.kubernetes.io/instance=glm53-dp2-tp4-dcp4-mtp3,llm-d.ai/role=decode
+            socketPort: 5557
+    - type: inflight-load-producer
+      parameters:
+        addEstimatedOutputTokens: false
+        prefixMatchInfoProducerName: precise-prefix-cache-producer
+    - type: prefix-cache-affinity-filter
+      name: prefix-cache-affinity-filter
+      parameters:
+        explorationProbability: 0
+        prefixMatchInfoProducerName: precise-prefix-cache-producer
+        affinityThreshold: 0.5
+        peakPrefillThroughput: 23000
+        maxTTFTPenaltyMs: 4783
+    - type: token-load-scorer
+    - type: max-score-picker
+      name: default-picker
+    - type: concurrency-detector
+      name: concurrency-guard
+      parameters:
+        concurrencyMode: hybrid
+        maxConcurrency: 32
+        maxTokenConcurrency: 1000000
+        headroom: 0
+        inFlightLoadProducerName: inflight-load-producer
+    - type: utilization-detector
+      name: waiting-queue
+      parameters:
+        queueDepthThreshold: 2
+        kvCacheUtilThreshold: 1.0
+        metricsStalenessThreshold: 1s
+    - type: max-saturation-detector
+      name: saturation
+      parameters:
+        detectors:
+        - concurrency-guard
+        - waiting-queue
+    - type: metrics-data-source
+      name: metrics-source
+      parameters:
+        scheme: http
+        path: /metrics
+    - type: core-metrics-extractor
+      name: metrics-extractor
+    - type: round-robin-fairness-policy
+    - type: fcfs-ordering-policy
+    schedulingProfiles:
+    - name: default
+      plugins:
+      - pluginRef: prefix-cache-affinity-filter
+      - pluginRef: token-load-scorer
+      - pluginRef: default-picker
+    dataLayer:
+      sources:
+      - pluginRef: endpoint-notification-source
+        extractors:
+        - pluginRef: precise-prefix-cache-producer
+      - pluginRef: metrics-source
+        extractors:
+        - pluginRef: metrics-extractor
+      injectDefaults: false
+    featureGates:
+    - flowControl
+    flowControl:
+      enableEviction: false
+      defaultRequestTTL: 300s
+      maxBytes: 1Gi
+      defaultPriorityBand:
+        maxRequests: 100000
+        fairnessPolicyRef: round-robin-fairness-policy
+        orderingPolicyRef: fcfs-ordering-policy
+      saturationDetector:
+        pluginRef: saturation
+---
+apiVersion: inference.networking.k8s.io/v1
+kind: InferencePool
+metadata:
+  name: glm53-dp2-tp4-dcp4-mtp3-infpool
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: routing
+spec:
+  targetPorts:
+  - number: 8000
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+      llm-d.ai/role: decode
+      llm-d.ai/inferenceServing: 'true'
+      llm-d.ai/deployment: aggregated
+  endpointPickerRef:
+    name: glm53-dcp4-d59f8e03
+    kind: Service
+    port:
+      number: 9002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: glm53-dcp4-d59f8e03
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: epp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: manifesto
+      app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+      llm-d.ai/owner: inference-playbooks
+      app.kubernetes.io/component: epp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: manifesto
+        app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+        llm-d.ai/owner: inference-playbooks
+        app.kubernetes.io/component: epp
+        inferencepool: glm53-dcp4-d59f8e03
+    spec:
+      serviceAccountName: glm53-dcp4-d59f8e03
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/arch
+                operator: In
+                values:
+                - amd64
+      containers:
+      - name: epp
+        image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.11.0
+        imagePullPolicy: Always
+        args:
+        - "--config-file=/etc/epp/plugins.yaml"
+        - "--grpc-port=9002"
+        - "--metrics-port=9090"
+        - "--metrics-endpoint-auth=false"
+        - "-v=4"
+        - "--pool-name=glm53-dp2-tp4-dcp4-mtp3-infpool"
+        - "--pool-namespace=vllm"
+        - "--allow-experimental-plugins"
+        ports:
+        - containerPort: 9002
+          name: grpc
+        - containerPort: 9090
+          name: metrics
+        volumeMounts:
+        - name: config
+          mountPath: "/etc/epp/plugins.yaml"
+          subPath: plugins.yaml
+        resources:
+          requests:
+            cpu: '8'
+            memory: 16Gi
+          limits:
+            cpu: '8'
+            memory: 16Gi
+      volumes:
+      - name: config
+        configMap:
+          name: glm53-dcp4-1a48ce95
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: glm53-dcp4-89364c79
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: gateway
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          containers:
+          - name: istio-proxy
+            resources:
+              requests:
+                cpu: '8'
+                memory: 64Gi
+              limits:
+                cpu: '8'
+                memory: 64Gi
+  service: |
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: benchmark-glm53-dp2-tp4-dcp4-mtp3-precise-cache-2-40f31df3
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: gateway
+    istio.io/enable-inference-extproc: 'true'
+spec:
+  infrastructure:
+    parametersRef:
+      group: ''
+      kind: ConfigMap
+      name: glm53-dcp4-89364c79
+  gatewayClassName: istio
+  listeners:
+  - name: default
+    port: 80
+    protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: glm53-dp2-tp4-dcp4-mtp3-route
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: route
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: benchmark-glm53-dp2-tp4-dcp4-mtp3-precise-cache-2-40f31df3
+  rules:
+  - backendRefs:
+    - group: inference.networking.k8s.io
+      kind: InferencePool
+      name: glm53-dp2-tp4-dcp4-mtp3-infpool
+      port: 8000
+      weight: 1
+    matches:
+    - path:
+        type: PathPrefix
+        value: "/"
+    timeouts:
+      backendRequest: 0s
+      request: 0s
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: glm53-dcp4-d59f8e03
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: epp
+spec:
+  host: glm53-dcp4-d59f8e03
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        connectTimeout: 900s
+        maxConnectionDuration: 1800s
+        maxConnections: 256000
+      http:
+        http1MaxPendingRequests: 256000
+        http2MaxRequests: 256000
+        idleTimeout: 900s
+        maxRequestsPerConnection: 256000
+    tls:
+      insecureSkipVerify: true
+      mode: SIMPLE
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: glm53-dcp4-276a3c5b
+  labels:
+    app.kubernetes.io/name: manifesto
+    app.kubernetes.io/instance: glm53-dp2-tp4-dcp4-mtp3
+    llm-d.ai/owner: inference-playbooks
+    app.kubernetes.io/component: routing
+spec:
+  host: glm53-dp2-tp4-dcp4-mtp3-infpool-ip
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 256000
+      http:
+        idleTimeout: 300s
