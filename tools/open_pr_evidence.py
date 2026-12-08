@@ -132,11 +132,15 @@ def validate_candidate(repo, trusted):
     build_catalog(repo, {'source_sha': git(repo, 'rev-parse', 'HEAD').stdout.decode().strip(), 'dirty': True})
 
 
-def evidence_path(path):
+def evidence_path(path, *, deletion=False):
     if re.fullmatch(RECIPE + r'/recipe\.yaml', path):
         return 'recipe'
     match = re.fullmatch(RECIPE + r'/results/forge-[a-f0-9]{32}-(?:guidellm|aiperf)/([^/]+)', path)
     if match and match[1] in FILES | {RECEIPT}:
+        return 'result'
+    if deletion and re.fullmatch(
+            RECIPE + r'/results/forge-[a-f0-9]{32}-(?:guidellm|aiperf)/'
+            r'configuration-evidence/(?:recipe|platform|deployment|leaderworkerset|lws-patch)\.yaml', path):
         return 'result'
     raise ValueError('publication contains a path outside the evidence allowlist')
 
@@ -161,11 +165,26 @@ def retain_selected_execution(repo, admission):
             run_path = relative.parent / reference
             if evidence_path(str(run_path)) != 'result' or run_path.name != 'run.yaml':
                 raise ValueError('cannot replace an unsupported benchmark evidence path')
-            if load_unique_yaml((repo / run_path).read_text()).get('evidence_source') != 'forge-kpis':
+            run = load_unique_yaml((repo / run_path).read_text())
+            if run.get('evidence_source') != 'forge-kpis':
                 raise ValueError('cannot replace a non-Forge benchmark run')
             directory = repo / run_path.parent
             for item in directory.iterdir():
                 name = str(item.relative_to(repo))
+                if item.name == 'configuration-evidence' and item.is_dir() and not item.is_symlink():
+                    for snapshot in item.iterdir():
+                        snapshot_name = str(snapshot.relative_to(repo))
+                        if (snapshot.is_symlink() or not snapshot.is_file() or
+                                evidence_path(snapshot_name, deletion=True) != 'result'):
+                            raise ValueError('previous run contains unsupported configuration evidence')
+                        declared = [a for a in run.get('artifacts', [])
+                                    if a.get('path') == str(snapshot.relative_to(directory))]
+                        checksum = 'sha256:' + hashlib.sha256(snapshot.read_bytes()).hexdigest()
+                        if len(declared) != 1 or declared[0].get('checksum') != checksum:
+                            raise ValueError('previous configuration evidence is undeclared or checksum mismatched')
+                        removed.add(snapshot_name)
+                    directories.add(item)
+                    continue
                 if item.is_symlink() or not item.is_file() or evidence_path(name) != 'result':
                     raise ValueError('previous run contains unsupported files; refusing automatic removal')
                 removed.add(name)
@@ -174,7 +193,7 @@ def retain_selected_execution(repo, admission):
     # All replacement paths are checked before removing any previous evidence.
     for name in sorted(removed):
         (repo / name).unlink()
-    for directory in directories:
+    for directory in sorted(directories, key=lambda path: len(path.parts), reverse=True):
         directory.rmdir()
     for path, text in updates.items():
         if path.read_text() != text:
@@ -191,7 +210,7 @@ def collect_changes(repo, removed=()):
         if not entry:
             continue
         status, path = entry[:2].decode(), entry[3:].decode()
-        if status == ' D' and path in removed and evidence_path(path) == 'result':
+        if status == ' D' and path in removed and evidence_path(path, deletion=True) == 'result':
             deletions.append({'path': path})
             continue
         if status not in {' M', '??'}:
@@ -327,7 +346,7 @@ def publish(plan, actor):
         paths.add(item['path'])
         base64.b64decode(item['contents'], validate=True)
     for item in deletions:
-        if set(item) != {'path'} or evidence_path(item['path']) != 'result' or item['path'] in paths:
+        if set(item) != {'path'} or evidence_path(item['path'], deletion=True) != 'result' or item['path'] in paths:
             raise ValueError('invalid evidence deletion path')
         paths.add(item['path'])
     changes = {'additions': files}

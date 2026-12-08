@@ -150,8 +150,18 @@ Any supplied attribution tags must agree with acquired execution values. No
 execution logs/configuration are committed: run-level provenance uses the existing
 parent MLflow URL, while raw KPIs and their existing checksum remain unchanged.
 
-The existing model identity checks are unchanged: new KPI `served_model` labels
-identify the exact served checkpoint, alongside declared base model/quantization.
+KPI `served_model` labels must match the exact recipe `serving.model`, alongside
+the declared base model/quantization. When HF source or quantization validation
+requires checkpoint identity and `serving.model` is an absolute or explicitly
+relative filesystem path, checkpoint identity resolves from the
+tested `model.yaml` declarations only if they identify one unique HF repository.
+Missing or conflicting base/quantization identities fail closed; neither the path
+basename nor an API alias supplies identity. Quantizations without a separate
+`huggingface_id` refer to the declared base repository. The resolved identity must
+match an HF source URI, while runtime mount/path and revision checks still apply
+independently. Import and offline replay use the same resolution rules.
+Existing local-path evidence without an HF source or quantization claim retains
+its exact serving-path and base-model checks.
 Historical base-only labels do not establish a different quantized checkpoint.
 For manifest-bound parent imports, legacy `product_version` is preserved as raw
 descriptive metadata, not compared with an engine version. Forge PR #322 at
@@ -204,7 +214,14 @@ Recipe, model, profile, overrides, pinned manifests, and config inputs must
 match the tested Git snapshot. Only additions to `benchmark_runs` are ignored
 for recipe replay/idempotence. Model comparisons ignore the retired top-level
 `presentation` metadata in historical snapshots; this does not restore a current
-model field. Every other model field must match, including unknown fields.
+model field. Additive unused quantizations are also allowed when the recipe
+serves an HF repository already declared in the tested model: each addition
+must have a new name and an explicit HF repository distinct from the base and
+all existing quantizations. Existing entries must remain unchanged and in order.
+Missing repository identities, local serving paths, duplicate names/identities,
+removals, and edits do not qualify for this exception. This permits catalog
+expansion without rerunning an unchanged deployment or changing its tested SHA.
+Every other model field must match, including unknown fields.
 Other deployment inputs retain exact Git comparisons, and receipt admission
 still requires clean, committed inputs. Updating an existing immutable run with
 different content is rejected. Distinct workloads within one harness artifact are
