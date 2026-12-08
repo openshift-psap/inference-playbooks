@@ -1,5 +1,9 @@
 # Schema changelog
 
+## DSpark speculation
+
+- Recipe v4 accepts `dspark` in `features.speculative_decoding`.
+
 ## Controller-selected RHOAI runtime
 
 - Recipe v4 and platform overrides accept `image_selection: controller`.
