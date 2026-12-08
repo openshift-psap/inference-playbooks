@@ -10,6 +10,7 @@
   }],
   "properties": {
     "image_selection": {"const": "controller"},
+    "gpu_allocation": {"$ref": "recipe.schema.json#/properties/deployment/properties/gpu_allocation"},
     "image_visibility": {"enum": ["public", "private"]},
     "image_env": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$(?![\\s\\S])"},
     "image": {"type": "string", "minLength": 1},

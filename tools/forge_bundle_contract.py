@@ -100,6 +100,14 @@ def read_bundle(repo, config, revision, artifact):
         ['git', '-C', str(repo), 'show', f'{revision}:{PurePosixPath(relative).parent / override_ref}'],
         check=True, capture_output=True, text=True).stdout) if override_ref else {}
     serving = recipe.get('serving', {})
+    if 'gpu_allocation' in metadata:
+        from gpu_topology import declared_allocation
+        declared = declared_allocation(recipe, overrides or {})
+        expected_allocation = {
+            'total_gpus': declared.get('total_gpus') if isinstance(declared, dict) else None,
+            'declared_by': 'platform-override' if 'gpu_allocation' in (overrides or {}) else 'recipe'}
+        if metadata['gpu_allocation'] != expected_allocation or expected_allocation['total_gpus'] is None:
+            raise ValueError('Forge GPU allocation differs from tested declaration')
     private = (binding(serving, overrides or {}) if any(
         key in value for value in (serving, overrides or {})
         for key in ('image_visibility', 'image_env')) else {}).get('image_visibility') == 'private'
@@ -137,6 +145,9 @@ def read_bundle(repo, config, revision, artifact):
     if len(documents) != 1 or documents[0].get('kind') not in SUPPORTED:
         raise ValueError('unsupported Forge bundle resource set')
     source = documents[0]
+    if 'gpu_allocation' in metadata:
+        from gpu_topology import validate_declaration
+        validate_declaration(recipe, overrides or {}, documents)
     if private:
         replace_serving_images(source, public_image(selected_binding), public_image(selected_binding))
     if source.get('apiVersion') != SUPPORTED[source['kind']]:

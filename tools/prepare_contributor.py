@@ -24,6 +24,8 @@ MACOS_RUNNER_MODULES = (
     'normalize_kpis.py', 'recipe_evidence.py', 'run_contributor.py',
     'private_images.py',
     'public_metrics.py',
+    'gpu_topology.py',
+    'forge_gpu_allocation.py', 'gpu_allocation.py',
 )
 
 

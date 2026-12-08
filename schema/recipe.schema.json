@@ -373,6 +373,13 @@
       "required": ["scope"],
       "properties": {
         "scope": {"enum": ["single-node", "multi-node"]},
+        "gpu_allocation": {
+          "type": "object",
+          "description": "Complete configured serving deployment GPU total across all replicas and roles. Omission means unknown, not hardware inventory.",
+          "required": ["total_gpus"],
+          "properties": {"total_gpus": {"type": "integer", "minimum": 1}},
+          "additionalProperties": false
+        },
         "status": {"$ref": "#/$defs/status"},
         "storage": {
           "type": "object",

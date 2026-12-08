@@ -384,7 +384,11 @@ def execution_values(client, parent_id, repo, expected_revision, pr_number, cont
         relative = str(path.relative_to(repo))
         profile = load_unique_yaml(checked_path(repo, recipe['hardware_profile']).read_text())
         workload_context = {'playbooks.forge_revision': bundle['forge_revision'],
-                            'playbooks.workload_selection': json.dumps(config.get('workload'))}
+                             'playbooks.workload_selection': json.dumps(config.get('workload'))}
+        from forge_gpu_allocation import read_allocation
+        allocation = read_allocation(artifact, bundle, recipe, platform, revision)
+        if allocation is not None:
+            workload_context['_gpu_allocation_export'] = allocation
     else:
         path, recipe, platform, deployment, relative, profile = legacy_execution_launch(
             client, parent_id, repo, expected_revision, config, document)
@@ -638,10 +642,12 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
         values = {**tags(parent), **tags(child)}
         manifest_bound = False
         verified_private = False
+        allocation_export = None
         # Current executions have recorded launch evidence. Even complete tags
         # must agree with it; tags cannot bypass the versioned bundle contract.
         if current_parent:
             recorded = execution_values(client, parent_id, repo, expected_revision, pr_number, context)
+            allocation_export = recorded.pop('_gpu_allocation_export', None)
             # Only execution_values' checked v3 bundle can establish this state;
             # user-controlled attribution tags never participate in authorization.
             verified_private = recorded.get('playbooks.image_visibility') == 'private'
@@ -710,9 +716,17 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
             if expectation_snapshot is not None:
                 run['workload']['expectations'] = expectation_snapshot
                 run['artifacts'].append({'type': 'profile-snapshot', **expectation_snapshot['profile_source']})
+            if allocation_export is not None:
+                run['gpu_allocation'] = {
+                    'total_gpus': allocation_export['total_gpus'], 'scope': 'deployment',
+                    'source': {'artifact': 'allocation.json', 'pointer': '/deployment/total_gpus'}}
+                run['artifacts'].append({'type': 'other', 'path': 'allocation.json',
+                                         'checksum': allocation_export['checksum']})
             directory = checked_path(repo, str(path.parent.relative_to(repo) / 'results' / result['run_id']))
             files = {'result.json': json.dumps(result, indent=2, allow_nan=False) + '\n',
                      'run.yaml': yaml.safe_dump(run, sort_keys=False), 'kpis.json': raw.decode()}
+            if allocation_export is not None:
+                files['allocation.json'] = allocation_export['raw']
             if require_parent and (directory / 'run.yaml').is_file():
                 # A newer duplicate report must not change immutable comment provenance.
                 existing_text = (directory / 'run.yaml').read_text()

@@ -1278,3 +1278,28 @@ code {
   .nav__link { font-size: 12px; }
   .nav__links { gap: 8px; }
 }
+/* Run browsing facets: independent from configuration and Pareto controls. */
+.comparison-browse-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  min-width: 0;
+  margin: 12px 0;
+}
+.comparison-browse-filters > div { min-width: 0; }
+.comparison-browse-filters label { display: block; }
+.comparison-page .comparison-browse-filters select { width: 100%; min-width: 0; max-width: 100%; margin-inline: 0; }
+.comparison-browse-filters button { align-self: end; }
+.pareto-panel { margin-block: 1.5rem; padding: 1rem; border: 1px solid #bbb; border-radius: .5rem; }
+.pareto-controls, .pareto-point-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: 1rem; }
+.pareto-graph { display: block; width: 100%; max-width: 900px; height: auto; background: white; color: #222; }
+.pareto-graph text { fill: #222; font-size: 13px; }
+.pareto-graph[data-layout="narrow"] text { font-size: 18px; }
+.pareto-graph .pareto-tie-count { font-weight: bold; paint-order: stroke; stroke: white; stroke-width: 3px; }
+.pareto-point-controls button[aria-pressed="true"] { outline: 3px solid #0066cc; outline-offset: 2px; font-weight: bold; }
+.pareto-graph [aria-pressed="true"] { stroke: #111; stroke-width: 4px; }
+.pareto-graph [role="button"] { cursor: pointer; }
+.pareto-graph [role="button"]:focus { outline: 3px solid #111; outline-offset: 4px; }
+.pareto-inspection { overflow-wrap: anywhere; }
+.pareto-inspection code { display: block; white-space: pre-wrap; }
+.pareto-exclusions { overflow-wrap: anywhere; }
