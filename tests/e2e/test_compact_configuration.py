@@ -16,6 +16,13 @@ def test_configuration_geometry(page, served, model, count, width, height):
     payload['models'] = [item for item in payload['models'] if item['id'] in model_ids]
     payload['entries'] = [entry for entry in payload['entries'] if entry['model_id'] in model_ids]
     assert len(payload['models']) == 5
+    # Keep the single- and multi-option geometry cases stable when a model
+    # gains recipes or platforms. Other tests exercise the full catalog.
+    model_entries = [entry for entry in payload['entries'] if entry['model_id'] == model]
+    assert len(model_entries) >= count
+    payload['entries'] = [
+        entry for entry in payload['entries'] if entry['model_id'] != model
+    ] + model_entries[:count]
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.set_viewport_size({'width': width, 'height': height})
     page.goto(f'{served[0]}?model={model}')
