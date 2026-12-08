@@ -126,5 +126,5 @@ deployment:
 
 notes: guides/notes.yaml
 benchmark_runs:
-- results/forge-ec1618e0f96e4719a2af4e9b23341ebe-guidellm/run.yaml
-- results/forge-ec1618e0f96e4719a2af4e9b23341ebe-aiperf/run.yaml
+- results/forge-fd6958e3f94e4cd580cee4ba01a6320e-guidellm/run.yaml
+- results/forge-fd6958e3f94e4cd580cee4ba01a6320e-aiperf/run.yaml
