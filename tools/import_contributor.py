@@ -90,6 +90,11 @@ def replay_run(repo: Path, path: Path, run: dict):
     """Called by ordinary local/pre-commit/CI validation without network or GPU access."""
     request = json_load((path.parent / 'request.json').read_bytes())
     files = {name: (path.parent / name).read_bytes() for name in ('kpis.json', 'runtime.json', 'result.json')}
+    if run.get('gpu_allocation'):
+        from gpu_allocation import validate_gpu_allocation
+        validate_gpu_allocation(path.parent, run)
+        files['allocation.json'] = (path.parent / 'allocation.json').read_bytes()
+        validate_allocation_export(files)
     for name in request['inputs']:
         files['inputs/' + name] = subprocess.run([
             'git', '-C', str(repo), 'show', f'{request["tested_revision"]}:{name}'],
@@ -142,6 +147,17 @@ def replay_run(repo: Path, path: Path, run: dict):
     if not native or (observed_native and observed_native != expected_native):
         raise ValueError('native export provenance differs from runtime inventory')
     return result
+
+
+def validate_allocation_export(files):
+    """Contributor export must replay from the retained tested runtime."""
+    if 'allocation.json' not in files:
+        return None
+    from gpu_topology import runtime_allocation
+    expected = runtime_allocation(json_load(files['runtime.json']))
+    if expected is None or json_load(files['allocation.json']) != expected:
+        raise ValueError('GPU allocation export differs from tested runtime')
+    return expected['deployment']['total_gpus']
 
 
 def native_export_inventory(runtime):
@@ -261,7 +277,15 @@ def plan_import(repo: Path, bundle: Path, digest: str, *, s3_prefix=None) -> Imp
                            'qualification': 'Contributor-controlled execution; not independent validation.'},
            'contributor': {'bundle_checksum': digest, **{
                name.replace('.json', '_checksum'): checksum(output[name])
-               for name in ('request.json', 'runtime.json', 'kpis.json')}}, 'artifacts': artifacts}
+                for name in ('request.json', 'runtime.json', 'kpis.json')}}, 'artifacts': artifacts}
+    total_gpus = validate_allocation_export(files)
+    if total_gpus is not None:
+        output['allocation.json'] = files['allocation.json']
+        run['artifacts'].append({'type': 'other', 'path': 'allocation.json',
+                                 'checksum': checksum(output['allocation.json'])})
+        run['gpu_allocation'] = {
+            'total_gpus': total_gpus, 'scope': 'deployment',
+            'source': {'artifact': 'allocation.json', 'pointer': '/deployment/total_gpus'}}
     if image_digest is None:
         from private_images import QUALIFICATION
         run['environment'].pop('image_digest')

@@ -733,6 +733,7 @@ def main() -> int:
         errors.extend(validate_recipe_layout(repo, path, recipe, runs_by_path))
         errors.extend(validate_recipe_notes(repo, path, recipe, schemas["recipe-notes"], registry))
         previous_images = None if arguments.current else baseline_images(repo, path, arguments.base or "HEAD")
+        check_allocation = 'gpu_allocation' in recipe.get('deployment', {})
         for platform in recipe["platforms"]:
             if platform.get("blocked"):
                 continue
@@ -744,6 +745,7 @@ def main() -> int:
                 override_errors = validate_document(override_path, overrides, schemas["platform-overrides"], registry)
                 if override_errors:
                     continue
+                check_allocation |= 'gpu_allocation' in overrides
                 resolution = resolve_engine(recipe["serving"], overrides, platform, engine_index)
                 require_metadata = previous_images is not None and previous_images.get((platform["stack"], platform["version"])) != resolution["image"]
                 engine_violations = engine_errors(recipe["serving"], overrides, platform, engine_index, require_metadata)
@@ -753,6 +755,13 @@ def main() -> int:
                     print(f"Warning: {message}; legacy engine remains unknown", file=sys.stderr)
             except (OSError, ValueError, yaml.YAMLError) as error:
                 errors.append(f"{path}: cannot resolve engine: {error}")
+        if check_allocation:
+            from render import render_recipe
+            try:
+                _, allocation_errors = render_recipe(repo, path, dry_run=True)
+                errors.extend(allocation_errors)
+            except (OSError, ValueError, yaml.YAMLError) as error:
+                errors.append(f'{path}: cannot validate final GPU allocation: {error}')
         if flag_constraints is not None:
             model_data = models_by_id.get(recipe.get("model_id", ""), {})
             platforms = recipe.get("platforms", [])
