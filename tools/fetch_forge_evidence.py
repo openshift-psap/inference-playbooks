@@ -20,7 +20,7 @@ import yaml
 
 from normalize_kpis import normalize
 from forge_model_identity import validate_model_identity
-from forge_serving_contract import model_mount_matches, validate_launch
+from forge_serving_contract import cached_model_uri, hf_model_reference, model_mount_matches, validate_launch
 from recipe_evidence import load_unique_yaml
 
 
@@ -245,7 +245,7 @@ def serving_arguments(container):
     return model, revisions[0] if revisions else None
 
 
-def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
+def distributed_serving_values(manifest, pods, checkpoint, *, private=False, captured_service=None):
     """Use the producer's scoped pod capture, not sidecar/init images or aliases."""
     kind, spec = manifest['kind'], manifest['spec']
     if kind == 'Deployment':
@@ -270,10 +270,17 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
         servers.append(selected[0])
 
     uri = spec.get('model', {}).get('uri', '') if kind == 'LLMInferenceService' else ''
+    hf_revision, storage_uri = None, uri
     if kind == 'LLMInferenceService':
         # PVC contents are not inspected or independently attributed. The recipe
         # and ordinary run model labels supply identity (checked by PR54).
-        if not uri.startswith('pvc://') and uri != 'hf://' + checkpoint:
+        if uri.startswith('hf://'):
+            hf_checkpoint, hf_revision = hf_model_reference(uri)
+            if hf_checkpoint != checkpoint:
+                raise ValueError('LLMInferenceService HF checkpoint disagrees with recipe')
+            if captured_service is not None:
+                storage_uri = cached_model_uri(manifest, captured_service)
+        elif not uri.startswith('pvc://'):
             raise ValueError('unsupported LLMInferenceService model URI or checkpoint')
 
     if pods.get('kind') not in ('List', 'PodList') or not isinstance(pods.get('items'), list):
@@ -298,8 +305,12 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             # invocation is a serving container for LLMInferenceService.
             if kind == 'LLMInferenceService' and model is None:
                 continue
-            if kind == 'LLMInferenceService' and not model_mount_matches(pod, container, uri, model):
+            if kind == 'LLMInferenceService' and not model_mount_matches(pod, container, storage_uri, model):
                 raise ValueError('runtime model path disagrees with declared model storage')
+            if hf_revision is not None:
+                if ((revision is not None and revision != hf_revision) or
+                        (storage_uri == uri and revision != hf_revision)):
+                    raise ValueError('runtime model revision disagrees with declared HF URI')
             for i in matches:
                 declared_model, declared_revision = serving_arguments(servers[i])
                 if declared_model is not None and model != declared_model:
@@ -314,7 +325,7 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             digests.add(observed_digest(status[0], private))
             # A model-less LWS worker participates in the leader's model load.
             if model is not None or revision is not None:
-                revisions.add(revision or 'main')
+                revisions.add(hf_revision or revision or 'main')
             observed.update(matches)
             matched = True
         serving_pods += matched
@@ -458,7 +469,17 @@ def execution_runtime_values(client, parent_id, recipe, platform, deployment, re
             raise ValueError('execution serving state capture is missing or ambiguous')
         basename = 'leaderworkerset' if kind == 'LeaderWorkerSet' else 'llminferenceservice'
         pods = document(captures[0] + '/artifacts/' + basename + '.pods.yaml')
-        model_revision, image_digest = distributed_serving_values(deployment, pods, recipe['serving']['model'], private=private)
+        captured_service = None
+        if (kind == 'LLMInferenceService' and
+                deployment['spec'].get('model', {}).get('uri', '').startswith('hf://') and
+                any(container.get('name') == 'main' and
+                    (serving_arguments(container)[0] or '').startswith('/')
+                    for pod in pods.get('items', [])
+                    for container in pod.get('spec', {}).get('containers', []))):
+            captured_service = document(captures[0] + '/artifacts/llminferenceservice.yaml')
+        model_revision, image_digest = distributed_serving_values(
+            deployment, pods, recipe['serving']['model'], private=private,
+            captured_service=captured_service)
         values = {'recipe_path': relative, 'tested_revision': revision, 'pr_number': str(pr_number),
                   'hardware_profile': recipe['hardware_profile'], 'hardware_profile_revision': str(profile['profile_revision']),
                   'platform_stack': platform['stack'], 'platform_version': platform['version'],

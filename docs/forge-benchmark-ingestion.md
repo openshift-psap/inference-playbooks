@@ -120,7 +120,21 @@ LWS runtime model arguments must agree with the tested launch. LLMInferenceServi
 controller-generated local paths must resolve to its declared PVC/mount/subpath,
 not a hardcoded `/mnt/models` exception.
 
-Declared revisions come from serving arguments or `VLLM_ADDITIONAL_ARGS`;
+LLMInferenceService HF URIs may include a declared revision
+(`hf://owner/model:revision`). Native HF serving must use the same checkpoint
+and an explicit matching runtime revision when the URI pins one. For
+LocalModelCache serving, intake also reads the selected execution's
+`capture_llmisvc_state/artifacts/llminferenceservice.yaml`: its service identity,
+model URI, cache label, and exact source-URI/PVC annotations must agree with the
+tested launch. The serving pod's PVC and subpath must match KServe's
+`models/<first-16-hex-of-SHA256(source-URI)>` storage key and the actual model
+mount. The run retains the URI revision; conflicting runtime revision arguments
+are rejected. This binds the captured configuration, not an independent
+inspection of cached weights. Missing cache proof cannot authorize an arbitrary
+local model path. Storage-initializer downloads without LocalModelCache proof
+remain unsupported for HF-to-local-path intake.
+
+Other declared revisions come from serving arguments or `VLLM_ADDITIONAL_ARGS`;
 omission uses the accepted `main` default. Model-less LWS workers share the
 leader's model load. LLMInferenceService supports HF and PVC model URIs; PVC
 contents, cache preparation, and weight revisions are not independently checked.
