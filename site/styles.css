@@ -1286,7 +1286,20 @@ code {
   margin: 0 0 4px;
 }
 .evidence-attribution .evidence-attribution__sources {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   margin: 6px 0 0;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.evidence-attribution__sources > * {
+  flex-shrink: 0;
+}
+.evidence-attribution__separator {
+  color: #3C3F42;
+  font-size: 16px;
+  font-weight: 700;
 }
 .evidence-detail {
   margin: 16px 0 0;
