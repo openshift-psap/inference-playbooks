@@ -19,7 +19,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, HTTPSHand
 import yaml
 
 from normalize_kpis import normalize
-from forge_model_identity import compatible_model_declarations, validate_model_identity
+from forge_model_identity import checkpoint_identity, compatible_model_declarations, validate_model_identity
 from forge_serving_contract import cached_model_uri, hf_model_reference, model_mount_matches, validate_launch
 from recipe_evidence import load_unique_yaml
 
@@ -403,8 +403,15 @@ def execution_values(client, parent_id, repo, expected_revision, pr_number, cont
     else:
         path, recipe, platform, deployment, relative, profile = legacy_execution_launch(
             client, parent_id, repo, expected_revision, config, document)
+    checkpoint = recipe['serving']['model']
+    if (deployment['kind'] == 'LLMInferenceService' and
+            deployment['spec'].get('model', {}).get('uri', '').startswith('hf://')):
+        model = load_unique_yaml((path.parent.parent.parent / 'model.yaml').read_text())
+        checkpoint = checkpoint_identity(recipe, model)
     return {**execution_runtime_values(client, parent_id, recipe, platform, deployment, relative,
-                                      profile, revision, pr_number, artifact, document, private=private), **workload_context}
+                                      profile, revision, pr_number, artifact, document,
+                                      checkpoint=checkpoint,
+                                      private=private), **workload_context}
 
 
 def legacy_execution_launch(client, parent_id, repo, expected_revision, config, document):
@@ -449,12 +456,12 @@ def legacy_execution_launch(client, parent_id, repo, expected_revision, config, 
 
 
 def execution_runtime_values(client, parent_id, recipe, platform, deployment, relative,
-                             profile, revision, pr_number, artifact, document, *, private=False):
+                             profile, revision, pr_number, artifact, document, *, checkpoint, private=False):
     kind = deployment['kind']
     log = artifact('01__test/run.log')
     if private and kind == 'Deployment':
         pods = document('01__test/001__inference_playbooks_test_dir/artifacts/deployment.pods.yaml')
-        model_revision, _ = distributed_serving_values(deployment, pods, recipe['serving']['model'], private=True)
+        model_revision, _ = distributed_serving_values(deployment, pods, checkpoint, private=True)
         values = {'recipe_path': relative, 'tested_revision': revision, 'pr_number': str(pr_number),
                   'hardware_profile': recipe['hardware_profile'], 'hardware_profile_revision': str(profile['profile_revision']),
                   'platform_stack': platform['stack'], 'platform_version': platform['version'],
@@ -478,7 +485,7 @@ def execution_runtime_values(client, parent_id, recipe, platform, deployment, re
                     for container in pod.get('spec', {}).get('containers', []))):
             captured_service = document(captures[0] + '/artifacts/llminferenceservice.yaml')
         model_revision, image_digest = distributed_serving_values(
-            deployment, pods, recipe['serving']['model'], private=private,
+            deployment, pods, checkpoint, private=private,
             captured_service=captured_service)
         values = {'recipe_path': relative, 'tested_revision': revision, 'pr_number': str(pr_number),
                   'hardware_profile': recipe['hardware_profile'], 'hardware_profile_revision': str(profile['profile_revision']),
