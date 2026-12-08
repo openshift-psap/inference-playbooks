@@ -27,9 +27,9 @@ scheduling, or FlashInfer autotune overrides. FP16 Mamba state, FlashInfer
 Mamba, stochastic rounding, expert parallelism, and MTP are intentional source
 settings that still require testing together on RC2.
 
-The recipe owner identifies RC2 as based on upstream vLLM 0.31.0. The engine
-source links that public release; it is not an independent inspection of the
-private runtime or a claim about downstream patch versions. The model card's
+The recipe owner identifies RC2 as based on upstream vLLM 0.31.0. The installed
+RHOAI controller selects the runtime; the recipe does not pin an image or declare
+an image-bound engine version. The model card's
 Git-based installation is unpinned, so its example alone does not establish
 compatibility with this runtime.
 
@@ -81,9 +81,10 @@ the serving replica count. Keep the checkpoint revision in subsequent evidence.
   jobs. The serving container does not reference an HF-token Secret.
 - CPU and host-memory requests are initial sizing choices, not measurements.
   Verify capacity and loading-memory peaks before benchmarking.
-- Follow the repository's [private-image workflow](../../../../../docs/private-images.md).
-  `RHOAI_36_RC_IMAGE` is resolved only at execution. The committed manifest's
-  `private.invalid` image is deliberately non-deployable; do not apply it directly.
+- The generated LLMInferenceService omits the container image. RHOAI selects its
+  installed runtime, so deployment requires no image tag, digest, environment
+  binding, or private-image vault. Engine compatibility remains unknown until
+  the actual runtime is identified.
 
 Validate startup, ordinary chat, reasoning, tool calls, and MTP before collecting
 GuideLLM results. Record the observed engine version and checkpoint provenance;

@@ -1,7 +1,4 @@
-# Public output must retain the private-image placeholder.
-- op: add
-  path: /spec/template/containers/0/image
-  value: private.invalid/runtime:RHOAI_36_RC_IMAGE
+# Omit the image so the installed RHOAI controller selects its runtime.
 # Match the pre-populated LocalModelCache by its exact source URI.
 - op: replace
   path: /spec/model/uri

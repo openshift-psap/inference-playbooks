@@ -10,9 +10,13 @@
   ],
   "$defs": {
     "image_binding": {
-      "if": {"properties": {"image_visibility": {"const": "private"}}, "required": ["image_visibility"]},
-      "then": {"required": ["image_env"], "properties": {"image": false}},
-      "else": {"required": ["image"], "properties": {"image_env": false}}
+      "if": {"required": ["image_selection"], "properties": {"image_selection": {"const": "controller"}}},
+      "then": {"properties": {"image": false, "image_env": false, "image_visibility": false, "engine": false, "image_usage": false}},
+      "else": {
+        "if": {"properties": {"image_visibility": {"const": "private"}}, "required": ["image_visibility"]},
+        "then": {"required": ["image_env"], "properties": {"image": false}},
+        "else": {"required": ["image"], "properties": {"image_env": false}}
+      }
     },
     "status": {
       "type": "object",
@@ -146,6 +150,7 @@
       "required": ["model", "parallelism", "args"],
       "allOf": [{"$ref": "#/$defs/image_binding"}],
       "properties": {
+        "image_selection": {"const": "controller"},
         "image_visibility": {"enum": ["public", "private"]},
         "image_env": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$(?![\\s\\S])"},
         "image": {

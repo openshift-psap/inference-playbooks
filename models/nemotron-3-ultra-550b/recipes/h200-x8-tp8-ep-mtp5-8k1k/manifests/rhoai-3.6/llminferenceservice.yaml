@@ -24,7 +24,6 @@ spec:
           --trust-remote-code
       - name: HOME
         value: /tmp
-      image: private.invalid/runtime:RHOAI_36_RC_IMAGE
       name: main
       resources:
         limits:

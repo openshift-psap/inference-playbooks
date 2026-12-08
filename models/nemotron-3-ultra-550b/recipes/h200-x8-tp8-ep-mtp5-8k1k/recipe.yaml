@@ -17,16 +17,7 @@ features:
   speculative_decoding: mtp
   prefix_caching: true
 serving:
-  image_visibility: private
-  image_env: RHOAI_36_RC_IMAGE
-  image_usage:
-    kind: custom
-    note: RHOAI 3.6 GA RC2 candidate runtime; execution supplies the private binding.
-  engine:
-    name: vllm
-    version: 0.31.0
-    image_env: RHOAI_36_RC_IMAGE
-    source: https://github.com/vllm-project/vllm/releases/tag/v0.31.0
+  image_selection: controller
   model: RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block
   parallelism: {mode: tp, tp: 8}
   config_overrides: true

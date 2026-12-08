@@ -425,6 +425,31 @@ class RenderRecipeIntegrationTests(unittest.TestCase):
         self.assertFalse(errors, errors)
         self.assertIn("kind: Deployment", rendered)
 
+    def test_controller_selected_rhoai_omits_image(self):
+        from render import render_recipe
+        recipe = make_recipe(stack="rhoai", version="3.5", tp=8)
+        recipe["serving"].pop("image")
+        recipe["serving"]["image_selection"] = "controller"
+        path = self._write_recipe(recipe)
+        rendered, errors = render_recipe(self.tmpdir, path, dry_run=True)
+        self.assertFalse(errors, errors)
+        manifest = yaml.safe_load(rendered)
+        self.assertNotIn("image", manifest["spec"]["template"]["containers"][0])
+        # Final output must not silently reintroduce an explicit image.
+        template = self.tmpdir / "templates/rhoai/llmisvc.yaml.j2"
+        template.write_text(template.read_text().replace(
+            "- name: main", "- name: main\n        image: registry.example.org/runtime:override"))
+        _, errors = render_recipe(self.tmpdir, path, dry_run=True)
+        self.assertTrue(any("must omit image" in error for error in errors), errors)
+
+    def test_controller_selection_rejects_standalone_runtime(self):
+        from render import render_recipe
+        recipe = make_recipe()
+        recipe["serving"].pop("image")
+        recipe["serving"]["image_selection"] = "controller"
+        _, errors = render_recipe(self.tmpdir, self._write_recipe(recipe), dry_run=True)
+        self.assertTrue(any("requires RHOAI" in error for error in errors), errors)
+
     def test_render_writes_manifest(self):
         from render import render_recipe
         recipe = make_recipe(tp=1)
