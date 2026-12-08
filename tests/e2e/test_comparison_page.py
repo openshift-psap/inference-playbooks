@@ -315,7 +315,7 @@ def test_inventory_pagination_retains_selection_and_collapse(page, served):
     expect(inventory.locator(".comparison-run")).to_have_count(23)
     page.get_by_label("Workload / harness", exact=True).select_option("ineligible")
     expect(inventory.get_by_role("status")).to_contain_text("Page 1 of 1")
-    expect(page.get_by_text("No runs match this workload filter.")).to_be_visible()
+    expect(page.get_by_text("No runs match these filters.", exact=False)).to_be_visible()
     expect(page.get_by_role("button", name="Remove page-run-00", exact=True)).to_be_visible()
 
 
