@@ -200,7 +200,7 @@ def test_zero_missing_invalid_and_untrusted_text(page, served):
     expect(page.locator('.comparison-chart[data-metric-id="ttft_ms_p95"]')).to_contain_text("invalid-metric")
     page.get_by_label("Graph 3 metric").select_option("tpot_ms_p50")
     expect(page.locator('.comparison-chart[data-metric-id="tpot_ms_p50"]')).to_contain_text("Not recorded")
-    expect(page.locator(".comparison-legend")).to_contain_text("smoke")
+    expect(page.locator(".comparison-legend").first).to_contain_text("smoke")
     expect(page.locator("img[src=x]")).to_have_count(0)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), page.evaluate(
@@ -264,7 +264,7 @@ def test_harness_sections_have_independent_graphs_metadata_and_collapse_state(pa
     aiperf = page.locator('details[data-harness="aiperf"]')
     for section, run in zip((guide, aiperf), selected):
         expect(section.locator(".comparison-graph")).to_have_count(3)
-        assert set(section.locator("circle").evaluate_all("els => els.map(el => el.dataset.runId)")) == {run["id"]}
+        assert set(section.locator(".comparison-graph circle").evaluate_all("els => els.map(el => el.dataset.runId)")) == {run["id"]}
         expect(section.locator(".comparison-inspector").first).to_contain_text(run["id"])
     expect(page.get_by_text("Graphs unavailable:", exact=False)).to_have_count(0)
     guide.get_by_label("Graph 1 metric").select_option("rps")

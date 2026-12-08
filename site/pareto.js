@@ -1,19 +1,22 @@
-/* Strict matched observations only. Derived values never modify recorded metrics. */
+/* Approved-identity observed sweeps only. Derived values never modify recorded metrics. */
 (function (root) {
   'use strict';
   const comparison = typeof module !== 'undefined' && module.exports ? require('./comparison.js') : root.Comparison;
   const percentiles = ['p50', 'p95', 'p99'];
   const definition = {id: 'output_tok_s_per_gpu', label: 'Output throughput per GPU',
     unit: 'tokens/s/GPU', statistic: 'derived from recorded output throughput'};
-  function project(runs, load, percentile = 'p95') {
-    const matched = comparison.selectLoad(runs, load);
-    const coverage = Object.fromEntries(percentiles.map(p => [p, matched.rows.filter(({point}) => {
+  function project(runs, percentile = 'p95') {
+    const evaluation = comparison.evaluateParetoSelection(runs);
+    const observed = {excluded: evaluation.reasons, rows: evaluation.eligible
+      ? runs.flatMap(run => [...run.points].sort((a, b) => a.load.concurrency - b.load.concurrency)
+        .map(point => ({run, point}))) : []};
+    const coverage = Object.fromEntries(percentiles.map(p => [p, observed.rows.filter(({point}) => {
       const metric = comparison.metricValue(point, `itl_ms_${p}`);
       return metric.value !== null && metric.value >= 0;
     }).length]));
     if (!percentiles.includes(percentile))
-      return {points: [], excluded: ['unsupported-percentile'], coverage, total: matched.rows.length};
-    const points = matched.rows.map(({run, point}) => {
+      return {points: [], excluded: ['unsupported-percentile'], coverage, total: observed.rows.length};
+    const points = observed.rows.map(({run, point}) => {
       const output = comparison.metricValue(point, 'output_tok_s');
       const latency = comparison.metricValue(point, `itl_ms_${percentile}`);
       const allocation = run.tested?.gpu_allocation;
@@ -37,7 +40,7 @@
           && (other.throughput > point.throughput || other.latency.value < point.latency.value)))
         point.status = 'dominated';
     }
-    return {points, excluded: matched.excluded, coverage, total: matched.rows.length};
+    return {points, excluded: observed.excluded, coverage, total: observed.rows.length};
   }
   const api = {project, percentiles, definition};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
