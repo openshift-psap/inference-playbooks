@@ -1234,8 +1234,8 @@ code {
   margin-top: 2px;
 }
 .harness-section {
-  margin: 0 0 32px;
-  padding: 20px;
+  margin: 0 0 20px;
+  padding: 16px;
   background: #fff;
   border: 1px solid #E0E0E0;
   border-radius: 10px;
@@ -1246,15 +1246,15 @@ code {
 .harness-header {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 10px;
   flex-wrap: wrap;
-  margin: 0 0 16px;
-  padding: 0 0 12px;
+  margin: 0 0 10px;
+  padding: 0 0 8px;
   border-bottom: 2px solid #E0E0E0;
 }
 .harness-header h2 {
   font-family: 'Red Hat Display', sans-serif;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   color: #151515;
   margin: 0;
@@ -1269,6 +1269,24 @@ code {
   padding: 2px 6px;
   border-radius: 3px;
   font-size: 12px;
+}
+.companion-notice {
+  max-width: none;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.evidence-attribution {
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.evidence-attribution p {
+  margin: 0 0 4px;
+}
+.evidence-attribution .evidence-attribution__sources {
+  margin: 6px 0 0;
 }
 .evidence-detail {
   margin: 16px 0 0;

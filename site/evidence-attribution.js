@@ -23,14 +23,16 @@ function renderRunAttribution(item, entry, {node, sourceLink, testedPlatform}) {
     const prefix = entry && attribution?.engine_relation === 'earlier-engine' ? 'Measured on earlier engine' : 'Recorded engine';
     block.append(node('p', `${prefix}: vLLM ${testedEngine}${entry ? `; selected engine: ${entry.engine?.version || 'unknown'}` : ''}.`));
   }
-  block.append(sourceLink(attribution?.run_source || item.source, 'Run source'), node('span', ' · '),
+  const sources = node('p', null, 'evidence-attribution__sources');
+  sources.append(sourceLink(attribution?.run_source || item.source, 'Run source'), node('span', ' · '),
     sourceLink(attribution?.result_source || item.result_source, 'Result source'));
-  if (attribution?.tested_revision_source) block.append(node('span', ' · '), sourceLink(attribution.tested_revision_source, 'Tested recipe revision'));
+  if (attribution?.tested_revision_source) sources.append(node('span', ' · '), sourceLink(attribution.tested_revision_source, 'Tested recipe revision'));
+  block.append(sources);
   if (entry && attribution?.origin_entry_id) {
     const link = node('a', 'Browse originating platform (current configuration)');
     const query = new URLSearchParams({model: entry.model_id, entry: attribution.origin_entry_id});
     link.href = `?${query}`;
-    block.append(link);
+    sources.append(node('span', ' · '), link);
   }
   return block;
 }
