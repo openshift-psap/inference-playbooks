@@ -5,7 +5,7 @@ metadata:
 spec:
   model:
     name: RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block
-    uri: pvc://nemotron-ultra-fp8-block
+    uri: hf://RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block:75b691c14f99b51a8018e62ffff43b2c36a4582e
   parallelism:
     tensor: 8
   replicas: 1
@@ -14,11 +14,6 @@ spec:
   template:
     containers:
     - env:
-      - name: HF_TOKEN
-        valueFrom:
-          secretKeyRef:
-            key: HF_TOKEN
-            name: hf-token
       - name: VLLM_ADDITIONAL_ARGS
         value: --enable-expert-parallel --max-model-len 262144 --gpu-memory-utilization
           0.90 --max-num-batched-tokens 32768 --enable-chunked-prefill --enable-prefix-caching

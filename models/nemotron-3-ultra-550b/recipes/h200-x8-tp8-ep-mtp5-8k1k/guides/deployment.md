@@ -33,17 +33,52 @@ private runtime or a claim about downstream patch versions. The model card's
 Git-based installation is unpinned, so its example alone does not establish
 compatibility with this runtime.
 
-## Preparation and execution
+## Prepare the LocalModelCache
+
+Enable KServe LocalModelCache and configure a LocalModelNodeGroup covering the
+eligible H200 nodes. The cache source URI must exactly match `/spec/model/uri`
+in the [RHOAI overlay](../config/controller.yaml), including the revision.
+
+Create this cluster-scoped cache separately from the serving recipe, replacing
+`workers` with the target LocalModelNodeGroup name:
+
+```yaml
+apiVersion: serving.kserve.io/v1alpha1
+kind: LocalModelCache
+metadata:
+  name: nemotron-ultra-fp8-block-75b691c1
+spec:
+  sourceModelUri: hf://RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block:75b691c14f99b51a8018e62ffff43b2c36a4582e
+  modelSize: 600Gi
+  nodeGroups:
+    - workers
+```
+
+The pinned repository contains approximately 525 GiB of files. The example
+reserves 600 GiB per node; allow additional filesystem headroom and space for
+other cached models. Wait for `status.nodeStatus` to report `NodeDownloaded`
+on every intended serving node, with available copies matching the target count:
+
+```sh
+oc get localmodelcache nemotron-ultra-fp8-block-75b691c1 -o yaml
+```
+
+One cached eight-H200 node is sufficient for this single-replica recipe. Caching
+on multiple eligible nodes permits placement on any of them; it does not increase
+the serving replica count. Keep the checkpoint revision in subsequent evidence.
+
+## Execution
 
 - Use a RHOAI 3.6 RC2 cluster with LLMInferenceService support and one available
   eight-H200 node. No inter-node RDMA configuration is needed for this topology.
-- Pre-populate the PVC named in `deployment.storage.pvc` with the checkpoint
-  files at its root. Use revision
-  `75b691c14f99b51a8018e62ffff43b2c36a4582e` for initial reproduction and record
-  the actual downloaded revision in subsequent evidence. This recipe does not
-  create or download the PVC.
-- Provide the `hf-token` Secret with key `HF_TOKEN`, as referenced by the
-  generated template, and the required runtime pull credentials.
+- The controller attaches the cache-backed PVC and model mount. Keep
+  `storageInitializer.enabled: true`; disabling it bypasses artifact attachment.
+  The recipe does not supply a model hostPath or a fixed model PVC name.
+- Without a matching LocalModelCache, change `/spec/model/uri` in the overlay to
+  `pvc://<prepared-pvc>/<model-path>` and regenerate. Pre-populate that PVC in the
+  serving namespace with the same checkpoint revision.
+- Provide runtime pull credentials and any credentials required by cache download
+  jobs. The serving container does not reference an HF-token Secret.
 - CPU and host-memory requests are initial sizing choices, not measurements.
   Verify capacity and loading-memory peaks before benchmarking.
 - Follow the repository's [private-image workflow](../../../../../docs/private-images.md).

@@ -2,10 +2,20 @@
 - op: add
   path: /spec/template/containers/0/image
   value: private.invalid/runtime:RHOAI_36_RC_IMAGE
-# Let the controller prepare the PVC-backed model mount.
+# Match the pre-populated LocalModelCache by its exact source URI.
+- op: replace
+  path: /spec/model/uri
+  value: hf://RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block:75b691c14f99b51a8018e62ffff43b2c36a4582e
+# Keep artifact attachment enabled so the controller mounts the cache-backed PVC.
 - op: replace
   path: /spec/storageInitializer/enabled
   value: true
+# This public checkpoint is pre-cached; serving does not require an HF token.
+- op: test
+  path: /spec/template/containers/0/env/0/name
+  value: HF_TOKEN
+- op: remove
+  path: /spec/template/containers/0/env/0
 - op: add
   path: /spec/template/containers/0/resources/limits/cpu
   value: "32"

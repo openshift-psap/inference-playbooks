@@ -57,9 +57,7 @@ deployment:
   scope: single-node
   storage:
     type: pvc
-    pvc:
-      name: nemotron-ultra-fp8-block
-    why: Pre-populate the PVC root with the FP8-block checkpoint before execution.
+    why: The RHOAI overlay selects a pinned HF URI; a matching LocalModelCache supplies the controller-managed PVC and model mount.
   status:
     state: needs-verification
     note: Untested RHOAI 3.6 RC2 adaptation of the RedHatAI model card; no runtime or benchmark evidence is attached.
