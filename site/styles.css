@@ -787,6 +787,8 @@ code {
 }
 
 .configuration-pane {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   padding: 20px;
   background: #fff;
@@ -803,6 +805,19 @@ code {
   font-size: 16px;
 }
 
+.configuration-pane__body {
+  min-width: 0;
+}
+
+.configuration-pane__body:focus-visible {
+  outline: 2px solid #0066CC;
+  outline-offset: 4px;
+}
+
+.configuration-manifest {
+  min-width: 0;
+}
+
 .configuration-details .rht {
   table-layout: fixed;
 }
@@ -810,6 +825,63 @@ code {
 @media (min-width: 1200px) {
   .configuration-layout {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    height: clamp(34rem, 65dvh, 50rem);
+  }
+
+  .configuration-pane {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .configuration-pane > h2:first-child {
+    flex: none;
+  }
+
+  .configuration-pane__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 6px;
+  }
+
+  .configuration-manifests__body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Multiple manifests scroll as one body; each code block only scrolls sideways. */
+  .configuration-manifests__body .drawer__code {
+    max-height: none;
+    overflow-y: hidden;
+  }
+
+  /* A single manifest grows its YAML viewport instead of leaving empty card space. */
+  .configuration-manifests__body > .configuration-manifest:only-child {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .configuration-manifests__body > .configuration-manifest:only-child > .drawer[open] {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .configuration-manifests__body > .configuration-manifest:only-child > .drawer[open]::details-content {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .configuration-manifests__body > .configuration-manifest:only-child .drawer__code {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
 }
 
@@ -1162,8 +1234,8 @@ code {
   margin-top: 2px;
 }
 .harness-section {
-  margin: 0 0 32px;
-  padding: 20px;
+  margin: 0 0 20px;
+  padding: 16px;
   background: #fff;
   border: 1px solid #E0E0E0;
   border-radius: 10px;
@@ -1174,15 +1246,15 @@ code {
 .harness-header {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 10px;
   flex-wrap: wrap;
-  margin: 0 0 16px;
-  padding: 0 0 12px;
+  margin: 0 0 10px;
+  padding: 0 0 8px;
   border-bottom: 2px solid #E0E0E0;
 }
 .harness-header h2 {
   font-family: 'Red Hat Display', sans-serif;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   color: #151515;
   margin: 0;
@@ -1197,6 +1269,37 @@ code {
   padding: 2px 6px;
   border-radius: 3px;
   font-size: 12px;
+}
+.companion-notice {
+  max-width: none;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.evidence-attribution {
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.evidence-attribution p {
+  margin: 0 0 4px;
+}
+.evidence-attribution .evidence-attribution__sources {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 0 0;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.evidence-attribution__sources > * {
+  flex-shrink: 0;
+}
+.evidence-attribution__separator {
+  color: #3C3F42;
+  font-size: 16px;
+  font-weight: 700;
 }
 .evidence-detail {
   margin: 16px 0 0;
@@ -1216,6 +1319,7 @@ code {
 .evidence-detail[open] > summary {
   border-bottom: 1px solid #E8E8E8;
   border-radius: 6px 6px 0 0;
+  margin-bottom: 12px;
 }
 .evidence-detail > :not(summary) {
   padding: 0 14px;

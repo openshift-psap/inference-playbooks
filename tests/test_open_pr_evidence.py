@@ -1,6 +1,7 @@
 """Open-PR intake, maintainer iterations and atomic publication boundaries."""
 import base64
 import copy
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -241,10 +242,34 @@ def test_receipt_does_not_bypass_selected_execution_comparison(open_intake, mism
     assert not state['mutations']
 
 
-def test_fix_rerun_import_replaces_history_and_rejects_old_run(open_intake):
+def configuration_snapshots(run):
+    document = yaml.safe_load(run.read_text())
+    directory = run.parent / 'configuration-evidence'
+    directory.mkdir()
+    for name in ('recipe.yaml', 'platform.yaml', 'deployment.yaml', 'leaderworkerset.yaml', 'lws-patch.yaml'):
+        snapshot = directory / name
+        snapshot.write_text('{}\n')
+        document.setdefault('artifacts', []).append({
+            'type': 'other', 'path': 'configuration-evidence/' + name,
+            'checksum': 'sha256:' + hashlib.sha256(snapshot.read_bytes()).hexdigest()})
+    run.write_text(yaml.safe_dump(document))
+    return directory
+
+
+@pytest.mark.parametrize('snapshots', [False, True])
+def test_fix_rerun_import_replaces_history_and_rejects_old_run(open_intake, snapshots):
     state, repository, _, path, revision, client, parent, artifacts = open_intake
     _, output = prepare(open_intake)
     repo = output / 'checkout'
+    if snapshots:
+        for run in repo.glob('models/**/results/*/run.yaml'):
+            configuration_snapshots(run)
+        receipt_path = next(repo.glob('models/**/results/*/forge-import.json'))
+        receipt = json.loads(receipt_path.read_text())
+        for entry in receipt['outputs']:
+            entry['files']['run.yaml'] = workflow.git(
+                repo, 'hash-object', entry['run_path']).stdout.decode().strip()
+        receipt_path.write_text(json.dumps(receipt))
     commit_evidence(repo)
     recipe_path = repo / path.relative_to(open_intake[2])
     historical = {p.relative_to(repo): p.read_bytes() for p in recipe_path.parent.glob('results/**/*') if p.is_file()}
@@ -291,6 +316,49 @@ def test_fix_rerun_import_replaces_history_and_rejects_old_run(open_intake):
     repeated, _ = prepare(open_intake, 'rerun-repeated', 124)
     assert repeated['mode'] == 'unchanged'
     assert repeated['files'] == repeated['deletions'] == []
+
+
+@pytest.mark.parametrize('failure', ['undeclared', 'checksum', 'duplicate', 'unknown', 'nested', 'file-link', 'directory-link'])
+def test_configuration_snapshot_replacement_fails_before_deletion(open_intake, failure):
+    _, output = prepare(open_intake)
+    repo = output / 'checkout'
+    run = next(repo.glob('models/**/results/*/run.yaml'))
+    directory = configuration_snapshots(run)
+    snapshot = directory / 'recipe.yaml'
+    document = yaml.safe_load(run.read_text())
+    if failure == 'undeclared':
+        document['artifacts'] = []
+    elif failure == 'checksum':
+        snapshot.write_text('changed\n')
+    elif failure == 'duplicate':
+        document['artifacts'].append(copy.deepcopy(document['artifacts'][-1]))
+    elif failure == 'unknown':
+        (directory / 'notes.txt').write_text('user work')
+    elif failure == 'nested':
+        (directory / 'nested').mkdir()
+    elif failure == 'file-link':
+        snapshot.unlink()
+        snapshot.symlink_to('../run.yaml')
+    else:
+        directory.rename(run.parent / 'original-snapshots')
+        directory.symlink_to('original-snapshots', target_is_directory=True)
+    run.write_text(yaml.safe_dump(document))
+    recipe_path = next(repo.glob('models/**/recipe.yaml'))
+    recipe = yaml.safe_load(recipe_path.read_text())
+    keep = next(ref for ref in recipe['benchmark_runs'] if ref != str(run.relative_to(recipe_path.parent)))
+    admission = {'receipt': {'outputs': [{'recipe_path': str(recipe_path.relative_to(repo)),
+                                         'run_path': str(recipe_path.parent.relative_to(repo) / keep)}]}}
+    before = {p: p.read_bytes() for p in recipe_path.parent.rglob('*') if p.is_file()}
+    with pytest.raises(ValueError):
+        workflow.retain_selected_execution(repo, admission)
+    assert before == {p: p.read_bytes() for p in recipe_path.parent.rglob('*') if p.is_file()}
+
+
+def test_configuration_snapshot_allowlist_is_deletion_only():
+    path = 'models/test/recipes/test/results/forge-' + 'd' * 32 + '-aiperf/configuration-evidence/recipe.yaml'
+    assert workflow.evidence_path(path, deletion=True) == 'result'
+    with pytest.raises(ValueError, match='allowlist'):
+        workflow.evidence_path(path)
 
 
 def test_replacement_patch_removes_old_harness_and_reimports_as_noop(open_intake):

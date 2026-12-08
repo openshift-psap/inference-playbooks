@@ -48,6 +48,7 @@ TEMPLATE_MAP: dict[tuple[str, str], str] = {
     ("vllm", "pp"): "vllm/lws.yaml.j2",
     ("vllm", "tp+pp"): "vllm/lws.yaml.j2",
     ("rhoai", "tp"): "rhoai/llmisvc.yaml.j2",
+    ("rhoai", "dp"): "rhoai/llmisvc.yaml.j2",
     ("rhoai", "pp"): "rhoai/llmisvc-pp.yaml.j2",
     ("rhoai", "tp+pp"): "rhoai/llmisvc-pp.yaml.j2",
     ("rhoai", "pd"): "rhoai/llmisvc-pd.yaml.j2",
@@ -60,6 +61,7 @@ COMPONENT_KIND: dict[tuple[str, str], str] = {
     ("vllm", "pp"): "LeaderWorkerSet",
     ("vllm", "tp+pp"): "LeaderWorkerSet",
     ("rhoai", "tp"): "LLMInferenceService",
+    ("rhoai", "dp"): "LLMInferenceService",
     ("rhoai", "pp"): "LLMInferenceService",
     ("rhoai", "tp+pp"): "LLMInferenceService",
     ("rhoai", "pd"): "LLMInferenceService",
@@ -305,7 +307,7 @@ def run_kustomize(base_manifest: str, recipe_dir: Path) -> str:
 def merge_overrides(serving: dict, overrides: dict) -> dict:
     """Merge platform overrides into a copy of the serving block."""
     from private_images import merge_image_metadata, public_image
-    if any(key in value for value in (serving, overrides) for key in ('image', 'image_env', 'image_visibility')):
+    if any(key in value for value in (serving, overrides) for key in ('image', 'image_env', 'image_visibility', 'image_selection')):
         merged = merge_image_metadata(serving, overrides)
         merged['image'] = public_image(merged)
     else:
@@ -407,12 +409,16 @@ def render_recipe(
             try:
                 override = ((load_yaml_file(recipe_path.parent / platform_entry['overrides']) or {})
                             if platform_entry.get('overrides') else {})
-                private = binding(serving, override).get('image_visibility') == 'private'
+                selected_image = binding(serving, override)
+                private = selected_image.get('image_visibility') == 'private'
             except (OSError, ValueError, yaml.YAMLError) as exc:
                 errors.append(f'{recipe_path}: cannot resolve pinned image binding: {exc}')
                 continue
             if private:
                 errors.append(f'{recipe_path}: private images require template rendering, not pinned manifests')
+                continue
+            if selected_image.get('image_selection') == 'controller':
+                errors.append(f'{recipe_path}: controller image selection requires template rendering, not pinned manifests')
                 continue
             pinned_path = recipe_path.parent / pinned_ref
             if not pinned_path.is_file():
@@ -441,6 +447,10 @@ def render_recipe(
 
         mode = serving_mode(serving)
 
+        if stack == "rhoai" and mode == "dp" and recipe.get("deployment", {}).get("scope") != "single-node":
+            errors.append(f"{recipe_path}: RHOAI DP rendering currently supports single-node scope only")
+            continue
+
         try:
             effective_serving = merge_overrides(serving, {})
         except ValueError as exc:
@@ -462,6 +472,9 @@ def render_recipe(
                 continue
 
         effective_recipe = dict(recipe)
+        if effective_serving.get('image_selection') == 'controller' and stack != 'rhoai':
+            errors.append(f'{recipe_path}: controller image selection requires RHOAI')
+            continue
         effective_recipe["serving"] = effective_serving
         effective_recipe["platform"] = {"stack": stack, "version": version}
 
@@ -505,6 +518,14 @@ def render_recipe(
         kind = context["kind"]
         output_path = manifest_dir / f"{kind.lower()}.yaml"
         policy_errors = validate_manifest_text(output_path, rendered)
+        if effective_serving.get('image_selection') == 'controller':
+            documents = [document for document in yaml.safe_load_all(rendered) if document]
+            for document in documents:
+                spec = document.get('spec', {})
+                for role in ('template', 'worker'):
+                    for container in spec.get(role, {}).get('containers', []):
+                        if container.get('name') == 'main' and 'image' in container:
+                            policy_errors.append('controller-selected serving containers must omit image')
         from gpu_topology import validate_declaration
         try:
             validate_declaration(recipe, overrides or {}, [doc for doc in yaml.safe_load_all(rendered) if doc])

@@ -1,15 +1,50 @@
 """Bind captured launch configuration to the selected manifest at the tested SHA."""
 import copy
+import hashlib
+import re
 import subprocess
 from pathlib import PurePosixPath
 
 from recipe_evidence import load_unique_yaml_all
 
 
+def hf_model_reference(uri):
+    """Separate the repository and optional declared revision of a KServe HF URI."""
+    match = re.fullmatch(
+        r'hf://([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)(?::([A-Za-z0-9_./-]+))?', uri)
+    if not match or any(part in {'', '.', '..'} for part in
+                        (match[1] + '/' + (match[2] or 'main')).split('/')):
+        raise ValueError('unsupported LLMInferenceService HF model URI')
+    return match[1], match[2]
+
+
+def cached_model_uri(manifest, captured):
+    """Bind an exact HF source to the controller's recorded LocalModelCache PVC."""
+    uri = manifest['spec']['model']['uri']
+    metadata = manifest.get('metadata', {})
+    actual = captured.get('metadata', {})
+    if (captured.get('kind') != 'LLMInferenceService' or
+            captured.get('apiVersion') != manifest.get('apiVersion') or
+            not metadata.get('name') or actual.get('name') != metadata['name'] or
+            actual.get('namespace') != metadata.get('namespace') or
+            captured.get('spec', {}).get('model', {}).get('uri') != uri):
+        raise ValueError('captured LocalModelCache service disagrees with tested launch')
+    prefix = 'internal.serving.kserve.io/'
+    annotations = actual.get('annotations', {})
+    claim = annotations.get(prefix + 'localmodel-pvc-name', '')
+    if (not actual.get('labels', {}).get(prefix + 'localmodel') or
+            annotations.get(prefix + 'localmodel-sourceuri') != uri or
+            not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?', claim)):
+        raise ValueError('captured LocalModelCache source or PVC is missing or mismatched')
+    # KServe GetStorageKey / BuildCachedPVCURI: exact URI SHA-256, first 16 hex.
+    key = hashlib.sha256(uri.encode()).hexdigest()[:16]
+    return f'pvc://{claim}/models/{key}'
+
+
 def model_mount_matches(pod, container, uri, model):
     """Bind a controller-generated local path to its declared PVC, not an HF ID."""
     if uri.startswith('hf://'):
-        return model == uri.removeprefix('hf://')
+        return model == hf_model_reference(uri)[0]
     if not uri.startswith('pvc://') or not isinstance(model, str):
         return False
     claim, _, directory = uri.removeprefix('pvc://').partition('/')
@@ -24,7 +59,7 @@ def model_mount_matches(pod, container, uri, model):
         volume = volumes.get(mount.get('name'), {})
         if volume.get('persistentVolumeClaim', {}).get('claimName') != claim or 'subPathExpr' in mount:
             continue
-        if mount.get('subPath', '') == directory:
+        if mount.get('subPath', '').rstrip('/') == directory.rstrip('/'):
             expected = mount.get('mountPath')
         elif not mount.get('subPath'):
             expected = str(PurePosixPath(mount.get('mountPath', '')) / directory)

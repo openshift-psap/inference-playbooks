@@ -101,6 +101,7 @@ absent is “Not recorded”, nonnumeric/nonfinite supported values are excluded
 | `groupRuns(runs)` | `{groups: [{id, key, harness, unverified, runs}], ineligible}`; manual-profile groups use a separate namespace |
 | `evaluateSelection(runs)` | `{eligible, reasons, commonLoads, unmatchedLoads}` |
 | `evaluateSweepSelection(runs)` | `{eligible, reasons, warnings, commonLoads, unmatchedLoads}`; common loads are informational, not a graph gate |
+| `evaluateParetoSelection(runs)` | Same evaluation shape; requires approved identity and valid loads, without requiring shared concurrency; manual-profile equivalence is not admitted |
 | `selectLoad(runs, load)` | `{rows: [{run, point}], excluded, sources}` |
 | `sweepSeries(runs, metricId)` | `{series: [{run, points}], excluded, warnings}` with exact measured x/y, missing reasons and metric source pointers |
 | `metricDefinition(id, definitions)` | Catalog metric descriptor or null |
@@ -150,8 +151,9 @@ extrapolation, nearest-load pairing or equal-load superiority is inferred.
 Every omitted metric point is disclosed beneath its graph. Unknown metric fields
 and full provenance remain in expandable inspectors; there is no numeric table.
 
-Sweep visualization is distinct from the Pareto panel: use `selectLoad`
-for a matched-load frontier, not the union of all points in the displayed sweeps.
+Sweep visualization is distinct from the Pareto panel: Pareto uses approved-key
+eligibility and the union of observed points, while exploratory sweeps may admit
+qualified manual profiles. `selectLoad` retains its strict matched-load contract.
 
 ### Candidate browsing
 
@@ -179,19 +181,20 @@ inferred from Git, build time or platform introduction.
 PR08 owns future orientation policy and consumes these primitives. Orientation
 classification and thresholds remain deferred; the Pareto extension is described below.
 
-## Pareto: strict matched-load, per-GPU measurements
+## Pareto: cross-concurrency, per-GPU measurements
 
-Each harness section also offers a Pareto-local shared-concurrency selector and
-recorded ITL p50/p95/p99 selector (default p95). Existing concurrency sweeps keep
-their independent load axes and metrics. `site/pareto.js` consumes `selectLoad`,
-never exploratory sweep eligibility. Missing approved keys, incompatible active
-runs and disjoint loads block the frontier. Candidate visibility does not affect
+Each harness section offers a recorded ITL p50/p95/p99 selector (default p95).
+The Pareto panel plots all observed concurrencies from each selected/on run.
+Existing concurrency sweeps keep their independent load axes and metrics.
+`site/pareto.js` consumes `evaluateParetoSelection`, never exploratory sweep
+eligibility. Missing approved keys and incompatible active runs block the
+frontier; disjoint loads are allowed. Candidate visibility does not affect
 the selected/on population; unknown active IDs block it as they do sweeps.
 
 The axes minimize recorded ITL in milliseconds and maximize recorded
 `output_tok_s / tested.gpu_allocation.total_gpus` in tokens/s/GPU. The derived
 descriptor lives in `Pareto.definition`, not the recorded sweep metric list.
-Coverage counts show selected-percentile availability among strict matched
+Coverage counts show selected-percentile availability among all observed
 observations, before GPU-allocation exclusions. Missing, invalid or negative
 values and unknown allocations are explicitly excluded; zero remains valid.
 No mean, TPOT, other percentile, total token throughput or reference-load fallback
@@ -199,7 +202,7 @@ is substituted. Dominance requires no worse values on both axes and a strict
 improvement on one; exact ties remain distinct and all optimal ties are frontier.
 Comparison uses unrounded numbers and no epsilon.
 
-`Pareto.project(runs, load, percentile)` returns `{points, excluded, coverage, total}`.
+`Pareto.project(runs, percentile = 'p95')` returns `{points, excluded, coverage, total}`.
 Each projected point retains its original run/point, output and latency value/
 pointer, allocation provenance, derived throughput, status and exclusion reasons.
 It never mutates recorded data. Frontier membership is not a recommendation,
@@ -323,12 +326,21 @@ This backfill does not implement or assert producer-side allocation capture.
 
 ### Graph-only inspection
 
-Unconnected SVG markers use shape and text as well as color: outlined diamonds
+SVG markers use shape and text as well as color: outlined diamonds
 for frontier and circles for dominated observations. Every point, including exact
 ties, has its own keyboard marker and separate pointer/keyboard inspection
 button. Inspection retains raw output throughput, total GPUs, derived throughput,
 selected ITL statistic, exact source pointers/checksum, and the existing run
-provenance inspector. No numeric table is introduced, following the user's
+provenance inspector and exact concurrency. Each run has one dashed path ordered
+by increasing numeric concurrency, never latency order or smoothing. Missing
+numeric pairs break paths. Lines guide measured progression, not dominance order
+or measured intervening performance. The frontier is explicitly cross-concurrency
+among selected evidence, not a matched-load recommendation. Run colors match the
+existing sweeps; deterministic per-run dash patterns and matching legend swatches
+distinguish runs that share a palette color. The active marker has a bounded
+run/concurrency annotation without moving its coordinates. Its exact-value
+inspection appears immediately below the chart, before the individual tie/point
+controls. No numeric table is introduced, following the user's
 graph-only acceptance decision superseding #162's original table checkbox.
 
 ## Verification
