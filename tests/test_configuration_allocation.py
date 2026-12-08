@@ -148,18 +148,24 @@ def test_separate_llmisvc_roles_rejected(tmp_path):
         validate_gpu_allocation(directory, run)
 
 
-def test_real_inventory_counts_eligibility_and_metric_pointers():
+def test_historical_inventory_counts_eligibility_and_metric_pointers():
     catalog = build_catalog(REPO)
     runs = catalog["comparison"]["runs"]
     expected = {"ccd5da6688354217b516728a799cd12b": 1, "dbd3e8a1b75a4af28bdc89cfec5e054f": 8,
                 "ec1618e0f96e4719a2af4e9b23341ebe": 8, "abde9cfe45c04aa2a4509e1960cd1b84": 8,
                 "4537ff42bbeb4b0d986e3fc225f20fbf": 16}
-    assert len(runs) == 14
+    from recipe_allocation import HISTORICAL_RUNS
+    # This regression covers the reviewed historical backfill, not the growing
+    # catalog. New imports may have different allocation proof or eligibility.
+    expected_ids = set(HISTORICAL_RUNS) | {
+        f"forge-{parent}-{harness}" for parent in expected for harness in ("aiperf", "guidellm")}
+    runs = [run for run in runs if run["id"] in expected_ids]
+    assert {run["id"] for run in runs} == expected_ids
+    assert len(runs) == len(expected_ids)
     assert all(r["tested"]["gpu_allocation"] is not None for r in runs)
     for run in runs:
         allocation = run["tested"]["gpu_allocation"]
         if run["id"].startswith("agentx-"):
-            from recipe_allocation import HISTORICAL_RUNS
             assert allocation["total_gpus"] == HISTORICAL_RUNS[run["id"]][1]
             assert allocation["kind"] == "recipe-derived"
             assert run["tested"]["recipe_revision"] is None
