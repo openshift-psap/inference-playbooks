@@ -5,6 +5,9 @@ platforms:
   - stack: vllm
     version: v0.31.0
     overrides: platforms/vllm-v0.31.0.yaml
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
 hardware_profile: hardware-profiles/coreweave-h200-sxm-8x-2tib-r1.yaml
 workload_profile: aiperf-agentx-128k
 deployment_mode: dep8-mtp3-hisparse
@@ -123,5 +126,5 @@ deployment:
 
 notes: guides/notes.yaml
 benchmark_runs:
-- results/forge-ec1618e0f96e4719a2af4e9b23341ebe-guidellm/run.yaml
-- results/forge-ec1618e0f96e4719a2af4e9b23341ebe-aiperf/run.yaml
+- results/forge-fd6958e3f94e4cd580cee4ba01a6320e-guidellm/run.yaml
+- results/forge-fd6958e3f94e4cd580cee4ba01a6320e-aiperf/run.yaml

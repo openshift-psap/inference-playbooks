@@ -120,7 +120,21 @@ LWS runtime model arguments must agree with the tested launch. LLMInferenceServi
 controller-generated local paths must resolve to its declared PVC/mount/subpath,
 not a hardcoded `/mnt/models` exception.
 
-Declared revisions come from serving arguments or `VLLM_ADDITIONAL_ARGS`;
+LLMInferenceService HF URIs may include a declared revision
+(`hf://owner/model:revision`). Native HF serving must use the same checkpoint
+and an explicit matching runtime revision when the URI pins one. For
+LocalModelCache serving, intake also reads the selected execution's
+`capture_llmisvc_state/artifacts/llminferenceservice.yaml`: its service identity,
+model URI, cache label, and exact source-URI/PVC annotations must agree with the
+tested launch. The serving pod's PVC and subpath must match KServe's
+`models/<first-16-hex-of-SHA256(source-URI)>` storage key and the actual model
+mount. The run retains the URI revision; conflicting runtime revision arguments
+are rejected. This binds the captured configuration, not an independent
+inspection of cached weights. Missing cache proof cannot authorize an arbitrary
+local model path. Storage-initializer downloads without LocalModelCache proof
+remain unsupported for HF-to-local-path intake.
+
+Other declared revisions come from serving arguments or `VLLM_ADDITIONAL_ARGS`;
 omission uses the accepted `main` default. Model-less LWS workers share the
 leader's model load. LLMInferenceService supports HF and PVC model URIs; PVC
 contents, cache preparation, and weight revisions are not independently checked.
@@ -136,8 +150,18 @@ Any supplied attribution tags must agree with acquired execution values. No
 execution logs/configuration are committed: run-level provenance uses the existing
 parent MLflow URL, while raw KPIs and their existing checksum remain unchanged.
 
-The existing model identity checks are unchanged: new KPI `served_model` labels
-identify the exact served checkpoint, alongside declared base model/quantization.
+KPI `served_model` labels must match the exact recipe `serving.model`, alongside
+the declared base model/quantization. When HF source or quantization validation
+requires checkpoint identity and `serving.model` is an absolute or explicitly
+relative filesystem path, checkpoint identity resolves from the
+tested `model.yaml` declarations only if they identify one unique HF repository.
+Missing or conflicting base/quantization identities fail closed; neither the path
+basename nor an API alias supplies identity. Quantizations without a separate
+`huggingface_id` refer to the declared base repository. The resolved identity must
+match an HF source URI, while runtime mount/path and revision checks still apply
+independently. Import and offline replay use the same resolution rules.
+Existing local-path evidence without an HF source or quantization claim retains
+its exact serving-path and base-model checks.
 Historical base-only labels do not establish a different quantized checkpoint.
 For manifest-bound parent imports, legacy `product_version` is preserved as raw
 descriptive metadata, not compared with an engine version. Forge PR #322 at
@@ -190,7 +214,14 @@ Recipe, model, profile, overrides, pinned manifests, and config inputs must
 match the tested Git snapshot. Only additions to `benchmark_runs` are ignored
 for recipe replay/idempotence. Model comparisons ignore the retired top-level
 `presentation` metadata in historical snapshots; this does not restore a current
-model field. Every other model field must match, including unknown fields.
+model field. Additive unused quantizations are also allowed when the recipe
+serves an HF repository already declared in the tested model: each addition
+must have a new name and an explicit HF repository distinct from the base and
+all existing quantizations. Existing entries must remain unchanged and in order.
+Missing repository identities, local serving paths, duplicate names/identities,
+removals, and edits do not qualify for this exception. This permits catalog
+expansion without rerunning an unchanged deployment or changing its tested SHA.
+Every other model field must match, including unknown fields.
 Other deployment inputs retain exact Git comparisons, and receipt admission
 still requires clean, committed inputs. Updating an existing immutable run with
 different content is rejected. Distinct workloads within one harness artifact are

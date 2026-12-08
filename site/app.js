@@ -512,18 +512,32 @@ function renderSelectors() {
   }
   return result;
 }
+function scrollablePaneBody(label) {
+  const body = node('div', null, 'configuration-pane__body');
+  body.tabIndex = 0;
+  body.setAttribute('role', 'region');
+  body.setAttribute('aria-label', label);
+  return body;
+}
 function renderConfigure(entry) {
   const panel = node('div', null, 'configuration-layout');
   const manifests = node('section', null, 'configuration-pane configuration-manifests');
   manifests.setAttribute('aria-label', 'Deployment manifests');
   manifests.append(node('h2', 'Manifests'));
+  const manifestBody = scrollablePaneBody('Manifest files and download controls');
+  manifestBody.classList.add('configuration-manifests__body');
   for (const artifact of entry.artifacts) {
-    manifests.append(node('h3', artifact.kinds.join(', ')), sourceLink(artifact.source, 'Artifact source'), drawer(artifact.name, artifact.body));
+    const manifest = node('div', null, 'configuration-manifest');
+    manifest.append(node('h3', artifact.kinds.join(', ')), sourceLink(artifact.source, 'Artifact source'), drawer(artifact.name, artifact.body));
+    manifestBody.append(manifest);
   }
+  manifests.append(manifestBody);
   const details = node('section', null, 'configuration-pane configuration-details');
   details.setAttribute('aria-label', 'Configuration details');
   details.append(node('h2', 'Configuration details'));
-  if (entry.custom_labels?.length) details.append(renderContributorLabels(entry));
+  const detailsBody = scrollablePaneBody('Configuration details content');
+  details.append(detailsBody);
+  if (entry.custom_labels?.length) detailsBody.append(renderContributorLabels(entry));
   const inventory = entry.hardware.data.accelerators.count_per_node;
   const summary = table(['Property', 'Value'], [
     ['Checkpoint', entry.serving.model], ['Precision (declared)', entry.quantization || 'Not specified'],
@@ -535,12 +549,12 @@ function renderConfigure(entry) {
     ['Benchmark workload target', workloadLabel(entry.workload_profile)]
   ]);
   summary.classList.add('configuration-summary');
-  details.append(summary);
-  if (isDisaggregated(entry)) details.append(node('p', 'These parallelism settings describe the recipe’s serving configuration, not the total GPU count across prefill and decode. The manifest defines each role.'));
+  detailsBody.append(summary);
+  if (isDisaggregated(entry)) detailsBody.append(node('p', 'These parallelism settings describe the recipe’s serving configuration, not the total GPU count across prefill and decode. The manifest defines each role.'));
   for (const [role, args] of Object.entries(entry.roles)) {
-    if (args.length) { details.append(node('h3', `${role} arguments`)); details.append(table(['Flag', 'Value', 'Why'], args.map(arg => [arg.flag, arg.value ?? null, arg.why]))); }
+    if (args.length) { detailsBody.append(node('h3', `${role} arguments`)); detailsBody.append(table(['Flag', 'Value', 'Why'], args.map(arg => [arg.flag, arg.value ?? null, arg.why]))); }
   }
-  details.append(renderRecipeTechnical(entry));
+  detailsBody.append(renderRecipeTechnical(entry));
   panel.append(manifests, details);
   return panel;
 }

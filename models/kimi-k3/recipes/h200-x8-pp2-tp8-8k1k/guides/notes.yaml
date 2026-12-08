@@ -23,7 +23,7 @@ decisions:
       See https://github.com/vllm-project/vllm/releases/tag/v0.29.0 and
       https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py.
   - subjects: [platform scope]
-    why: This contribution targets standalone vLLM only. RHOAI deployment is explicitly out of scope and must be introduced through a separate recipe and review.
+    why: The original standalone vLLM platform is retained. The RHOAI 3.6 refresh requires the separately installed PP config and deployment checks in guides/rhoai-3.6.md; existing evidence does not validate that platform.
 known_issues:
   - issue: The selected CUDA 13.0 image requires an r580+ NVIDIA driver on both nodes.
     impact: An incompatible host driver can prevent GPU initialization.
@@ -36,20 +36,22 @@ known_issues:
   - issue: The submitted GID setting may not match the target cluster's RoCE configuration.
     impact: Incorrect device or GID selection can prevent inter-node communication.
     mitigation: Verify the allocated RDMA devices and GID value on both nodes and confirm RDMA connectivity before starting the serving group.
-  - issue: The serving image uses a versioned tag rather than an immutable digest.
+  - issue: The standalone vLLM serving image uses a versioned tag rather than an immutable digest.
     impact: Tag changes or different node caches can select different executable images across roles or restarts.
     mitigation: Resolve and pin the image digest before deployment and record it with benchmark evidence.
   - issue: The selected image's startup with the namespace-assigned non-root UID needs confirmation.
     impact: A process that assumes root or cannot write to its configured cache can fail during startup.
     mitigation: Run both LWS roles with OpenShift-assigned non-root UIDs, keep writable caches on emptyDir, and verify model startup; do not grant anyuid unless runtime evidence shows it is required.
-  - issue: Each eligible GPU node needs a mounted local NVMe cache with the same pinned checkpoint and hostPath admission.
+  - issue: For standalone vLLM only, each eligible GPU node needs a mounted local NVMe cache with the same pinned checkpoint and hostPath admission.
     impact: A missing RAID mount, incomplete or mismatched checkpoint, insufficient permissions, or an SCC that disallows hostPath prevents model loading on one or both nodes.
-    mitigation: Verify the local filesystem and checkpoint on both nodes, allow the configured read-only hostPath through the serving service account's SCC, and retain writable caches on emptyDir. See guides/storage.md.
+    mitigation: For standalone vLLM, verify the local filesystem and checkpoint on both nodes, allow the configured read-only hostPath through the serving service account's SCC, and retain writable caches on emptyDir. See guides/storage.md. RHOAI uses controller-managed model volumes and does not require manual model hostPath admission; see guides/rhoai-3.6.md.
   - issue: The reported source sweep used 1000 input and 1000 output tokens rather than the target GuideLLM 8K/1K workload.
     impact: The source sweep's input distribution does not represent the selected workload.
     mitigation: Run the target workload and commit its exact harness configuration, prompt provenance, raw output, and normalized results.
 quickstart:
-  - step: Prepare
+  - {step: Choose platform, detail: "Follow only the deployment path for your platform: RHOAI 3.6 or standalone vLLM."}
+  - {step: RHOAI 3.6, detail: "Follow guides/rhoai-3.6.md to install the PP prerequisite config, then apply manifests/rhoai-3.6/llminferenceservice.yaml instead of the standalone vLLM manifest. Runtime and feature validation are pending."}
+  - step: Prepare standalone vLLM
     detail: >-
       Install the LeaderWorkerSet controller and composite DRA GPU/NIC-pair
       driver; verify both local NVMe model caches, matching checkpoint revisions,
@@ -58,5 +60,5 @@ quickstart:
       emptyDir caches with the assigned SCC.
   - {step: Network, detail: Verify allocated RDMA devices and target-cluster GID settings symmetrically; see recipe.yaml and the referenced hardware profile.}
   - {step: Render, detail: Run tools/render.py for this recipe; config/ is an overlay and must not be applied directly.}
-  - {step: Deploy, detail: "Apply manifests/vllm-v0.29.0/leaderworkerset.yaml. The LWS controller creates the headless Service for leader/worker rendezvous; the recipe does not create an HTTP Service."}
+  - {step: Deploy standalone vLLM, detail: "For standalone vLLM only, apply manifests/vllm-v0.29.0/leaderworkerset.yaml. The LWS controller creates the headless Service for leader/worker rendezvous; the recipe does not create an HTTP Service."}
   - {step: Verify, detail: "Port-forward the leader pod's port 8000, wait for leader health, and query /v1/models. Confirm real-checkpoint loading before benchmarking and recording sanitized artifacts. Use guides/validation.md for the promotion reviewer checklist."}

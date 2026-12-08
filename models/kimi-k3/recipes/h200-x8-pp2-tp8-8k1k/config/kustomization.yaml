@@ -9,3 +9,9 @@ patches:
       version: v1
       kind: LeaderWorkerSet
       name: kimi-k3-vllm-h200-pp2-tp8
+  - path: rhoai.yaml
+    target:
+      group: serving.kserve.io
+      version: v1alpha2
+      kind: LLMInferenceService
+      name: kimi-k3-vllm-h200-pp2-tp8

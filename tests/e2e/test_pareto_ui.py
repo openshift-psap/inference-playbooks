@@ -4,6 +4,7 @@ import re
 
 import pytest
 from playwright.sync_api import expect
+from historical_allocation import historical_catalog, materialize
 
 
 def fixture_catalog(original):
@@ -188,9 +189,9 @@ def test_allocation_inspection_links_and_labels_are_inert(page, served):
 
 
 @pytest.mark.parametrize("snapshot_mode", ["catalog", "published", "local-preview"])
-def test_real_configuration_derived_inspection(page, served, snapshot_mode):
+def test_real_configuration_derived_inspection(page, served, snapshot_mode, tmp_path):
     url, original = served
-    catalog = copy.deepcopy(original)
+    catalog = historical_catalog(original, materialize(tmp_path))
     run = next(r for r in catalog["comparison"]["runs"]
                if r["id"] == "forge-4537ff42bbeb4b0d986e3fc225f20fbf-guidellm")
     allocation = run["tested"]["gpu_allocation"]
@@ -202,7 +203,7 @@ def test_real_configuration_derived_inspection(page, served, snapshot_mode):
                 source["url"] = f"https://example.test/snapshots/{index}"
             else:
                 source.pop("url", None)
-        page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
+    page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     page.goto(url + "/compare.html")
     page.get_by_label("Add by exact run ID").fill(run["id"])
     page.get_by_role("button", name="Add run", exact=True).click()
@@ -265,10 +266,11 @@ def test_recipe_derived_inspection_label(page, served):
     expect(inspection).to_contain_text("not runtime observation")
 
 
-def test_real_catalog_allocation_coverage_and_facet_isolation(page, served):
+def test_historical_catalog_allocation_coverage_and_facet_isolation(page, served, tmp_path):
     url, catalog = served
+    catalog = historical_catalog(catalog, materialize(tmp_path))
+    page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     runs = catalog["comparison"]["runs"]
-    assert len(runs) == 14
     expected_counts = {
         "gemma-4": 1, "glm-5.2": 8, "glm-5.3-flash": 8, "kimi-k3": 16,
     }
@@ -278,6 +280,19 @@ def test_real_catalog_allocation_coverage_and_facet_isolation(page, served):
         "agentx-20261128-glm53-dp2-tp4-dcp4-mtp3-aiperf": 8,
         "agentx-20261128-glm53-p2d1-pcp4-dcp4-dep8-mtp-aiperf": 24,
     }
+    # Select the reviewed historical cohort while the UI still serves the full
+    # current catalog. Additional imports must not change this regression's
+    # allocation expectations or the selected cohort's plotted-point counts.
+    parents = {
+        "ccd5da6688354217b516728a799cd12b", "dbd3e8a1b75a4af28bdc89cfec5e054f",
+        "ec1618e0f96e4719a2af4e9b23341ebe", "abde9cfe45c04aa2a4509e1960cd1b84",
+        "4537ff42bbeb4b0d986e3fc225f20fbf",
+    }
+    expected_ids = set(manual_counts) | {
+        f"forge-{parent}-{harness}" for parent in parents for harness in ("aiperf", "guidellm")}
+    runs = [run for run in runs if run["id"] in expected_ids]
+    assert {run["id"] for run in runs} == expected_ids
+    assert len(runs) == len(expected_ids)
     for run in runs:
         allocation = run["tested"]["gpu_allocation"]
         assert allocation["total_gpus"] == (

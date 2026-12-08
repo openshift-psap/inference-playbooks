@@ -32,6 +32,35 @@ class EngineVersionTests(unittest.TestCase):
         self.assertEqual(result["source"], "release-index")
         self.assertEqual(result["evidence"], self.index["source"])
 
+    def test_controller_runtime_is_unresolved_without_requiring_an_image(self):
+        controller = {"image_selection": "controller"}
+        result = resolve_engine(controller, {}, self.platform, self.index)
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["image"])
+        self.assertIsNone(result["version"])
+        self.assertFalse(engine_errors(controller, {}, self.platform, self.index, True))
+        self.assertTrue(engine_errors(controller, {}, {"stack": "vllm"}, self.index, True))
+
+    def test_controller_selection_replaces_image_metadata(self):
+        self.serving["engine"] = self.engine
+        merged = merge_overrides(self.serving, {"image_selection": "controller"})
+        self.assertIsNone(merged["image"])
+        self.assertNotIn("engine", merged)
+        self.assertNotIn("image_usage", merged)
+        replacement = merge_overrides({"image_selection": "controller"}, self.serving)
+        self.assertNotIn("image_selection", replacement)
+        self.assertEqual(replacement["image"], self.image)
+
+    def test_controller_selection_rejects_explicit_binding_and_engine(self):
+        controller = {"image_selection": "controller"}
+        for key, value in (("image", self.image), ("image_env", "RUNTIME"),
+                           ("image_visibility", "private"), ("engine", self.engine),
+                           ("image_usage", {"kind": "default", "variant": "cuda"})):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                merge_overrides({**controller, key: value}, {})
+        with self.assertRaises(ValueError):
+            merge_overrides(controller, {"engine": self.engine})
+
     def test_custom_and_missing_mapping_are_unknown(self):
         self.assertEqual(self.resolve({"image": "quay.io/example/custom:latest"})["state"], "unknown")
         self.assertEqual(self.resolve(index={"releases": [], "variants": []})["state"], "unknown")
