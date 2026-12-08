@@ -1,0 +1,32 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "992a3d27f27b438d9296ccb57de73817",
+      "files": {
+        "kpis.json": "a3c3315bd78f7af673bdf2599c4445962b443e34",
+        "result.json": "cf7d5ba6821e442decbc56aad2829e2c57d2459a",
+        "run.yaml": "d3f0444b012a03571f3d90ec9ebce8bd424de71a"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/recipe.yaml",
+      "run_path": "models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/results/forge-992a3d27f27b438d9296ccb57de73817-aiperf/run.yaml"
+    },
+    {
+      "benchmark_run_id": "992a3d27f27b438d9296ccb57de73817",
+      "files": {
+        "kpis.json": "a3c3315bd78f7af673bdf2599c4445962b443e34",
+        "result.json": "1b614bca8f7915b01a9683631eda4e1618e7b736",
+        "run.yaml": "9d476a2b77b96deadd00b8aa1725d37610fed868"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/recipe.yaml",
+      "run_path": "models/kimi-k3/recipes/h200-x8-pp2-tp8-8k1k/results/forge-992a3d27f27b438d9296ccb57de73817-guidellm/run.yaml"
+    }
+  ],
+  "parent_run_id": "992a3d27f27b438d9296ccb57de73817",
+  "pr_number": 166,
+  "tested_revision": "7b7c9d1dc29eb2a0693730f0392e66c53ac40607",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 1,
+  "workspace": "forge-inference-playbooks"
+}

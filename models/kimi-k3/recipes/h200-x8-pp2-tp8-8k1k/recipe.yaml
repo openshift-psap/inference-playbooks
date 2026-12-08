@@ -83,5 +83,5 @@ deployment:
     - {path: manifests/vllm-v0.29.0/leaderworkerset.yaml, kind: LeaderWorkerSet, generated: true}
 notes: guides/notes.yaml
 benchmark_runs:
-- results/forge-4537ff42bbeb4b0d986e3fc225f20fbf-guidellm/run.yaml
-- results/forge-4537ff42bbeb4b0d986e3fc225f20fbf-aiperf/run.yaml
+- results/forge-992a3d27f27b438d9296ccb57de73817-guidellm/run.yaml
+- results/forge-992a3d27f27b438d9296ccb57de73817-aiperf/run.yaml
