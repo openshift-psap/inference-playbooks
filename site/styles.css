@@ -787,6 +787,8 @@ code {
 }
 
 .configuration-pane {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   padding: 20px;
   background: #fff;
@@ -803,6 +805,19 @@ code {
   font-size: 16px;
 }
 
+.configuration-pane__body {
+  min-width: 0;
+}
+
+.configuration-pane__body:focus-visible {
+  outline: 2px solid #0066CC;
+  outline-offset: 4px;
+}
+
+.configuration-manifest {
+  min-width: 0;
+}
+
 .configuration-details .rht {
   table-layout: fixed;
 }
@@ -810,6 +825,63 @@ code {
 @media (min-width: 1200px) {
   .configuration-layout {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    height: clamp(34rem, 65dvh, 50rem);
+  }
+
+  .configuration-pane {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .configuration-pane > h2:first-child {
+    flex: none;
+  }
+
+  .configuration-pane__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 6px;
+  }
+
+  .configuration-manifests__body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Multiple manifests scroll as one body; each code block only scrolls sideways. */
+  .configuration-manifests__body .drawer__code {
+    max-height: none;
+    overflow-y: hidden;
+  }
+
+  /* A single manifest grows its YAML viewport instead of leaving empty card space. */
+  .configuration-manifests__body > .configuration-manifest:only-child {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .configuration-manifests__body > .configuration-manifest:only-child > .drawer[open] {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .configuration-manifests__body > .configuration-manifest:only-child > .drawer[open]::details-content {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .configuration-manifests__body > .configuration-manifest:only-child .drawer__code {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
 }
 
