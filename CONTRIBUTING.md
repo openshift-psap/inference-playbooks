@@ -2,6 +2,14 @@
 
 This guide covers all contribution paths for Inference Playbooks.
 
+## Issue triage
+
+New issues automatically receive `triage/needs-triage`, including issues opened
+without a template or through the GitHub API. Existing labels are preserved.
+After reviewing an issue, a maintainer records its workstream, priority and next
+action (or closes it with a disposition), then removes `triage/needs-triage`.
+Reopening or editing an issue does not automatically reapply the label.
+
 ## Quick path: submit raw manifests
 
 If you have a working deployment but not the bandwidth for a full v4 recipe,
