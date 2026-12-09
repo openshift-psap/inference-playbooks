@@ -369,7 +369,7 @@ function renderModelCard(model, entry) {
   meta.append(organization);
   if (entry) {
     const maturity = node('span', 'Recipe maturity: ');
-    for (const label of entry.maturity_labels || [entry.maturity]) maturity.append(maturityBadge(label));
+    for (const label of entry.maturity_labels || [entry.maturity]) maturity.append(' ', maturityBadge(label));
     meta.append(maturity);
     if (entry.validation.label) meta.append(node('span', entry.validation.label, 'pill--validated'));
     meta.append(node('span', `Engine: ${entry.engine.version || 'Unknown'} (${entry.engine.source || 'unresolved'})`));
