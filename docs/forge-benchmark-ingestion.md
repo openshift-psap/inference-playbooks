@@ -13,8 +13,10 @@ retain the audit trail without publishing private node-selector values.
 This page describes post-merge ingestion and backfill. For importing directly
 into an open recipe PR, see the [maintainer workflow](../tests/forge/README.md#maintainer-workflow-open-pr).
 The optional App-owned **Import latest data** check action is described in
-[Forge import check action](forge-import-check.md); that page is the deployment
-contract for the App webhook service, which is not hosted in this repository.
+[Forge import check action](forge-import-check.md); the deployable AWS receiver
+and worker and their approval-gated runbook are in
+[Forge import webhook on AWS](forge-import-webhook-aws.md). The service is not
+deployed until that runbook is approved.
 Bot commit signing and PR-wide signature verification are described under
 [commit signatures and PR verification](#commit-signatures-and-pr-verification-issue-100).
 
@@ -250,12 +252,13 @@ Create protected environment `forge-evidence`, with:
   model-coverage workflow reuses this App and additionally requires
   organization Projects write and repository Issues write. The optional
   [import check action](forge-import-check.md) additionally requires Checks
-  write, Actions write, Issues read, a `check_run` event subscription, and an
-  externally hosted webhook service with `FORGE_IMPORT_WEBHOOK_SECRET` and
-  `FORGE_IMPORT_DISPATCH_SECRET`. Without that external service the repository
-  uses the manual dispatch path and publishes no action button. Restrict the
-  `forge-evidence` environment deployment branch policy to `main` before storing
-  the App private key.
+  write, Actions write, Issues read, a `check_run` event subscription, and the
+  [AWS webhook service](forge-import-webhook-aws.md) with matching webhook and
+  dispatch secrets. The App slug is `psap-playbooks-evidence`; the report author
+  is the separate `psap-forge-bot[bot]` identity. Without that service the
+  repository uses the manual dispatch path and publishes no action button.
+  Restrict the `forge-evidence` environment deployment branch policy to `main`
+  before storing the App private key.
   The workflow mints a repository-scoped installation token only for publication
   and revokes it at job completion. Discovery uses the read-only `GITHUB_TOKEN`.
   On the optional check-action path it additionally mints a Checks-write token to

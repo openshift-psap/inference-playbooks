@@ -1,9 +1,12 @@
 # Forge import check action
 
-**Status: implementation is in review. The GitHub App webhook handler described
-below is not hosted by this repository, and the live App, environment, and
-end-to-end click have not been exercised. Treat this page as the deployment
-contract, not as proof that the button works on the live repository.**
+**Status: implementation is in review. A deployable AWS receiver and worker are
+provided under [`infra/forge-import-webhook`](../infra/forge-import-webhook),
+but nothing has been deployed. The live App permissions, webhook, secrets,
+installation approval, and end-to-end click have not been exercised. Treat this
+page as the behavior contract and the [AWS runbook](forge-import-webhook-aws.md)
+as the approval-gated deployment plan, not as proof that the button works on the
+live repository.**
 
 An eligible open recipe PR shows a `Forge evidence` check with an **Import
 latest data** button whenever a trusted, successful Forge run is available for
@@ -26,8 +29,9 @@ The split is therefore:
 2. the App's webhook service handles the click by dispatching
    `benchmark-import-pr.yml` on `main` with a short-lived signed attestation.
 
-No webhook service is deployed by this repository. See
-[external setup](#external-setup) for the required contract.
+The reference service is deployable from this repository; see
+[Forge import webhook on AWS](forge-import-webhook-aws.md). It is not deployed
+until the owner approves that runbook.
 
 ## Components
 
@@ -43,6 +47,20 @@ No webhook service is deployed by this repository. See
 `publish` uses only the App token. The handler uses an App token with Checks
 write, Actions write, and read access to Contents, Issues, and Pull requests.
 Nothing in the handler executes PR code or contributor-provided scripts.
+
+### `tools/forge_import_webhook/`
+
+AWS Lambda handlers used by the reference deployment:
+
+| Module | Purpose |
+| --- | --- |
+| `receiver.py` | Verify the raw webhook HMAC, bound and validate the click, and enqueue it. |
+| `worker.py` | Claim the delivery, revalidate live state, dispatch the attested import, and reconcile ambiguous transport outcomes. |
+| `store.py` | DynamoDB delivery claims and per-check import leases. |
+| `github_app.py` | App JWT, cached downscoped installation token, and a `urllib` REST client. |
+
+The worker injects that REST client into `forge_import_check` instead of
+shelling out to `gh`; it does not execute PR code.
 
 ### `.github/workflows/forge-import-check.yml`
 
@@ -105,7 +123,7 @@ for already-imported evidence, and `none` when nothing is actionable. The
 reported outcome replaces the body of the check that was clicked, so it always
 describes the execution that was actually selected.
 
-Selection uses `ingest_forge.selected_run` unchanged: only
+Selection uses `forge_report_selection.selected_run`: only
 `psap-forge-bot[bot]` reports count, only an explicit success counts, the latest
 by `created_at` and ID wins, the MLflow link origin/path and workspace must be
 approved, and a malformed latest report blocks the check instead of falling
@@ -120,9 +138,20 @@ comment for that run is used only as the human-readable report link.
   check; it never imports against a different head.
 - **Latest selection changed before the click:** the handler refreshes, then
   refuses with `409`. It does not silently switch to the newer execution.
-- **Duplicate webhook deliveries:** the handler PATCHes the check to
-  `in_progress` and re-reads it before dispatching. A concurrent or repeated
-  delivery sees `in_progress` and returns `202` without dispatching again.
+- **Duplicate webhook deliveries:** the service records an `X-GitHub-Delivery`
+  claim in DynamoDB before work. A replay loses the conditional claim and stops.
+  The worker also PATCHes the check to `in_progress` and re-reads it before
+  dispatching; a concurrent delivery sees the live state and does not dispatch
+  again.
+- **Ambiguous dispatch outcome:** if the Actions dispatch write times out or
+  returns a transport failure, the outcome may be unknown. The worker marks the
+  import `unknown`, queues one delayed reconciliation, and matches a recent
+  `workflow_dispatch` run by its `(check <id>)` display title. If no run appears
+  and the attempt bound is exhausted, it restores the action with an explicit
+  "outcome unknown" message rather than importing twice.
+- **Permanent dispatch rejection:** a 4xx from the dispatch API restores the
+  action button and records `failed`. It does not leave the check stuck in
+  progress.
 - **Concurrent imports for one PR:** the workflow concurrency group
   `forge-open-pr-<number>` serializes them; the existing importer also writes
   nothing when the selected evidence already matches.
@@ -164,42 +193,27 @@ maintainer path, which is authorized by the workflow actor.
 
 ## External setup
 
-These steps are **not performed by this repository and are not verified**:
+The approval-gated AWS deployment, App changes, secret population, sequencing,
+verification gates, and rollback are in
+[Forge import webhook on AWS](forge-import-webhook-aws.md). In summary, the
+evidence App (`psap-playbooks-evidence`, not the `psap-forge-bot` report bot)
+needs:
 
-1. Register or extend the evidence GitHub App (`psap-forge-bot`) with:
-   - repository permissions: Checks write, Actions write, Contents write,
-     Pull requests write, Issues read, Metadata read;
-   - **Subscribe to events:** `check_run`;
-   - a webhook URL owned by a service with network access to the GitHub API;
-   - a webhook secret stored at the service as `FORGE_IMPORT_WEBHOOK_SECRET`
-     and used to verify `X-Hub-Signature-256` over the raw body.
-2. In the repository or `forge-evidence` environment, set:
-   - variable `FORGE_INGEST_APP_SLUG` (for example `psap-forge-bot`);
-   - variable `FORGE_INGEST_APP_CLIENT_ID` and secret
-     `FORGE_INGEST_APP_PRIVATE_KEY` (already used by the evidence workflows);
-   - variables `MLFLOW_TRACKING_URI` and `MLFLOW_WORKSPACE`;
-   - secrets `MLFLOW_USERNAME`, `MLFLOW_PASSWORD`;
-   - secret `FORGE_IMPORT_DISPATCH_SECRET` in both the webhook service and the
-     protected `forge-evidence` environment.
-3. Keep the `forge-evidence` environment's deployment branch policy restricted
-   to `main`, and make sure the webhook service can dispatch
-   `benchmark-import-pr.yml` on `refs/heads/main` (the App needs Actions write
-   or a separate installation token with that scope).
-4. The publisher job also uses `forge-evidence` because that is where the App
-   private key lives. If the environment has required reviewers, every publish
-   waits for approval and the button appears late. Either exempt this workflow
-   from the manual-review rule or move only the check-publishing App credential
-   to a repository-level secret with Checks write. Do not weaken the import
-   job's environment protection.
-5. Cover the service with `X-GitHub-Delivery` deduplication as a second line of
-   defense. The check state guard already makes a repeated dispatch a no-op,
-   but delivery IDs make retries cheap and observable.
+- repository permissions: Checks write and Actions write, in addition to the
+  Contents/Pull requests/Issues permissions already used by evidence workflows;
+- a **check_run** event subscription and a webhook URL served by the receiver;
+- a webhook secret that matches the deployed `WebhookSecret`;
+- an approved installation covering this repository.
 
-The webhook service is a thin wrapper around:
+The same `FORGE_IMPORT_DISPATCH_SECRET` must exist in the service and in the
+protected `forge-evidence` environment. `FORGE_INGEST_APP_SLUG` is
+`psap-playbooks-evidence`.
+
+A custom host may instead wrap the CLI handler:
 
 ```sh
 GH_TOKEN=<installation token> \
-FORGE_INGEST_APP_SLUG=psap-forge-bot \
+FORGE_INGEST_APP_SLUG=psap-playbooks-evidence \
 FORGE_IMPORT_WEBHOOK_SECRET=... \
 FORGE_IMPORT_DISPATCH_SECRET=... \
 MLFLOW_TRACKING_URI=... MLFLOW_WORKSPACE=... \
@@ -207,11 +221,11 @@ python3 tools/forge_import_check.py handle-event \
   --payload - --signature "$X_HUB_SIGNATURE_256" --delivery "$X_GITHUB_DELIVERY"
 ```
 
-It must set `GH_TOKEN` (or otherwise authenticate `gh`) with the App
-installation token, reject any event other than `check_run`, and return the
-`http_status` from the tool's JSON result. It must not expose credentials to
-the PR branch, log webhook bodies wholesale, or accept a webhook without a valid
-signature.
+A custom host must set `GH_TOKEN`, reject any event other than `check_run`,
+return the tool's `http_status`, avoid logging webhook bodies, and verify the
+signature over the exact raw body. The provided AWS worker additionally adds
+durable deduplication, leases, partial batch retries, and dispatch
+reconciliation.
 
 ## Deliberate limitations
 
@@ -231,13 +245,18 @@ signature.
 ## Verification
 
 ```sh
-python3 -m pytest tests/test_forge_import_check.py tests/test_open_pr_evidence.py -q
+python3 -m pytest tests/test_forge_import_webhook.py \
+  tests/test_forge_import_check.py tests/test_open_pr_evidence.py -q
 ```
 
 The tests cover check payloads and action limits, state mapping, no-fallback
 selection, imported-evidence detection, supersession, in-progress protection,
-webhook signature verification, event validation, server-side permission
-checks, stale head and stale selection races, duplicate reports/deliveries,
-attestation binding and expiry, outcome reporting, and workflow trust contracts.
+raw and base64 webhook signature verification, event validation, server-side
+permission checks, stale head and stale selection races, duplicate reports and
+deliveries, conditional DynamoDB claims, partial SQS batch failures, ambiguous
+dispatch reconciliation, App JWT/token minting, attestation binding and expiry,
+outcome reporting, workflow trust contracts, and the template's no-VPC,
+no-provisioned-concurrency, retention, and least-privilege constraints.
 The live App installation, webhook delivery, environment secrets, and an actual
-button click remain unverified until the external setup above is completed.
+button click remain unverified until the [AWS runbook](forge-import-webhook-aws.md)
+is approved and completed.

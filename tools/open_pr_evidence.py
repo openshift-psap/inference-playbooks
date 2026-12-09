@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fetch_forge_evidence import Client, import_parent, set_references
-from forge_admission import FILES, RECEIPT, load_admissions, origin
+from forge_admission import FILES, RECEIPT, load_admissions
+from forge_report_selection import origin
 from ingest_forge import github, selected_run
 from recipe_evidence import load_unique_yaml
 

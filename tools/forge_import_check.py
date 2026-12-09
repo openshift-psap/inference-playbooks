@@ -19,7 +19,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from ingest_forge import selected_run
+from forge_report_selection import selected_run
 
 
 CHECK_NAME = 'Forge evidence'
@@ -392,7 +392,7 @@ def importing_payload(identity, state):
                                    'or deploy anything.')}}
 
 
-def dispatch_import(repository, identity, requester, comment_id, delivery):
+def dispatch_import(repository, identity, requester, comment_id, delivery, secret=None):
     claims = {'version': 1, 'repository': repository, 'pr_number': identity['number'],
               'comment_id': comment_id, 'run_id': identity['run_id'],
               'workspace': identity['workspace'], 'head_sha': identity['head_sha'],
@@ -400,7 +400,7 @@ def dispatch_import(repository, identity, requester, comment_id, delivery):
               'dispatcher': f'{app_slug()}[bot]', 'delivery': delivery or '',
               'issued_at': int(utcnow().timestamp()),
               'expires_at': int((utcnow() + timedelta(seconds=MAX_ATTESTATION_AGE)).timestamp())}
-    secret = os.environ.get('FORGE_IMPORT_DISPATCH_SECRET', '')
+    secret = secret or os.environ.get('FORGE_IMPORT_DISPATCH_SECRET', '')
     if not secret:
         raise ValueError('FORGE_IMPORT_DISPATCH_SECRET is not configured')
     github('POST', f'repos/{repository}/actions/workflows/{IMPORT_WORKFLOW}/dispatches', {
@@ -409,6 +409,16 @@ def dispatch_import(repository, identity, requester, comment_id, delivery):
                    'check_run_id': str(identity['check_run_id']),
                    'import_attestation': attest(claims, secret)}})
     return claims
+
+
+def restore_action(identity, title, summary):
+    """Put the import action back on a check that could not be dispatched."""
+    github('PATCH', f"repos/{identity['repository']}/check-runs/{identity['check_run_id']}", {
+        'status': 'completed', 'conclusion': 'action_required', 'completed_at': timestamp(),
+        'external_id': identity['external_id'],
+        'output': {'title': title, 'summary': summary},
+        'actions': [{'label': ACTION_LABEL, 'identifier': ACTION_IDENTIFIER,
+                     'description': ACTION_DESCRIPTION}]})
 
 
 def handle_event(payload, delivery=None):
@@ -455,15 +465,10 @@ def handle_event(payload, delivery=None):
         claims = dispatch_import(repository, identity, sender, state['comment_id'], delivery)
     except (subprocess.CalledProcessError, ValueError):
         # Never leave the check in progress when no workflow run will report on it.
-        github('PATCH', f"repos/{repository}/check-runs/{identity['check_run_id']}", {
-            'conclusion': 'action_required', 'completed_at': timestamp(),
-            'external_id': identity['external_id'],
-            'output': {'title': 'Import dispatch failed',
-                       'summary': ('The import workflow could not be dispatched. Check the App '
-                                   'Actions permission and the `forge-evidence` environment, then '
-                                   'click **Import latest data** again.')},
-            'actions': [{'label': ACTION_LABEL, 'identifier': ACTION_IDENTIFIER,
-                         'description': ACTION_DESCRIPTION}]})
+        restore_action(identity, 'Import dispatch failed',
+                       'The import workflow could not be dispatched. Check the App Actions '
+                       'permission and the `forge-evidence` environment, then click '
+                       '**Import latest data** again.')
         return {'status': 'dispatch_failed', 'http_status': 502,
                 'reason': 'the import workflow could not be dispatched'}
     return {'status': 'dispatched', 'http_status': 202, 'requester': sender,
@@ -520,7 +525,7 @@ def report_outcome(repository, check_run_id, plan, summary, run_url,
     if conclusion == 'failure' and tail:
         body += '\n' + tail[-2000:]
     github('PATCH', f'repos/{repository}/check-runs/{check_run_id}', {
-        'conclusion': conclusion, 'completed_at': timestamp(),
+        'status': 'completed', 'conclusion': conclusion, 'completed_at': timestamp(),
         'output': {'title': title, 'summary': body}})
     return {'check_run_id': check_run_id, 'conclusion': conclusion, 'title': title}
 

@@ -1,0 +1,496 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Forge evidence App check-action webhook: public HTTPS receiver, SQS buffer,
+  idempotent import worker, and no VPC/NAT attachment.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Repository and App
+        Parameters:
+          - RepositoryFullName
+          - GitHubAppSlug
+          - GitHubAppClientId
+          - GitHubInstallationId
+          - AppCredentialsSecretArn
+      - Label:
+          default: Import workflow
+        Parameters:
+          - MlflowTrackingUri
+          - MlflowWorkspace
+          - AlarmTopicArn
+      - Label:
+          default: Delivery package
+        Parameters:
+          - LambdaCodeBucket
+          - LambdaCodeKey
+          - ServiceVersion
+      - Label:
+          default: Limits
+        Parameters:
+          - LogRetentionDays
+          - ReceiverReservedConcurrency
+          - WorkerReservedConcurrency
+          - MaxDispatchAttempts
+          - ReconcileDelaySeconds
+
+Parameters:
+  RepositoryFullName:
+    Type: String
+    Default: openshift-psap/inference-playbooks
+    AllowedPattern: '[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*'
+    Description: Repository that owns the App installation and pull requests.
+  GitHubAppSlug:
+    Type: String
+    Default: psap-playbooks-evidence
+    AllowedPattern: '[a-z0-9][a-z0-9-]*'
+    Description: Slug of the evidence GitHub App that owns the check runs.
+  GitHubAppClientId:
+    Type: String
+    Default: Iv23liEeSW68ef8lG6H8
+    AllowedPattern: '[A-Za-z0-9._-]{8,64}'
+    Description: Client ID of the evidence GitHub App.
+  GitHubInstallationId:
+    Type: String
+    Default: '173516576'
+    AllowedPattern: '^$|^[0-9]+$'
+    Description: Installation ID; leave empty to discover it from the repository.
+  AppCredentialsSecretArn:
+    Type: String
+    AllowedPattern: 'arn:aws[a-z-]*:secretsmanager:[^\s]+'
+    Description: >-
+      Pre-created secret containing JSON keys client_id and private_key for the
+      evidence App. The private key is never placed in the function environment.
+  MlflowTrackingUri:
+    Type: String
+    AllowedPattern: 'https://[^\s]+'
+    Description: Approved MLflow tracking URI used by trusted report selection.
+  MlflowWorkspace:
+    Type: String
+    Default: forge-sandbox
+    AllowedPattern: '[a-z0-9][a-z0-9-]*'
+    Description: Approved default MLflow workspace for report selection.
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: Optional SNS topic for CloudWatch alarm actions; empty disables actions.
+  LambdaCodeBucket:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]'
+    Description: Artifact bucket created by the bootstrap stack.
+  LambdaCodeKey:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9][A-Za-z0-9._/-]{1,200}'
+    Description: Content-addressed key of the built Lambda package.
+  ServiceVersion:
+    Type: String
+    Default: dev
+    AllowedPattern: '[A-Za-z0-9._-]{1,64}'
+    Description: Version or commit recorded in health and metrics.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
+    Description: CloudWatch log retention for both functions.
+  ReceiverReservedConcurrency:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    MaxValue: 100
+    Description: Upper bound on concurrent webhook acknowledgements.
+  WorkerReservedConcurrency:
+    Type: Number
+    Default: 5
+    MinValue: 2
+    MaxValue: 50
+    Description: Upper bound on concurrent imports.
+  MaxDispatchAttempts:
+    Type: Number
+    Default: 3
+    MinValue: 1
+    MaxValue: 5
+    Description: Maximum dispatch attempts, including reconciliation re-dispatches.
+  ReconcileDelaySeconds:
+    Type: Number
+    Default: 120
+    MinValue: 15
+    MaxValue: 900
+    Description: Delay before reconciling an ambiguous workflow dispatch.
+
+Conditions:
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
+
+Resources:
+  WebhookSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub '${AWS::StackName}-webhook'
+      Description: GitHub App webhook HMAC secret for the Forge import check action.
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  DispatchSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub '${AWS::StackName}-dispatch'
+      Description: HMAC secret shared with the trusted import workflow attestation.
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  IdempotencyTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub '${AWS::StackName}-idempotency'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: service
+          Value: forge-import-webhook
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-dlq'
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: service
+          Value: forge-import-webhook
+
+  ImportQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-imports'
+      VisibilityTimeout: 360
+      MessageRetentionPeriod: 345600
+      ReceiveMessageWaitTimeSeconds: 20
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 5
+      Tags:
+        - Key: service
+          Value: forge-import-webhook
+
+  ReceiverLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-receiver'
+      RetentionInDays: !Ref LogRetentionDays
+
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-worker'
+      RetentionInDays: !Ref LogRetentionDays
+
+  ReceiverRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: receiver
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-receiver:*'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref WebhookSecret
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt ImportQueue.Arn
+
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: worker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-worker:*'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref AppCredentialsSecretArn
+                  - !Ref DispatchSecret
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt IdempotencyTable.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                  - sqs:ChangeMessageVisibility
+                  - sqs:SendMessage
+                Resource: !GetAtt ImportQueue.Arn
+
+  ReceiverFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ReceiverLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-receiver'
+      Description: Verify GitHub webhook HMAC, bound the body, and enqueue the click.
+      Runtime: python3.12
+      Architectures: [x86_64]
+      Handler: forge_import_webhook.receiver.handler
+      MemorySize: 256
+      Timeout: 10
+      ReservedConcurrentExecutions: !Ref ReceiverReservedConcurrency
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref LambdaCodeKey
+      Environment:
+        Variables:
+          GITHUB_REPOSITORY: !Ref RepositoryFullName
+          WEBHOOK_SECRET_ARN: !Ref WebhookSecret
+          QUEUE_URL: !Ref ImportQueue
+          MAX_PAYLOAD_BYTES: '1048576'
+          SERVICE_VERSION: !Ref ServiceVersion
+          LOG_LEVEL: INFO
+      Role: !GetAtt ReceiverRole.Arn
+
+  WorkerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: WorkerLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-worker'
+      Description: Validate the click, claim a lease, dispatch, and reconcile ambiguity.
+      Runtime: python3.12
+      Architectures: [x86_64]
+      Handler: forge_import_webhook.worker.handler
+      MemorySize: 512
+      Timeout: 60
+      ReservedConcurrentExecutions: !Ref WorkerReservedConcurrency
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref LambdaCodeKey
+      Environment:
+        Variables:
+          GITHUB_REPOSITORY: !Ref RepositoryFullName
+          GITHUB_APP_CLIENT_ID: !Ref GitHubAppClientId
+          GITHUB_INSTALLATION_ID: !Ref GitHubInstallationId
+          FORGE_INGEST_APP_SLUG: !Ref GitHubAppSlug
+          APP_CREDENTIALS_SECRET_ARN: !Ref AppCredentialsSecretArn
+          DISPATCH_SECRET_ARN: !Ref DispatchSecret
+          IDEMPOTENCY_TABLE: !Ref IdempotencyTable
+          QUEUE_URL: !Ref ImportQueue
+          IMPORT_WORKFLOW: benchmark-import-pr.yml
+          DISPATCH_REF: main
+          MLFLOW_TRACKING_URI: !Ref MlflowTrackingUri
+          MLFLOW_WORKSPACE: !Ref MlflowWorkspace
+          MAX_PAYLOAD_BYTES: '1048576'
+          MAX_DISPATCH_ATTEMPTS: !Ref MaxDispatchAttempts
+          RECONCILE_DELAY_SECONDS: !Ref ReconcileDelaySeconds
+          LEASE_SECONDS: '900'
+          DELIVERY_TTL_SECONDS: '2592000'
+          SERVICE_VERSION: !Ref ServiceVersion
+          LOG_LEVEL: INFO
+      Role: !GetAtt WorkerRole.Arn
+
+  WorkerEventSource:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt ImportQueue.Arn
+      FunctionName: !Ref WorkerFunction
+      BatchSize: 5
+      MaximumBatchingWindowInSeconds: 0
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      Enabled: true
+      ScalingConfig:
+        MaximumConcurrency: !Ref WorkerReservedConcurrency
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-webhook'
+      Description: Public HTTPS endpoint for GitHub App check_run webhooks.
+      ProtocolType: HTTP
+      DisableExecuteApiEndpoint: false
+
+  ReceiverIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ReceiverFunction.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 10000
+
+  WebhookRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /github/webhook'
+      Target: !Sub 'integrations/${ReceiverIntegration}'
+
+  HealthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'GET /health'
+      Target: !Sub 'integrations/${ReceiverIntegration}'
+
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      RouteSettings:
+        'POST /github/webhook':
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 5
+        'GET /health':
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2
+
+  ReceiverInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ReceiverFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*'
+
+  ReceiverErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The webhook receiver returned errors or crashed.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ReceiverFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The import worker returned errors or crashed.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref WorkerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  QueueAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A webhook click has waited too long for import processing.
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ImportQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 900
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  DeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A webhook click exhausted its retries and reached the DLQ.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt DeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+Outputs:
+  WebhookUrl:
+    Description: GitHub App webhook URL (public HTTPS, no VPC).
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/github/webhook'
+  HealthUrl:
+    Description: Unauthenticated health endpoint.
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/health'
+  ApiId:
+    Value: !Ref HttpApi
+  WebhookSecretArn:
+    Description: Read the HMAC value with Secrets Manager; never print it into logs.
+    Value: !Ref WebhookSecret
+  DispatchSecretArn:
+    Description: Same value must be stored as the workflow's FORGE_IMPORT_DISPATCH_SECRET.
+    Value: !Ref DispatchSecret
+  QueueUrl:
+    Value: !Ref ImportQueue
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue
+  IdempotencyTableName:
+    Value: !Ref IdempotencyTable
+  ReceiverFunctionName:
+    Value: !Ref ReceiverFunction
+  WorkerFunctionName:
+    Value: !Ref WorkerFunction

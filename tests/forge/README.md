@@ -13,8 +13,9 @@ the latest trusted successful report is available. Clicking it imports exactly
 that pinned execution (same-repository branches only; the button is not
 published for fork heads). The click handler is the evidence App's webhook
 service, not an Actions workflow; see the
-[import check contract](../../docs/forge-import-check.md) for its required App
-permissions, secrets, and webhook setup. Until that service is provisioned,
+[import check contract](../../docs/forge-import-check.md) for behavior and the
+[AWS deployment runbook](../../docs/forge-import-webhook-aws.md) for the
+approval-gated reference service. Until that service is deployed and verified,
 use the manual dispatch below.
 
 A repository maintainer can also select **Import Forge evidence into open PR**

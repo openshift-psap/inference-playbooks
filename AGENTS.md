@@ -311,9 +311,11 @@ target definitions, current authentication, and reviewed sync instructions.
   imports receive a patch. For affected recipes, the selected execution replaces
   previous evidence in the current tree, retaining all its harnesses.
   Re-selecting it revalidates the source and makes no commit when evidence
-  matches. The click handler is an external App webhook service, not an Actions
-  workflow; see [open-PR import](tests/forge/README.md#maintainer-workflow-open-pr)
-  and the [import check contract](docs/forge-import-check.md).
+  matches. The click handler is a deployable AWS App webhook service under
+  `infra/forge-import-webhook`, not an Actions workflow; see
+  [open-PR import](tests/forge/README.md#maintainer-workflow-open-pr), the
+  [import check contract](docs/forge-import-check.md), and the
+  [AWS deployment runbook](docs/forge-import-webhook-aws.md).
 - **Contributor-run benchmarks:** use `tools/prepare_contributor.py`, the packaged
   `run.sh` and monitor, then `tools/import_contributor.py` for maintainer intake.
   Prepare committed inputs and a fresh package/run ID and output directory for
