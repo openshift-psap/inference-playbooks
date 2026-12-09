@@ -308,3 +308,12 @@
   producer-recorded `gpu_allocation`, alongside the historical source variants
   above. Optional producer capture does not enforce allocation for every new
   run; see [the allocation contract](../docs/gpu-allocation.md).
+# Reviewed authorship and per-platform benchmark validation
+
+- Optional recipe `authorship` records the original GitHub author and originating
+  PR, enabling the reviewed migration to derived validation.
+- Forge admission receipts v2 bind each output to a serving configuration digest.
+  Existing v1 receipts remain accepted and are upgraded only in reviewed migrations.
+- Catalog maturity is derived per exact platform from qualifying Forge success;
+  contribution origin is an independent additive label.
+- See [recipe maturity](../docs/recipe-maturity.md).

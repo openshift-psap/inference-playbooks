@@ -348,6 +348,16 @@
       }
     },
     "maturity": {"enum": ["day-zero", "contributed", "validated", "production"]},
+    "authorship": {
+      "type": "object",
+      "description": "Reviewed original recipe attribution. Enables per-platform benchmark validation; omit on historical recipes pending migration review.",
+      "required": ["author", "pr"],
+      "properties": {
+        "author": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$"},
+        "pr": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
     "quantization": {
       "type": "string",
       "minLength": 1,

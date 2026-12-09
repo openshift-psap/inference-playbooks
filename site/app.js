@@ -369,7 +369,7 @@ function renderModelCard(model, entry) {
   meta.append(organization);
   if (entry) {
     const maturity = node('span', 'Recipe maturity: ');
-    maturity.append(maturityBadge(entry.maturity));
+    for (const label of entry.maturity_labels || [entry.maturity]) maturity.append(' ', maturityBadge(label));
     meta.append(maturity);
     if (entry.validation.label) meta.append(node('span', entry.validation.label, 'pill--validated'));
     meta.append(node('span', `Engine: ${entry.engine.version || 'Unknown'} (${entry.engine.source || 'unresolved'})`));
@@ -497,7 +497,8 @@ function renderSelectors() {
       radio.addEventListener('change', () => { state.entryId = radio.value; updateUrl(); render(); });
       const badges = node('span', null, 'recipe-option__badges');
       const scope = node('span', { 'single-node': 'Single-node', 'multi-node': 'Multi-node' }[entry.scope] || entry.scope, 'status-badge status-badge--scope');
-      badges.append(scope, maturityBadge(entry.maturity));
+      badges.append(scope);
+      for (const label of entry.maturity_labels || [entry.maturity]) badges.append(maturityBadge(label));
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),

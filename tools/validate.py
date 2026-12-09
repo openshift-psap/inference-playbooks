@@ -593,6 +593,23 @@ def validate_benchmark_run(repo: Path, path: Path, run: dict) -> tuple[list[str]
             recipe_path = path.parent.parent.parent / 'recipe.yaml'
             recipe = load_yaml(recipe_path)
             model = load_yaml(recipe_path.parent.parent.parent / 'model.yaml')
+            if recipe.get('authorship'):
+                # Replay old measurements against their admitted tested identity.
+                # Applicability to today's configuration is a separate catalog gate.
+                from forge_admission import admission_key, load_admissions, source
+                import subprocess
+                try:
+                    admissions = load_admissions(
+                        repo, recipe_paths={recipe_path.relative_to(repo).as_posix()}, allow_recipe_edits=True)
+                except (OSError, ValueError, subprocess.CalledProcessError):
+                    admissions = {}
+                admission = admissions.get(admission_key(source(run)))
+                if admission and admission['records'].get(path.relative_to(repo).as_posix()) == run:
+                    output = next(item for item in admission['receipt']['outputs']
+                                  if item['run_path'] == path.relative_to(repo).as_posix())
+                    if identity := output.get('tested_model'):
+                        recipe = {'serving': {'model': identity['serving_model']}}
+                        model = identity['declaration']
             validate_model_identity(document, recipe, model)
             snapshot = run.get('workload', {}).get('expectations')
             if snapshot is not None:
