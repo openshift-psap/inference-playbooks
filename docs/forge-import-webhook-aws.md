@@ -36,7 +36,8 @@ Receiver Lambda  (256 MB, 10 s)
 SQS import queue  (visibility 360 s, 4-day retention, 5 receives -> DLQ)
         |
         v
-Worker Lambda  (512 MB, 60 s, max concurrency 5, partial batch failures)
+Worker Lambda  (512 MB, 60 s, unreserved; SQS max concurrency 5,
+                partial batch failures)
   - DynamoDB delivery claim (duplicate/retry control)
   - live PR head, current selected run, requester permission, live check
   - DynamoDB per-check import lease (one dispatch per pinned click; the 300 s
@@ -65,8 +66,8 @@ shell out to `gh`. `boto3` comes from the Python 3.12 Lambda runtime.
 | Resource | Purpose | Bound |
 | --- | --- | --- |
 | API Gateway HTTP API + `$default` stage | Public HTTPS receiver | 5 rps / 20 burst on the webhook route |
-| Receiver Lambda + log group | HMAC verification and enqueue | 256 MB, 10 s, reserved concurrency 10, 14-day logs |
-| Worker Lambda + log group | Validation, dispatch, reconciliation | 512 MB, 60 s, reserved concurrency 5, 14-day logs |
+| Receiver Lambda + log group | HMAC verification and enqueue | 256 MB, 10 s, reserved concurrency 4, 14-day logs |
+| Worker Lambda + log group | Validation, dispatch, reconciliation | 512 MB, 60 s, unreserved, 14-day logs |
 | SQS queue + DLQ | Durable delivery and retry visibility | 4-day retention, 5 receives, SQS-managed encryption |
 | DynamoDB table | Delivery dedup, import leases, TTL audit | on-demand, `pk` partition key, TTL |
 | Secrets Manager: webhook | GitHub webhook HMAC | generated, retained |
@@ -77,6 +78,20 @@ shell out to `gh`. `boto3` comes from the Python 3.12 Lambda runtime.
 The stack does **not** create a VPC, NAT gateway, KMS key, provisioned
 concurrency, or an internet-facing load balancer. Lambda reaches GitHub and
 Secrets Manager through the public AWS service endpoints.
+
+### Concurrency model
+
+Only the synchronous receiver reserves concurrency (`ReceiverReservedConcurrency`,
+default 4). GitHub expects a webhook acknowledgement within roughly 10 seconds;
+the reservation bounds burst handling, but it does not guarantee capacity or
+latency, and the receiver does no GitHub work — it verifies the HMAC and
+enqueues.
+
+The worker is asynchronous and unreserved. `ImportQueueMaximumConcurrency`
+(default 5) caps how many SQS pollers invoke it; that is event-source scaling,
+not allocated function capacity. Imports may therefore queue and start later
+than the click. Nothing uses warm pools or provisioned concurrency, so a cold
+start is normal and acceptable on both functions.
 
 ### Cost
 

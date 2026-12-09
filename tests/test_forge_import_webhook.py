@@ -709,7 +709,10 @@ def test_template_avoids_vpc_nat_kms_and_provisioned_concurrency():
     for name, resource in resources.items():
         if resource['Type'] == 'AWS::Lambda::Function':
             assert resource['Properties']['Runtime'] == 'python3.12', name
-            assert resource['Properties'].get('ReservedConcurrentExecutions'), name
+    assert (resources['ReceiverFunction']['Properties']
+            ['ReservedConcurrentExecutions'] == 'ReceiverReservedConcurrency')
+    assert 'ReservedConcurrentExecutions' not in resources['WorkerFunction']['Properties']
+    assert template['Parameters']['ReceiverReservedConcurrency']['Default'] == 4
 
 
 def test_template_applies_bounded_durable_resources():
@@ -726,8 +729,9 @@ def test_template_applies_bounded_durable_resources():
     assert resources['WorkerEventSource']['Properties']['FunctionResponseTypes'] == [
         'ReportBatchItemFailures']
     assert (resources['WorkerEventSource']['Properties']['ScalingConfig']
-            ['MaximumConcurrency'] == 'WorkerReservedConcurrency')
-    assert template['Parameters']['WorkerReservedConcurrency']['Default'] == 5
+            ['MaximumConcurrency'] == 'ImportQueueMaximumConcurrency')
+    assert template['Parameters']['ImportQueueMaximumConcurrency']['Default'] == 5
+    assert 'WorkerReservedConcurrency' not in template['Parameters']
     for name in ('ReceiverLogGroup', 'WorkerLogGroup'):
         assert resources[name]['Properties']['RetentionInDays'] == 'LogRetentionDays'
     assert template['Parameters']['LogRetentionDays']['Default'] == 14
