@@ -257,7 +257,7 @@ def published_checks(repository, head_sha):
 
 
 def superseded_payload():
-    return {'conclusion': 'neutral', 'completed_at': timestamp(),
+    return {'status': 'completed', 'conclusion': 'neutral', 'completed_at': timestamp(),
             'output': {'title': 'Superseded',
                        'summary': 'A newer Forge evidence check replaced this one. Use the latest check.'}}
 
