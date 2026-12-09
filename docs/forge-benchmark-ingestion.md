@@ -452,3 +452,12 @@ and checks catalog/site generation before opening the import PR. The UI displays
 only referenced committed runs; smoke and partial evidence are labeled rather
 than presented as full sweeps. Synthetic sweep fixtures are test-only, not
 published model evidence.
+# Per-platform validation policy
+
+For recipes with reviewed `authorship`, qualifying committed Forge evidence
+automatically derives a per-platform validated label; ingestion does not rewrite
+the recipe's declared maturity. See [recipe maturity](recipe-maturity.md).
+Launch-bound positive imports now produce v2 admission receipts with serving-input
+fingerprints. Legacy v1 receipts are preserved on repeat import and require
+individual review before upgrading. References below to not promoting maturity
+describe the declared source field and legacy entries.

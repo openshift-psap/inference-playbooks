@@ -21,6 +21,7 @@ from constraints import load_constraints, validate_recipe_against_constraints
 from comparison import comparison_run, metric_definitions
 from engine_versions import compare_versions, engine_errors, load_engine_index, resolve_engine
 from recipe_evidence import load_unique_yaml_all
+from recipe_maturity import apply_maturity
 from render import COMPONENT_KIND, build_template_context, merge_overrides
 from validate import (contained_path, load_schema, load_schema_registry, load_yaml,
                       validate_benchmark_run, validate_document, validate_recipe_notes,
@@ -404,6 +405,7 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
                      "command_note": "Use the exact deployment artifacts; standalone equivalence has not been established."}
             entry["compatibility_signature"] = compatibility_signature(repo, path.parent, recipe, serving, roles, profile, artifacts)
             entry["validation"] = validation_badge(entry, evidence)
+            apply_maturity(repo, path, recipe, entry, evidence)
             entries.append(entry)
             models[recipe["model_id"]]["entry_ids"].append(entry_id)
     for entry in entries:

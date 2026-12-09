@@ -25,6 +25,7 @@ def repo(tmp_path):
     subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', str(REPO), str(tmp_path)], check=True)
     for name in ('models', 'schema', 'templates', 'hardware-profiles', 'engine-versions'):
         shutil.copytree(REPO / name, tmp_path / name)
+    shutil.copyfile(REPO / 'OWNERS', tmp_path / 'OWNERS')
     return tmp_path
 
 
@@ -119,10 +120,16 @@ def test_current_entries_follow_repository_inputs():
         expected = [str((path.parent / reference).relative_to(REPO))
                     for reference in recipe.get('benchmark_runs', [])]
         assert [evidence['source']['path'] for evidence in entry['evidence']] == expected
-        assert entry['maturity'] == recipe['maturity']
+        if 'authorship' in recipe:
+            assert entry['authorship'] == recipe['authorship']
+            assert entry['declared_maturity'] == recipe['maturity']
+            assert (entry['maturity'] in ('validated', 'production')) == (
+                entry['validation']['state'] == 'benchmark-validated')
+        else:
+            assert entry['maturity'] == recipe['maturity']
         assert entry['quantization'] == recipe.get('quantization')
         assert entry['custom_labels'] == recipe.get('custom_labels', [])
-        if recipe['maturity'] not in ('validated', 'production'):
+        if 'authorship' not in recipe and recipe['maturity'] not in ('validated', 'production'):
             assert entry['validation']['state'] == 'none'
     assert len({entry['id'] for entry in result['entries']}) == len(result['entries'])
 

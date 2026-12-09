@@ -45,8 +45,9 @@ def git(repo, *args):
                           capture_output=True, text=True).stdout
 
 
-def prepare_admission(repo, prepared):
+def prepare_admission(repo, prepared, *, bind_configuration=False):
     """Called only after the complete positive output set passed import validation."""
+    from recipe_inputs import configuration_digest
     algorithm = git(repo, 'rev-parse', '--show-object-format').strip()
     if algorithm not in {'sha1', 'sha256'}:
         raise ValueError('unsupported Git object format')
@@ -64,13 +65,24 @@ def prepare_admission(repo, prepared):
             raw = text.encode()
             blobs[name] = hashlib.new(algorithm, f'blob {len(raw)}\0'.encode() + raw).hexdigest()
         outputs.append({'recipe_path': str(recipe_path.relative_to(repo)), 'run_path': run_path,
-                        'benchmark_run_id': run['forge']['mlflow_benchmark_run_id'],
-                        'harness': run['harness'], 'files': blobs})
+                         'benchmark_run_id': run['forge']['mlflow_benchmark_run_id'],
+                         'harness': run['harness'], 'files': blobs})
+        if bind_configuration:
+            outputs[-1]['configuration_sha256'] = configuration_digest(repo, recipe_path, run['platform'])
         if run_path in records:
             raise ValueError('duplicate Forge admission output')
         records[run_path] = run
-    receipt = {'version': 1, **common, 'outputs': outputs}
+    receipt = {'version': 2 if bind_configuration else 1, **common, 'outputs': outputs}
     anchor = repo / outputs[0]['run_path']
+    # Repeat imports retain legacy receipts. Their upgrade is an explicit review,
+    # never a side effect of re-selecting an old successful execution.
+    receipt_path = anchor.parent / RECEIPT
+    if receipt_path.is_file():
+        previous = json.loads(receipt_path.read_text(), object_pairs_hook=unique_object)
+        legacy = {**receipt, 'version': 1, 'outputs': [
+            {key: value for key, value in output.items() if key != 'configuration_sha256'} for output in outputs]}
+        if previous == legacy:
+            receipt = previous
     return anchor.parent / RECEIPT, json.dumps(receipt, indent=2, sort_keys=True) + '\n', {
         'receipt': receipt, 'records': records}
 
@@ -84,7 +96,7 @@ def unique_object(pairs):
     return result
 
 
-def load_admissions(repo):
+def load_admissions(repo, *, recipe_paths=None, allow_recipe_edits=False):
     """Scan HEAD and status once; never read raw artifacts or normalized results."""
     from fetch_forge_evidence import checked_path
     tree = {}
@@ -101,13 +113,13 @@ def load_admissions(repo):
             if 'R' in entry[:2] or 'C' in entry[:2]:
                 dirty.add(next(entries))
 
-    def committed(relative):
+    def committed(relative, *, allow_dirty=False):
         # Preserve the lexical Git path: resolving first would trust an alias's target.
         if any(part in {'', '.', '..'} for part in relative.split('/')):
             raise ValueError('Forge admission source path must be canonical and relative')
         if tree.get(relative, ())[:2] != ('100644', 'blob'):
             raise ValueError(f'Forge admission source is not a committed regular file: {relative}')
-        if relative in dirty:
+        if relative in dirty and not allow_dirty:
             raise ValueError(f'dirty Forge admission source: {relative}')
         component = repo
         for part in relative.split('/'):
@@ -133,7 +145,9 @@ def load_admissions(repo):
     for relative in sorted(tree):
         if not re.fullmatch(r'models/[^/]+/recipes/[^/]+/recipe.yaml', relative):
             continue
-        recipe_path = committed(relative)
+        if recipe_paths is not None and relative not in recipe_paths:
+            continue
+        recipe_path = committed(relative, allow_dirty=allow_recipe_edits)
         recipe = load_unique_yaml(recipe_path.read_text())
         for reference in recipe.get('benchmark_runs', []):
             if not isinstance(reference, str):
@@ -176,7 +190,7 @@ def load_admissions(repo):
     for relative in sorted(receipts):
         receipt = json.loads(committed(relative).read_text(), object_pairs_hook=unique_object)
         if (not isinstance(receipt, dict) or set(receipt) != SOURCE | {'version', 'outputs'} or
-                type(receipt['version']) is not int or receipt['version'] != 1 or
+                type(receipt['version']) is not int or receipt['version'] not in {1, 2} or
                 not isinstance(receipt['outputs'], list) or not receipt['outputs'] or
                 type(receipt['pr_number']) is not int or receipt['pr_number'] < 1 or
                 not isinstance(receipt['workspace'], str) or not receipt['workspace'] or
@@ -189,9 +203,14 @@ def load_admissions(repo):
             raise ValueError('invalid Forge admission receipt')
         covered, output_ids = {}, set()
         for output in receipt['outputs']:
-            if (not isinstance(output, dict) or set(output) != {
-                    'recipe_path', 'run_path', 'benchmark_run_id', 'harness', 'files'}):
+            fields = {'recipe_path', 'run_path', 'benchmark_run_id', 'harness', 'files'}
+            if receipt['version'] == 2:
+                fields.add('configuration_sha256')
+            if not isinstance(output, dict) or set(output) != fields:
                 raise ValueError('invalid Forge admission output')
+            if receipt['version'] == 2 and not re.fullmatch(
+                    r'sha256:[a-f0-9]{64}', str(output['configuration_sha256'])):
+                raise ValueError('invalid Forge configuration fingerprint')
             run_path = output['run_path']
             if not isinstance(run_path, str) or run_path not in records or run_path in covered:
                 raise ValueError('Forge admission output is missing, duplicate, or unreferenced')

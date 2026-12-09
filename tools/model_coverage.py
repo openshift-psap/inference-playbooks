@@ -357,6 +357,13 @@ def _validation_applies(entry: dict, platform: dict) -> tuple[dict, bool, str | 
     catalog helper over only the evidence whose tested platform matches this
     target so a later exact run is not hidden by an earlier cross-platform run.
     """
+    if entry.get("authorship"):
+        badge = entry.get("validation") or {}
+        applies = (not entry.get("blocked") and badge.get("state") == "benchmark-validated"
+                   and badge.get("tested_platform") == {"stack": platform["stack"], "version": platform["version"]}
+                   and bool(badge.get("run_id")))
+        return badge, applies, None if applies else badge.get("reason")
+
     def tested_platform(item: dict) -> dict:
         return (((item.get("run") or {}).get("environment") or {}).get("platform") or {})
 
