@@ -88,10 +88,11 @@ latency, and the receiver does no GitHub work — it verifies the HMAC and
 enqueues.
 
 The worker is asynchronous and unreserved. `ImportQueueMaximumConcurrency`
-(default 5) caps how many SQS pollers invoke it; that is event-source scaling,
-not allocated function capacity. Imports may therefore queue and start later
-than the click. Nothing uses warm pools or provisioned concurrency, so a cold
-start is normal and acceptable on both functions.
+(default 5, minimum 2 to match the Lambda SQS event-source API) caps how many
+SQS pollers invoke it; that is event-source scaling, not allocated function
+capacity. Imports may therefore queue and start later than the click. Nothing
+uses warm pools or provisioned concurrency, so a cold start is normal and
+acceptable on both functions.
 
 ### Cost
 

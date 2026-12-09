@@ -730,7 +730,10 @@ def test_template_applies_bounded_durable_resources():
         'ReportBatchItemFailures']
     assert (resources['WorkerEventSource']['Properties']['ScalingConfig']
             ['MaximumConcurrency'] == 'ImportQueueMaximumConcurrency')
-    assert template['Parameters']['ImportQueueMaximumConcurrency']['Default'] == 5
+    scaling = template['Parameters']['ImportQueueMaximumConcurrency']
+    assert scaling['Default'] == 5
+    assert scaling['MinValue'] == 2, 'SQS event-source MaximumConcurrency minimum'
+    assert scaling['MaxValue'] >= scaling['MinValue']
     assert 'WorkerReservedConcurrency' not in template['Parameters']
     for name in ('ReceiverLogGroup', 'WorkerLogGroup'):
         assert resources[name]['Properties']['RetentionInDays'] == 'LogRetentionDays'

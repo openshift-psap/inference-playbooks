@@ -105,12 +105,12 @@ Parameters:
   ImportQueueMaximumConcurrency:
     Type: Number
     Default: 5
-    MinValue: 1
+    MinValue: 2
     MaxValue: 50
     Description: >-
       Maximum concurrent SQS poller invocations for the asynchronous worker.
-      This is event-source scaling, not reserved function capacity, and no
-      provisioned concurrency is used.
+      The SQS event-source API minimum is 2. This is event-source scaling, not
+      reserved function capacity, and no provisioned concurrency is used.
   MaxDispatchAttempts:
     Type: Number
     Default: 3
