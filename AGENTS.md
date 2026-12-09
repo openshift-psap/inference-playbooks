@@ -301,13 +301,19 @@ target definitions, current authentication, and reviewed sync instructions.
   successful report, routes it to the approved report workspace, and opens or
   updates a separate evidence PR. Post-merge imports are additive; publication
   preserves existing import-branch history. See [Forge ingestion](docs/forge-benchmark-ingestion.md).
-- **Forge, open recipe PR:** a maintainer explicitly dispatches
-  `benchmark-import-pr.yml` with the PR number and successful report comment ID.
-  Same-repository branches receive a signed evidence-only commit guarded by the
-  exact prepared head; forks or oversized imports receive a patch. For affected
-  recipes, the selected execution replaces previous evidence in the current
-  tree, retaining all its harnesses. Re-selecting it revalidates the source and
-  makes no commit when evidence matches. See [open-PR import](tests/forge/README.md#maintainer-workflow-open-pr).
+- **Forge, open recipe PR:** an eligible PR shows an App-owned `Forge evidence`
+  check with an **Import latest data** action pinned to the latest trusted
+  successful run; an authorized maintainer click dispatches
+  `benchmark-import-pr.yml` with a short-lived signed attestation. The same
+  workflow remains available by explicit maintainer dispatch with the PR number
+  and successful report comment ID. Same-repository branches receive a signed
+  evidence-only commit guarded by the exact prepared head; forks or oversized
+  imports receive a patch. For affected recipes, the selected execution replaces
+  previous evidence in the current tree, retaining all its harnesses.
+  Re-selecting it revalidates the source and makes no commit when evidence
+  matches. The click handler is an external App webhook service, not an Actions
+  workflow; see [open-PR import](tests/forge/README.md#maintainer-workflow-open-pr)
+  and the [import check contract](docs/forge-import-check.md).
 - **Contributor-run benchmarks:** use `tools/prepare_contributor.py`, the packaged
   `run.sh` and monitor, then `tools/import_contributor.py` for maintainer intake.
   Prepare committed inputs and a fresh package/run ID and output directory for

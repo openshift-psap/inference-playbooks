@@ -1,0 +1,614 @@
+"""Forge evidence check publisher, App webhook handler, and outcome reporting."""
+import copy
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from test_forge_evidence import forge_report
+import forge_import_check as check
+
+
+REPOSITORY = 'openshift-psap/inference-playbooks'
+HEAD = 'a' * 40
+RUN = 'd' * 32
+OTHER_RUN = 'e' * 32
+WORKSPACE = 'forge-sandbox'
+SLUG = 'psap-forge-evidence'
+CHECK_ID = 900
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def report_comment(**kwargs):
+    comment = forge_report(**kwargs)
+    comment['html_url'] = f'https://github.com/{REPOSITORY}/pull/34#issuecomment-{comment["id"]}'
+    comment['issue_url'] = f'https://api.github.com/repos/{REPOSITORY}/issues/34'
+    return comment
+
+
+def pr(head=HEAD, **changes):
+    value = {'state': 'open', 'merged_at': None,
+             'base': {'ref': 'main', 'repo': {'full_name': REPOSITORY}},
+             'head': {'ref': 'contributor/recipe', 'sha': head,
+                      'repo': {'full_name': REPOSITORY}}}
+    for key, replacement in changes.items():
+        if key == 'head_sha':
+            value['head']['sha'] = replacement
+        elif key == 'head_repo':
+            value['head']['repo'] = replacement
+        elif key == 'state':
+            value['state'] = replacement
+        elif key == 'merged_at':
+            value['merged_at'] = replacement
+        else:
+            value[key] = replacement
+    return value
+
+
+class Api:
+    def __init__(self, pr_value=None, comments=None, tree=None, permissions=None, checks=None):
+        self.pr = pr_value or pr()
+        self.comments = comments if comments is not None else [report_comment()]
+        self.tree = tree if tree is not None else {'sha': HEAD, 'truncated': False, 'tree': []}
+        self.permissions = permissions if permissions is not None else {'maintainer': 'write'}
+        self.checks = {HEAD: []} if checks is None else checks
+        self.by_id = {}
+        self.calls = []
+        self.dispatches = []
+        self.dispatch_error = None
+        self.next_id = CHECK_ID + 1
+
+    def install(self, monkeypatch):
+        monkeypatch.setattr(check, 'github', self)
+        return self
+
+    def __call__(self, method, endpoint, payload=None, paginate=False):
+        self.calls.append((method, endpoint, copy.deepcopy(payload)))
+        if endpoint == f'repos/{REPOSITORY}/pulls/34':
+            return copy.deepcopy(self.pr)
+        if endpoint.startswith(f'repos/{REPOSITORY}/issues/34/comments'):
+            return copy.deepcopy(self.comments)
+        if endpoint.startswith(f'repos/{REPOSITORY}/git/trees/'):
+            return copy.deepcopy(self.tree)
+        if endpoint.startswith(f'repos/{REPOSITORY}/collaborators/'):
+            login = endpoint.split('/')[4]
+            if login not in self.permissions:
+                raise subprocess.CalledProcessError(1, ['gh', 'api', endpoint])
+            return {'permission': self.permissions[login]}
+        if endpoint.startswith(f'repos/{REPOSITORY}/commits/') and endpoint.split('?')[0].endswith('check-runs'):
+            head = endpoint.split('?')[0].split('/')[4]
+            return [copy.deepcopy(item) for item in self.checks.get(head, [])]
+        if endpoint == f'repos/{REPOSITORY}/check-runs':
+            assert method == 'POST'
+            value = {'id': self.next_id, 'check_run_url_repository': REPOSITORY, **payload}
+            self.next_id += 1
+            self.by_id[value['id']] = copy.deepcopy(value)
+            self.checks.setdefault(payload['head_sha'], []).append(copy.deepcopy(value))
+            return copy.deepcopy(value)
+        if endpoint.startswith(f'repos/{REPOSITORY}/check-runs/'):
+            check_id = int(endpoint.rsplit('/', 1)[1])
+            if check_id not in self.by_id:
+                for items in self.checks.values():
+                    for item in items:
+                        if item.get('id') == check_id:
+                            self.by_id[check_id] = item
+            value = self.by_id[check_id]
+            if method == 'GET':
+                return copy.deepcopy(value)
+            assert method == 'PATCH'
+            value.update(copy.deepcopy(payload))
+            return copy.deepcopy(value)
+        if endpoint.endswith('/dispatches'):
+            if self.dispatch_error is not None:
+                raise self.dispatch_error
+            self.dispatches.append(copy.deepcopy(payload))
+            return None
+        pytest.fail('unexpected GitHub request: ' + endpoint)
+
+    def mutations(self):
+        return [(method, endpoint) for method, endpoint, _ in self.calls
+                if method in {'POST', 'PATCH'}]
+
+
+@pytest.fixture
+def api(monkeypatch):
+    for name, value in {'FORGE_INGEST_APP_SLUG': SLUG, 'FORGE_IMPORT_DISPATCH_SECRET': 'dispatch-secret',
+                        'MLFLOW_TRACKING_URI': 'https://mlflow.example',
+                        'MLFLOW_WORKSPACE': WORKSPACE}.items():
+        monkeypatch.setenv(name, value)
+    return Api().install(monkeypatch)
+
+
+def published(api):
+    return [payload for method, _, payload in api.calls
+            if method == 'POST' and payload and 'head_sha' in payload]
+
+
+def patched(api):
+    return [payload for method, _, payload in api.calls
+            if method == 'PATCH' and payload and 'conclusion' in payload]
+
+
+def existing_check(external_id, status='completed', check_id=CHECK_ID, **extra):
+    return {'id': check_id, 'name': check.CHECK_NAME, 'head_sha': HEAD,
+            'app': {'slug': SLUG}, 'external_id': external_id, 'status': status,
+            'check_run_url_repository': REPOSITORY, **extra}
+
+
+def pinned_external_id(tag=None, head=HEAD):
+    return check.external_id(REPOSITORY, 34, head, tag or f'{RUN}.{WORKSPACE}')
+
+
+def payload_for(external_id=None, head=HEAD, check_id=CHECK_ID, sender='maintainer',
+                identifier=check.ACTION_IDENTIFIER, name=check.CHECK_NAME, slug=SLUG,
+                status='completed', repository=REPOSITORY, pulls=None):
+    return {'action': 'requested_action',
+            'requested_action': {'identifier': identifier},
+            'repository': {'full_name': repository},
+            'sender': {'login': sender},
+            'check_run': {'id': check_id, 'name': name, 'status': status,
+                          'app': {'slug': slug}, 'head_sha': head,
+                          'external_id': external_id or pinned_external_id(),
+                          'pull_requests': pulls if pulls is not None else [
+                              {'number': 34, 'base': {'ref': 'main'},
+                               'head': {'sha': head, 'repo': {'full_name': REPOSITORY}}}]}}
+
+
+def test_available_check_pins_execution_and_offers_the_action(api):
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['state'] == 'available'
+    body = published(api)[0]
+    assert body['name'] == check.CHECK_NAME
+    assert body['head_sha'] == HEAD
+    assert body['status'] == 'completed'
+    assert body['conclusion'] == 'action_required'
+    assert body['external_id'] == pinned_external_id()
+    assert body['details_url'].endswith('#issuecomment-123')
+    assert body['actions'] == [{'label': 'Import latest data', 'identifier': 'import_latest',
+                                'description': check.ACTION_DESCRIPTION}]
+    assert RUN in body['output']['summary']
+    assert 'does not rerun benchmarks' in body['output']['summary']
+
+
+def test_no_successful_run_publishes_neutral_check_without_action(api):
+    api.comments = []
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['state'] == 'unavailable'
+    body = published(api)[0]
+    assert body['conclusion'] == 'neutral'
+    assert 'actions' not in body
+    assert body['external_id'] == check.external_id(REPOSITORY, 34, HEAD, 'none')
+    assert 'never used as a fallback' in body['output']['summary']
+
+
+def test_malformed_latest_report_never_falls_back(api):
+    older = report_comment(comment_id=122)
+    latest = report_comment(comment_id=123)
+    latest['created_at'] = '2026-10-16T00:00:00Z'
+    latest['body'] = 'Succeeded [mlflow results](not-a-url)'
+    api.comments = [older, latest]
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['state'] == 'invalid'
+    body = published(api)[0]
+    assert body['conclusion'] == 'neutral'
+    assert 'actions' not in body
+    assert 'does not fall back to an older execution' in body['output']['summary']
+
+
+def test_already_imported_evidence_publishes_a_non_actionable_check(api):
+    api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
+        {'type': 'tree', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf'},
+        {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/run.yaml'}]}
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['state'] == 'imported'
+    body = published(api)[0]
+    assert body['conclusion'] == 'neutral'
+    assert 'actions' not in body
+    assert body['external_id'] == check.external_id(
+        REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
+    assert 'already contains Forge run' in body['output']['summary']
+
+
+def test_truncated_tree_stays_available(api):
+    api.tree = {'sha': HEAD, 'truncated': True, 'tree': []}
+    assert check.publish_check(REPOSITORY, 34)['state'] == 'available'
+
+
+def test_import_transition_publishes_a_new_non_actionable_check(api):
+    api.checks[HEAD] = [existing_check(pinned_external_id())]
+    api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
+        {'type': 'tree', 'path': f'models/test/recipes/test/results/forge-{RUN}-guidellm'}]}
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['state'] == 'imported'
+    created = published(api)[0]
+    assert 'actions' not in created
+    superseded = patched(api)
+    assert len(superseded) == 1 and 'actions' not in superseded[0]
+
+
+def test_repeat_publish_updates_the_same_check(api):
+    api.checks[HEAD] = [existing_check(pinned_external_id())]
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['published'] is True
+    assert not published(api)
+    body = patched(api)[0]
+    assert body['external_id'] == pinned_external_id()
+    assert body['conclusion'] == 'action_required'
+
+
+def test_refresh_supersedes_a_previous_selection(api):
+    api.checks[HEAD] = [existing_check(check.external_id(REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}'))]
+    check.publish_check(REPOSITORY, 34)
+    created = published(api)[0]
+    assert created['external_id'] == pinned_external_id()
+    superseded = patched(api)
+    assert len(superseded) == 1
+    assert superseded[0]['conclusion'] == 'neutral'
+    assert 'actions' not in superseded[0]
+
+
+def test_refresh_does_not_clobber_an_in_progress_import(api):
+    api.checks[HEAD] = [existing_check(pinned_external_id(), status='in_progress')]
+    result = check.publish_check(REPOSITORY, 34)
+    assert result == {'published': False, 'state': 'importing', 'check_run_id': CHECK_ID}
+    assert api.mutations() == []
+
+
+@pytest.mark.parametrize('pr_value,expected', [
+    (pr(state='closed'), 'closed'),
+    (pr(merged_at='2026-10-30T00:00:00Z'), 'closed'),
+    (pr(head_repo={'full_name': 'contributor/inference-playbooks'}), 'fork'),
+])
+def test_ineligible_prs_never_publish(api, pr_value, expected):
+    api.pr = pr_value
+    assert check.publish_check(REPOSITORY, 34) == {'published': False, 'state': expected}
+    assert api.mutations() == []
+
+
+def test_dispatch_preserves_the_clicking_maintainer(api, monkeypatch):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    result = check.handle_event(payload_for(), delivery='delivery-guid')
+    assert result['status'] == 'dispatched'
+    assert result['requester'] == 'maintainer'
+    assert result['comment_id'] == 123
+    assert len(api.dispatches) == 1
+    inputs = api.dispatches[0]['inputs']
+    assert api.dispatches[0]['ref'] == 'main'
+    assert inputs['pr_number'] == '34'
+    assert inputs['report_comment_id'] == '123'
+    assert inputs['check_run_id'] == str(CHECK_ID)
+    claims = check.verify_attestation(inputs['import_attestation'], 'dispatch-secret', {
+        'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
+        'check_run_id': CHECK_ID, 'dispatcher': f'{SLUG}[bot]'})
+    assert claims['requester'] == 'maintainer'
+    assert claims['run_id'] == RUN
+    assert claims['delivery'] == 'delivery-guid'
+    marks = [index for index, (method, endpoint, _) in enumerate(api.calls)
+             if method == 'PATCH' and endpoint.endswith(f'/check-runs/{CHECK_ID}')]
+    assert marks and marks[0] < len(api.calls) - 1
+    assert api.by_id[CHECK_ID]['status'] == 'in_progress'
+
+
+def test_dispatch_failure_restores_a_retryable_check(api):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.dispatch_error = subprocess.CalledProcessError(1, ['gh', 'api'])
+    result = check.handle_event(payload_for())
+    assert result['status'] == 'dispatch_failed' and result['http_status'] == 502
+    body = api.by_id[CHECK_ID]
+    assert body['conclusion'] == 'action_required'
+    assert body['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
+    assert 'could not be dispatched' in body['output']['summary']
+
+
+@pytest.mark.parametrize('change', ['action', 'identifier', 'name', 'slug', 'status', 'repo',
+                                    'pulls', 'head-check', 'head-pull', 'external-repo',
+                                    'external-number', 'external-head', 'external-none'])
+def test_invalid_events_are_rejected_before_any_side_effect(api, change):
+    payload = payload_for()
+    if change == 'action':
+        payload['action'] = 'completed'
+    elif change == 'identifier':
+        payload['requested_action']['identifier'] = 'other'
+    elif change == 'name':
+        payload['check_run']['name'] = 'Other check'
+    elif change == 'slug':
+        payload['check_run']['app']['slug'] = 'impostor'
+    elif change == 'status':
+        payload['check_run']['status'] = 'in_progress'
+    elif change == 'repo':
+        payload['repository']['full_name'] = 'other/repository'
+    elif change == 'pulls':
+        payload['check_run']['pull_requests'] = []
+    elif change == 'head-check':
+        payload['check_run']['head_sha'] = 'b' * 40
+    elif change == 'head-pull':
+        payload['check_run']['pull_requests'][0]['head']['sha'] = 'b' * 40
+    elif change == 'external-repo':
+        payload['check_run']['external_id'] = check.external_id('other/repository', 34, HEAD, f'{RUN}.{WORKSPACE}')
+    elif change == 'external-number':
+        payload['check_run']['external_id'] = check.external_id(REPOSITORY, 35, HEAD, f'{RUN}.{WORKSPACE}')
+    elif change == 'external-head':
+        payload['check_run']['external_id'] = check.external_id(REPOSITORY, 34, 'b' * 40, f'{RUN}.{WORKSPACE}')
+    else:
+        payload['check_run']['external_id'] = check.external_id(REPOSITORY, 34, HEAD, 'none')
+    result = check.handle_event(payload)
+    assert result['status'] == 'rejected' and result['http_status'] == 400
+    assert api.mutations() == [] and api.dispatches == []
+
+
+@pytest.mark.parametrize('sender,permission', [('maintainer', 'read'), ('ghost', 'write'),
+                                               ('stranger', None)])
+def test_authorization_is_checked_server_side(api, sender, permission):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    if permission is None:
+        api.permissions.pop('maintainer')
+    else:
+        api.permissions['maintainer'] = permission
+    result = check.handle_event(payload_for(sender=sender))
+    assert result['status'] == 'forbidden' and result['http_status'] == 403
+    assert api.dispatches == [] and api.mutations() == []
+
+
+def test_stale_head_refreshes_without_importing(api):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.pr = pr(head='b' * 40)
+    api.checks['b' * 40] = []
+    result = check.handle_event(payload_for())
+    assert result['status'] == 'stale_head' and result['http_status'] == 409
+    assert result['refreshed']['head_sha'] == 'b' * 40
+    assert api.dispatches == []
+    assert any(payload and payload.get('head_sha') == 'b' * 40 for payload in published(api))
+
+
+def test_changed_selection_refreshes_instead_of_switching(api):
+    api.by_id[CHECK_ID] = existing_check(check.external_id(REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}'))
+    result = check.handle_event(payload_for(external_id=(
+        check.external_id(REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}'))))
+    assert result['status'] == 'stale_selection' and result['http_status'] == 409
+    assert result['refreshed']['state'] == 'available'
+    assert api.dispatches == []
+    assert published(api)[0]['external_id'] == pinned_external_id()
+
+
+def test_duplicate_report_for_the_same_run_is_not_a_new_selection(api):
+    duplicate = report_comment(comment_id=124)
+    duplicate['created_at'] = '2026-10-17T00:00:00Z'
+    api.comments = [report_comment(comment_id=123), duplicate]
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    result = check.handle_event(payload_for())
+    assert result['status'] == 'dispatched'
+    assert result['comment_id'] == 124
+    assert api.dispatches[0]['inputs']['report_comment_id'] == '124'
+
+
+def test_duplicate_delivery_is_idempotent(api):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), status='in_progress')
+    result = check.handle_event(payload_for())
+    assert result['status'] == 'already_importing' and result['http_status'] == 202
+    assert api.dispatches == [] and api.mutations() == []
+
+
+def test_closed_pr_rejects_the_click(api):
+    api.pr = pr(state='closed')
+    result = check.handle_event(payload_for())
+    assert result['status'] == 'closed' and result['http_status'] == 404
+    assert api.dispatches == [] and api.mutations() == []
+
+
+def test_check_run_from_another_selection_is_refused(api):
+    api.by_id[CHECK_ID] = existing_check(check.external_id(REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}'))
+    result = check.handle_event(payload_for())
+    assert result['status'] == 'stale_check' and result['http_status'] == 409
+    assert api.dispatches == []
+
+
+def claims():
+    return {'version': 1, 'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
+            'run_id': RUN, 'workspace': WORKSPACE, 'head_sha': HEAD,
+            'check_run_id': CHECK_ID, 'requester': 'maintainer', 'dispatcher': f'{SLUG}[bot]',
+            'delivery': 'guid', 'issued_at': int(check.utcnow().timestamp()),
+            'expires_at': int(check.utcnow().timestamp()) + 600}
+
+
+def test_webhook_signature_is_verified_over_the_raw_body():
+    import hashlib
+    import hmac
+
+    body = json.dumps(payload_for()).encode()
+    signature = 'sha256=' + hmac.new(b'webhook-secret', body, hashlib.sha256).hexdigest()
+    check.verify_webhook(body, signature, 'webhook-secret')
+    for candidate, secret in [(signature, ''), ('', 'webhook-secret'),
+                              ('sha1=abc', 'webhook-secret'), (signature, 'other')]:
+        with pytest.raises(ValueError):
+            check.verify_webhook(body, candidate, secret)
+    with pytest.raises(ValueError):
+        check.verify_webhook(body + b' ', signature, 'webhook-secret')
+
+
+def test_attestation_roundtrip_and_binding():
+    token = check.attest(claims(), 'secret')
+    expected = {'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
+                'check_run_id': CHECK_ID, 'dispatcher': f'{SLUG}[bot]'}
+    assert check.verify_attestation(token, 'secret', expected)['requester'] == 'maintainer'
+
+
+@pytest.mark.parametrize('change', ['secret', 'tamper', 'expired', 'future', 'long',
+                                    'dispatcher', 'check', 'repository', 'extra'])
+def test_attestation_rejects_invalid_claims(change):
+    value = claims()
+    secret = 'secret'
+    if change == 'secret':
+        secret = 'other'
+    elif change == 'expired':
+        value['expires_at'] = int(check.utcnow().timestamp()) - 1
+    elif change == 'future':
+        value['issued_at'] = int(check.utcnow().timestamp()) + 3600
+        value['expires_at'] = value['issued_at'] + 600
+    elif change == 'long':
+        value['expires_at'] = value['issued_at'] + 2 * check.MAX_ATTESTATION_AGE
+    elif change == 'dispatcher':
+        value['dispatcher'] = 'someone[bot]'
+    elif change == 'check':
+        value['check_run_id'] = CHECK_ID + 1
+    elif change == 'repository':
+        value['repository'] = 'other/repository'
+    elif change == 'extra':
+        value['unexpected'] = True
+    token = check.attest(value, 'secret')
+    if change == 'tamper':
+        body, signature = token.split('.')
+        token = body[:-2] + ('AA' if body[-2:] != 'AA' else 'BB') + '.' + signature
+    with pytest.raises(ValueError):
+        check.verify_attestation(token, secret, {
+            'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
+            'check_run_id': CHECK_ID, 'dispatcher': f'{SLUG}[bot]'})
+
+
+def plan(mode='publish', head=HEAD, run=RUN):
+    return {'version': 1, 'mode': mode, 'run_id': run, 'tested_revision': 'c' * 40,
+            'head_sha': head, 'pr_number': 34}
+
+
+@pytest.fixture
+def reporting(api):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    return api
+
+
+def test_successful_publication_reports_commit_and_workflow(reporting):
+    summary = '## Forge evidence\n\nPublished evidence commit: https://github.com/example/commit/abc\n'
+    result = check.report_outcome(REPOSITORY, CHECK_ID, plan(), summary,
+                                  'https://github.com/example/actions/runs/1', 'success', 'success', 'success')
+    assert result['conclusion'] == 'success'
+    body = reporting.by_id[CHECK_ID]
+    assert body['conclusion'] == 'success'
+    assert 'actions' not in body
+    assert 'https://github.com/example/commit/abc' in body['output']['summary']
+    assert 'actions/runs/1' in body['output']['summary']
+    assert 'c' * 40 in body['output']['summary']
+
+
+@pytest.mark.parametrize('mode,publish,signature,expected', [
+    ('unchanged', 'skipped', 'success', 'neutral'),
+    ('unchanged', 'skipped', 'failure', 'failure'),
+    ('patch', 'skipped', 'skipped', 'neutral'),
+    ('publish', 'failure', 'skipped', 'failure'),
+    ('publish', 'success', 'failure', 'failure'),
+])
+def test_outcome_mapping(reporting, mode, publish, signature, expected):
+    result = check.report_outcome(REPOSITORY, CHECK_ID, plan(mode), 'summary',
+                                  'https://github.com/example/actions/runs/1', 'success', publish, signature)
+    assert result['conclusion'] == expected
+
+
+def test_prepare_failure_reports_failure_with_diagnostics(reporting):
+    result = check.report_outcome(REPOSITORY, CHECK_ID, None,
+                                  'Evidence prepare failed: ValueError: tested recipe SHA is not in this PR head history',
+                                  'https://github.com/example/actions/runs/1', 'failure', 'skipped', 'skipped')
+    assert result['conclusion'] == 'failure'
+    body = reporting.by_id[CHECK_ID]
+    assert 'not in this PR head history' in body['output']['summary']
+    assert 'actionable cause' in body['output']['summary']
+
+
+def test_report_refuses_a_check_on_another_head(reporting):
+    with pytest.raises(ValueError, match='different PR head'):
+        check.report_outcome(REPOSITORY, CHECK_ID, plan(head='b' * 40), '', 'url',
+                             'success', 'publish', 'success')
+
+
+def test_report_refuses_another_apps_check(reporting):
+    reporting.by_id[CHECK_ID]['app'] = {'slug': 'impostor'}
+    with pytest.raises(ValueError, match='another app'):
+        check.report_outcome(REPOSITORY, CHECK_ID, plan(), '', 'url', 'success', 'publish', 'success')
+
+
+def test_paginated_check_run_listing_flattens_pages(monkeypatch):
+    monkeypatch.setenv('FORGE_INGEST_APP_SLUG', SLUG)
+    calls = []
+
+    def run(command, input=None, capture_output=True, text=True, **kwargs):
+        calls.append(command)
+        payload = [
+            {'total_count': 2, 'check_runs': [
+                {'id': 1, 'name': check.CHECK_NAME, 'app': {'slug': SLUG}},
+                {'id': 2, 'name': 'other check', 'app': {'slug': SLUG}}]},
+            {'total_count': 1, 'check_runs': [
+                {'id': 3, 'name': check.CHECK_NAME, 'app': {'slug': SLUG}}]},
+        ]
+        return subprocess.CompletedProcess(command, 0, json.dumps(payload), '')
+
+    monkeypatch.setattr(check.subprocess, 'run', run)
+    checks = check.published_checks(REPOSITORY, HEAD)
+    assert [item['id'] for item in checks] == [1, 3]
+    assert '--paginate' in calls[0] and '--slurp' in calls[0]
+    assert any('check_name=Forge%20evidence' in part for part in calls[0])
+
+
+def test_external_id_roundtrip_and_rejection():
+    value = check.external_id(REPOSITORY, 34, HEAD, f'{RUN}.{WORKSPACE}')
+    parsed = check.parse_external_id(value)
+    assert parsed['run_id'] == RUN and parsed['workspace'] == WORKSPACE
+    assert check.parse_external_id(check.external_id(REPOSITORY, 34, HEAD, 'none'))['run_id'] is None
+    for invalid in ('', 'forge-import/v2:x/y:34:none:' + HEAD,
+                    check.external_id(REPOSITORY, 34, HEAD, 'none') + 'x',
+                    check.external_id(REPOSITORY, 0, HEAD, 'none')):
+        assert check.parse_external_id(invalid) is None
+
+
+def test_import_workflow_preserves_trust_and_reports_to_the_check():
+    import yaml
+    document = yaml.safe_load((ROOT / '.github/workflows/benchmark-import-pr.yml').read_text())
+    events = document.get('on', document.get(True))
+    assert set(events['workflow_dispatch']['inputs']) == {
+        'pr_number', 'report_comment_id', 'check_run_id', 'import_attestation'}
+    job = document['jobs']['import']
+    assert job['if'] == "${{ github.ref == 'refs/heads/main' }}"
+    assert job['environment'] == 'forge-evidence'
+    steps = job['steps']
+    requester = next(step for step in steps if step.get('id') == 'requester')
+    prepare = next(step for step in steps if step.get('id') == 'prepare')
+    authorize = next(step for step in steps if step.get('id') == 'authorize')
+    assert requester['if'] == "${{ inputs.import_attestation != '' }}"
+    assert steps.index(requester) < steps.index(authorize) < steps.index(prepare)
+    assert 'collaborators/$ACTOR/permission' in authorize['run']
+    assert prepare['env']['ACTOR'] == '${{ steps.requester.outputs.actor || github.triggering_actor }}'
+    publish = next(step for step in steps if step.get('id') == 'publish')
+    assert 'open_pr_evidence.py publish' in publish['run']
+    assert 'MLFLOW_PASSWORD' not in publish['env'] and 'GH_TOKEN' in publish['env']
+    signatures = next(step for step in steps if step.get('id') == 'signatures')
+    report = next(step for step in steps if step.get('name', '').startswith('Report the outcome'))
+    assert steps.index(report) > steps.index(signatures)
+    assert report['if'] == '${{ always() && inputs.check_run_id != 0 }}'
+    check_token = next(step for step in steps if step.get('id') == 'check-token')
+    assert check_token['if'] == '${{ always() && inputs.check_run_id != 0 }}'
+    assert check_token['with']['permission-checks'] == 'write'
+    assert 'forge_import_check.py report' in report['run']
+    upload = next(step for step in steps if 'upload-artifact@' in step.get('uses', ''))
+    assert steps.index(upload) < steps.index(publish)
+    assert 'checkout' not in upload['with']['path']
+    assert document['concurrency']['cancel-in-progress'] is False
+
+
+def test_check_publisher_workflow_uses_default_branch_tooling_only():
+    import yaml
+    document = yaml.safe_load((ROOT / '.github/workflows/forge-import-check.yml').read_text())
+    events = document.get('on', document.get(True))
+    assert set(events) == {'pull_request_target', 'issue_comment', 'workflow_dispatch'}
+    assert set(events['pull_request_target']['types']) == {
+        'opened', 'reopened', 'synchronize', 'ready_for_review'}
+    assert document['concurrency']['cancel-in-progress'] is True
+    job = document['jobs']['publish']
+    assert 'psap-forge-bot[bot]' in job['if']
+    assert job['environment'] == 'forge-evidence'
+    steps = job['steps']
+    checkout = steps[0]
+    assert checkout['with']['ref'] == '${{ github.event.repository.default_branch }}'
+    assert checkout['with']['persist-credentials'] is False
+    token = next(step for step in steps if step.get('id') == 'app-token')
+    assert token['with']['permission-checks'] == 'write'
+    assert token['with']['permission-contents'] == 'read'
+    run = steps[-1]
+    assert 'forge_import_check.py publish' in run['run']
+    assert run['env']['GH_TOKEN'] == '${{ steps.app-token.outputs.token }}'

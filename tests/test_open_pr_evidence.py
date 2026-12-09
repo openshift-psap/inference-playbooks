@@ -489,18 +489,31 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     workflow_yaml = yaml.safe_load((REPO / '.github/workflows/benchmark-import-pr.yml').read_text())
     events = workflow_yaml.get('on', workflow_yaml.get(True))
     assert set(events) == {'workflow_dispatch'}
-    assert set(events['workflow_dispatch']['inputs']) == {'pr_number', 'report_comment_id'}
+    assert set(events['workflow_dispatch']['inputs']) == {
+        'pr_number', 'report_comment_id', 'check_run_id', 'import_attestation'}
     job = workflow_yaml['jobs']['import']
     assert job['if'] == "${{ github.ref == 'refs/heads/main' }}"
     assert job['environment'] == 'forge-evidence'
     steps = job['steps']
     assert steps[0]['with'] == {'ref': '${{ github.sha }}', 'path': 'trusted', 'persist-credentials': False}
+    requester = next(step for step in steps if step.get('id') == 'requester')
     prepare_step = next(step for step in steps if step.get('id') == 'prepare')
-    assert prepare_step['env']['ACTOR'] == '${{ github.triggering_actor }}'
+    authorize = next(step for step in steps if step.get('id') == 'authorize')
+    assert steps.index(requester) < steps.index(authorize) < steps.index(prepare_step)
+    assert requester['if'] == "${{ inputs.import_attestation != '' }}"
+    assert 'forge_import_check.py verify-dispatch' in requester['run']
+    assert 'collaborators/$ACTOR/permission' in authorize['run']
+    assert prepare_step['env']['ACTOR'] == '${{ steps.requester.outputs.actor || github.triggering_actor }}'
     app = next(step for step in steps if step.get('id') == 'app-token')
     assert app['if'] == "${{ steps.prepare.outputs.publishable == 'true' }}"
+    assert app['with']['permission-contents'] == 'write'
+    assert 'permission-checks' not in app['with']
     assert steps.index(app) > steps.index(prepare_step)
+    check_token = next(step for step in steps if step.get('id') == 'check-token')
+    assert check_token['if'] == '${{ always() && inputs.check_run_id != 0 }}'
+    assert check_token['with']['permission-checks'] == 'write'
     publisher = next(step for step in steps if step.get('name', '').startswith('Publish'))
+    assert publisher['id'] == 'publish'
     assert 'MLFLOW_PASSWORD' not in publisher['env']
     assert 'trusted/tools/open_pr_evidence.py publish' in publisher['run']
     upload = next(step for step in steps if 'upload-artifact@' in step.get('uses', ''))

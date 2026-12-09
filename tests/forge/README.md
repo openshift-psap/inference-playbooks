@@ -7,10 +7,20 @@ Run inference-playbook recipes through the Forge CI framework by posting
 
 ### Maintainer workflow (open PR)
 
-After `benchmark-import-pr.yml` is merged to `main`, a repository maintainer
-can select **Import Forge evidence into open PR** in Actions. Supply the open
-PR number and the numeric comment ID from its successful Forge report URL
-(`...#issuecomment-<id>`). For PR #19's existing successful attempt:
+After `benchmark-import-pr.yml` is merged to `main`, an eligible open recipe PR
+shows a `Forge evidence` check with an **Import latest data** button whenever
+the latest trusted successful report is available. Clicking it imports exactly
+that pinned execution (same-repository branches only; the button is not
+published for fork heads). The click handler is the evidence App's webhook
+service, not an Actions workflow; see the
+[import check contract](../../docs/forge-import-check.md) for its required App
+permissions, secrets, and webhook setup. Until that service is provisioned,
+use the manual dispatch below.
+
+A repository maintainer can also select **Import Forge evidence into open PR**
+in Actions. Supply the open PR number and the numeric comment ID from its
+successful Forge report URL (`...#issuecomment-<id>`). For PR #19's existing
+successful attempt:
 
 ```bash
 gh workflow run benchmark-import-pr.yml --ref main \
@@ -57,7 +67,10 @@ files. Matching evidence makes no commit; this requires MLflow access but no
 GPU rerun. A receipt alone does not establish the selected experiment's results.
 Evidence-only commits or unrelated tooling merges
 do not require another GPU run. The original tested SHA is preserved. Failures
-and delivery details appear in the Actions run summary.
+and delivery details appear in the Actions run summary. When the click path is
+used, the same outcome also replaces the button on the originating check run;
+the check reports publication, no-op, patch-ready, or failure without blocking
+merge.
 
 This is an explicit maintainer action, not an automatic reaction to a Forge
 comment. Required pre-merge evidence coverage policy is a separate gate.

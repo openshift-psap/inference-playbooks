@@ -11,6 +11,16 @@ on:
         description: Successful Forge report comment ID from that PR
         required: true
         type: number
+      check_run_id:
+        description: Originating Forge evidence check run, when dispatched by the App button
+        required: false
+        default: 0
+        type: number
+      import_attestation:
+        description: Short-lived App-signed requester attestation from the check action
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -43,12 +53,46 @@ jobs:
           echo "54e4031ddc4e7fc59e408da29e7c646e8e57b8088c51b84b3df0864f47b5148f  $RUNNER_TEMP/kustomize.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/kustomize.tar.gz" -C "$RUNNER_TEMP" kustomize
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Resolve the maintainer who requested the import
+        id: requester
+        if: ${{ inputs.import_attestation != '' }}
+        env:
+          DISPATCH_SECRET: ${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}
+          ATTESTATION: ${{ inputs.import_attestation }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          COMMENT_ID: ${{ inputs.report_comment_id }}
+          CHECK_RUN_ID: ${{ inputs.check_run_id }}
+          DISPATCHER: ${{ github.triggering_actor }}
+        run: |
+          if [[ "$CHECK_RUN_ID" == "0" || -z "$DISPATCH_SECRET" ]]; then
+            echo "A check-action import needs --check-run-id and the dispatch secret." >&2
+            exit 1
+          fi
+          actor=$(python3 trusted/tools/forge_import_check.py verify-dispatch \
+            --attestation "$ATTESTATION" --repository "$REPOSITORY" \
+            --pr-number "$PR_NUMBER" --comment-id "$COMMENT_ID" \
+            --check-run-id "$CHECK_RUN_ID" --dispatcher "$DISPATCHER")
+          echo "actor=$actor" >> "$GITHUB_OUTPUT"
+      - name: Re-check the requesting maintainer's live permission
+        id: authorize
+        if: ${{ inputs.import_attestation != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          ACTOR: ${{ steps.requester.outputs.actor }}
+        run: |
+          permission=$(gh api "repos/$REPOSITORY/collaborators/$ACTOR/permission" --jq .permission)
+          case "$permission" in
+            admin|maintain|write) ;;
+            *) echo "::error::$ACTOR no longer has repository write permission" >&2; exit 1 ;;
+          esac
       - name: Prepare and validate selected evidence
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          ACTOR: ${{ github.triggering_actor }}
+          ACTOR: ${{ steps.requester.outputs.actor || github.triggering_actor }}
           PR_NUMBER: ${{ inputs.pr_number }}
           COMMENT_ID: ${{ inputs.report_comment_id }}
           MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
@@ -85,10 +129,11 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       - name: Publish to the original PR with an atomic head guard
+        id: publish
         if: ${{ steps.prepare.outputs.publishable == 'true' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ACTOR: ${{ github.triggering_actor }}
+          ACTOR: ${{ steps.requester.outputs.actor || github.triggering_actor }}
         run: |
           python3 trusted/tools/open_pr_evidence.py publish \
             --plan "$RUNNER_TEMP/forge-open-pr/plan.json" --actor "$ACTOR"
@@ -105,6 +150,7 @@ jobs:
           print(f"same_repo={str(plan['head_repository'] == plan['repository']).lower()}")
           PY
       - name: Verify every PR commit has a GitHub-verified signature
+        id: signatures
         if: ${{ steps.prepare.outcome == 'success' && steps.delivery.outputs.same_repo == 'true' && (steps.delivery.outputs.mode == 'publish' || steps.delivery.outputs.mode == 'unchanged') }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,6 +160,35 @@ jobs:
           python3 trusted/tools/verify_pr_signatures.py
           --repository "$REPOSITORY"
           --pr-number "$PR_NUMBER"
+      - name: Mint check-reporting App token
+        if: ${{ always() && inputs.check_run_id != 0 }}
+        id: check-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.FORGE_INGEST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FORGE_INGEST_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-checks: write
+      - name: Report the outcome on the originating check
+        if: ${{ always() && inputs.check_run_id != 0 }}
+        env:
+          GH_TOKEN: ${{ steps.check-token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          CHECK_RUN_ID: ${{ inputs.check_run_id }}
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          SIGNATURE_OUTCOME: ${{ steps.signatures.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 trusted/tools/forge_import_check.py report \
+            --repository "$REPOSITORY" --check-run-id "$CHECK_RUN_ID" \
+            --plan "$RUNNER_TEMP/forge-open-pr/plan.json" \
+            --summary "$RUNNER_TEMP/forge-open-pr/summary.md" \
+            --run-url "$RUN_URL" \
+            --prepare-outcome "$PREPARE_OUTCOME" \
+            --publish-outcome "$PUBLISH_OUTCOME" \
+            --signature-outcome "$SIGNATURE_OUTCOME"
       - name: Report import outcome
         if: ${{ always() }}
         run: |
