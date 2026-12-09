@@ -1319,6 +1319,7 @@ code {
 .evidence-detail[open] > summary {
   border-bottom: 1px solid #E8E8E8;
   border-radius: 6px 6px 0 0;
+  margin-bottom: 12px;
 }
 .evidence-detail > :not(summary) {
   padding: 0 14px;

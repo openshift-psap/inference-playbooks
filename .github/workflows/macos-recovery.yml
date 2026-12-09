@@ -1,0 +1,35 @@
+name: Recover macOS infrastructure
+
+on:
+  workflow_run:
+    workflows: [Native macOS]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+  pull-requests: read
+
+# Serializes duplicate completion events for the same source run. The handler
+# also rereads the source attempt immediately before requesting a targeted rerun.
+concurrency:
+  group: macos-recovery-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # workflow_run's github.sha is trusted default-branch code, NEVER the PR.
+      # Do not download artifacts or execute code from the triggering run.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Retry only a confirmed, unexecuted macOS acquisition failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/macos_ci_recovery.py
