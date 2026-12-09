@@ -359,7 +359,7 @@
       "description": "Structured feature claims for catalog filtering. Validator cross-checks against serving.args.",
       "properties": {
         "tool_calling": {"type": "boolean"},
-        "speculative_decoding": {"enum": [false, "mtp", "eagle", "draft-model", "ngram"]},
+        "speculative_decoding": {"enum": [false, "mtp", "eagle", "draft-model", "ngram", "dspark"]},
         "structured_output": {"type": "boolean"},
         "reasoning_parser": {"type": ["string", "boolean"]},
         "prefix_caching": {"type": "boolean"},
