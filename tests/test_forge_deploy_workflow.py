@@ -102,6 +102,30 @@ def test_deploy_paths_cover_every_bundled_first_party_input():
         path for path in required if not covered(path))
 
 
+def test_package_first_party_import_closure_is_packaged():
+    import ast
+
+    spec = importlib.util.spec_from_file_location('forge_import_build', BUILD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    packaged = {'forge_import_webhook'}
+    packaged |= {Path(path).stem for path in module.TOOLS}
+    sources = list((ROOT / 'tools' / 'forge_import_webhook').glob('*.py'))
+    sources += [ROOT / 'tools' / 'forge_import_check.py',
+                ROOT / 'tools' / 'forge_report_selection.py']
+    imported = set()
+    for path in sources:
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {alias.name.split('.')[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                imported.add(node.module.split('.')[0])
+    first_party = {name for name in imported
+                   if name.startswith(('forge_', 'ingest_', 'recipe_', 'fetch_'))}
+    assert first_party <= packaged, sorted(first_party - packaged)
+
+
 def test_workflow_uses_oidc_without_static_keys_and_scopes_deploy_permissions():
     document = workflow()
     text = WORKFLOW.read_text()
@@ -187,6 +211,8 @@ def test_deploy_role_cannot_manage_iam_or_its_own_trust():
     assert not {action for action in deploy_actions
                 if action.startswith('iam:') and action != 'iam:PassRole'}
     assert 'cloudformation:CreateStack' in deploy_actions
+    # aws cloudformation deploy reads an existing stack's summary on update.
+    assert 'cloudformation:GetTemplateSummary' in deploy_actions
     assert 'cloudformation:DeleteStack' not in deploy_actions
 
     for statement in statements(role):
@@ -198,7 +224,6 @@ def test_deploy_role_cannot_manage_iam_or_its_own_trust():
             assert statement['Resource'] == [
                 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ArtifactStackName}/*',
                 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ServiceStackName}/*',
-                'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:change-set/*',
             ]
 
 
@@ -240,7 +265,7 @@ def test_execution_role_is_cloudformation_only_and_cannot_touch_identity_roles()
             raise AssertionError('execution role must not manage CloudFormation')
 
 
-def test_execution_role_resources_are_named_or_explicitly_broad_for_password():
+def test_execution_role_resources_are_named_or_explicitly_broad_for_aws_limits():
     identity = load_yaml(IDENTITY)
     execution = identity['Resources']['CloudFormationExecutionRole']
     broad = []
@@ -248,10 +273,18 @@ def test_execution_role_resources_are_named_or_explicitly_broad_for_password():
         value = statement['Resource']
         resources = value if isinstance(value, list) else [value]
         if '*' in resources:
-            broad.append(actions(statement))
-    assert len(broad) == 2
-    assert {'logs:DescribeLogGroups'} in broad
-    assert {'secretsmanager:GetRandomPassword'} in broad
+            broad.append(statement)
+    assert len(broad) == 3
+    assert any(actions(item) == {'logs:DescribeLogGroups'} for item in broad)
+    assert any(actions(item) == {'secretsmanager:GetRandomPassword'}
+               for item in broad)
+    mappings = [item for item in broad
+                if actions(item) == {'lambda:CreateEventSourceMapping'}]
+    assert len(mappings) == 1
+    # CreateEventSourceMapping has no resource type, so the function is bounded
+    # by a condition instead of the resource ARN.
+    assert mappings[0]['Condition']['ArnLike']['lambda:FunctionArn'] == (
+        'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-*')
 
 
 def test_templates_stay_within_the_inline_change_set_limit():

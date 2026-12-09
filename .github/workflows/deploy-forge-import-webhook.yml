@@ -160,6 +160,21 @@ jobs:
           CODE_SHA: ${{ needs.package.outputs.sha }}
         run: |
           set -euo pipefail
+          parameters=(
+            RepositoryFullName="$GITHUB_REPOSITORY"
+            GitHubAppSlug=psap-playbooks-evidence
+            GitHubAppClientId="$APP_CLIENT_ID"
+            GitHubInstallationId="$INSTALLATION_ID"
+            AppCredentialsSecretArn="$APP_SECRET_ARN"
+            MlflowTrackingUri="$MLFLOW_TRACKING_URI"
+            MlflowWorkspace="$MLFLOW_WORKSPACE"
+            LambdaCodeBucket="$ARTIFACT_BUCKET"
+            LambdaCodeKey="forge-import-webhook/$CODE_SHA.zip"
+            ServiceVersion="$CODE_SHA"
+          )
+          if [ -n "${ALARM_TOPIC_ARN:-}" ]; then
+            parameters+=(AlarmTopicArn="$ALARM_TOPIC_ARN")
+          fi
           aws cloudformation deploy \
             --region "$AWS_REGION" \
             --stack-name forge-import-webhook \
@@ -167,18 +182,7 @@ jobs:
             --role-arn "$CFN_ROLE_ARN" \
             --capabilities CAPABILITY_IAM \
             --no-fail-on-empty-changeset \
-            --parameter-overrides \
-              RepositoryFullName="$GITHUB_REPOSITORY" \
-              GitHubAppSlug=psap-playbooks-evidence \
-              GitHubAppClientId="$APP_CLIENT_ID" \
-              GitHubInstallationId="$INSTALLATION_ID" \
-              AppCredentialsSecretArn="$APP_SECRET_ARN" \
-              MlflowTrackingUri="$MLFLOW_TRACKING_URI" \
-              MlflowWorkspace="$MLFLOW_WORKSPACE" \
-              AlarmTopicArn="$ALARM_TOPIC_ARN" \
-              LambdaCodeBucket="$ARTIFACT_BUCKET" \
-              LambdaCodeKey="forge-import-webhook/$CODE_SHA.zip" \
-              ServiceVersion="$CODE_SHA"
+            --parameter-overrides "${parameters[@]}"
       - name: Record the public endpoint
         env:
           AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}

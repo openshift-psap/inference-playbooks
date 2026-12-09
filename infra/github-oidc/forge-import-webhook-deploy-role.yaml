@@ -114,8 +114,17 @@ Resources:
                   - lambda:TagResource
                   - lambda:UntagResource
                   - lambda:ListTags
-                  - lambda:CreateEventSourceMapping
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-*'
+              - Sid: CreateLambdaEventSourceMappings
+                Effect: Allow
+                Action: lambda:CreateEventSourceMapping
+                # CreateEventSourceMapping has no resource type in the IAM
+                # reference, so the resource is account-scoped. The condition
+                # limits creation to this stack's functions.
+                Resource: '*'
+                Condition:
+                  ArnLike:
+                    lambda:FunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-*'
               - Sid: LambdaEventSourceMappings
                 Effect: Allow
                 Action:
@@ -213,7 +222,6 @@ Resources:
                   - iam:CreateRole
                   - iam:DeleteRole
                   - iam:GetRole
-                  - iam:UpdateRole
                   - iam:UpdateRoleDescription
                   - iam:UpdateAssumeRolePolicy
                   - iam:PutRolePolicy
@@ -296,7 +304,6 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ArtifactStackName}/*'
                   - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ServiceStackName}/*'
-                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:change-set/*'
               - Sid: PassExecutionRole
                 Effect: Allow
                 Action: iam:PassRole

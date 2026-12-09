@@ -204,10 +204,11 @@ any other role. The execution role manages only resources named for
 different `IdentityRolePrefix`.
 
 This is not a least-privilege claim. CloudFormation needs broad resource actions
-within the two stacks, and two actions are account-scoped because the APIs do
-not support resource-level scoping: `logs:DescribeLogGroups` and
-`secretsmanager:GetRandomPassword`. Review the policy before approving the
-identity bootstrap.
+within the two stacks, and some actions are account-scoped because the APIs do
+not support resource-level scoping: `logs:DescribeLogGroups`,
+`secretsmanager:GetRandomPassword`, and `lambda:CreateEventSourceMapping`. The
+last is limited by an `ArnLike` condition on `lambda:FunctionArn` to this stack's
+functions. Review the policy before approving the identity bootstrap.
 
 Because the OIDC subject is environment-scoped and contains no `ref`, the
 `forge-import-webhook-production` environment branch policy is what makes the
