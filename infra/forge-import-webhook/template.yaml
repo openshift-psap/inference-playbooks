@@ -25,6 +25,7 @@ Metadata:
         Parameters:
           - LambdaCodeBucket
           - LambdaCodeKey
+          - LambdaPermissionsBoundaryArn
           - ServiceVersion
       - Label:
           default: Limits
@@ -83,6 +84,13 @@ Parameters:
     Type: String
     AllowedPattern: '[A-Za-z0-9][A-Za-z0-9._/-]{1,200}'
     Description: Content-addressed key of the built Lambda package.
+  LambdaPermissionsBoundaryArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-zA-Z-]*:iam::[0-9]{12}:policy/.+$'
+    Description: >-
+      Managed policy attached as the permissions boundary to the generated
+      receiver and worker roles. It caps runtime permissions even if an inline
+      policy is later changed.
   ServiceVersion:
     Type: String
     Default: dev
@@ -212,6 +220,8 @@ Resources:
   ReceiverRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: !Sub '${AWS::StackName}-receiver-role'
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -219,6 +229,11 @@ Resources:
             Principal:
               Service: lambda.amazonaws.com
             Action: sts:AssumeRole
+      Tags:
+        - Key: service
+          Value: forge-import-webhook
+        - Key: forge-import-managed
+          Value: 'true'
       Policies:
         - PolicyName: receiver
           PolicyDocument:
@@ -239,6 +254,8 @@ Resources:
   WorkerRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: !Sub '${AWS::StackName}-worker-role'
+      PermissionsBoundary: !Ref LambdaPermissionsBoundaryArn
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -246,6 +263,11 @@ Resources:
             Principal:
               Service: lambda.amazonaws.com
             Action: sts:AssumeRole
+      Tags:
+        - Key: service
+          Value: forge-import-webhook
+        - Key: forge-import-managed
+          Value: 'true'
       Policies:
         - PolicyName: worker
           PolicyDocument:
@@ -409,6 +431,7 @@ Resources:
   ReceiverErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
+      AlarmName: !Sub '${AWS::StackName}-receiver-errors'
       AlarmDescription: The webhook receiver returned errors or crashed.
       Namespace: AWS/Lambda
       MetricName: Errors
@@ -426,6 +449,7 @@ Resources:
   WorkerErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
+      AlarmName: !Sub '${AWS::StackName}-worker-errors'
       AlarmDescription: The import worker returned errors or crashed.
       Namespace: AWS/Lambda
       MetricName: Errors
@@ -443,6 +467,7 @@ Resources:
   QueueAgeAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
+      AlarmName: !Sub '${AWS::StackName}-queue-age'
       AlarmDescription: A webhook click has waited too long for import processing.
       Namespace: AWS/SQS
       MetricName: ApproximateAgeOfOldestMessage
@@ -460,6 +485,7 @@ Resources:
   DeadLetterAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
+      AlarmName: !Sub '${AWS::StackName}-dlq-not-empty'
       AlarmDescription: A webhook click exhausted its retries and reached the DLQ.
       Namespace: AWS/SQS
       MetricName: ApproximateNumberOfMessagesVisible

@@ -173,8 +173,8 @@ covered by the path list.
 credentials and only `contents: read`.
 
 `deploy` has `contents: read` and `id-token: write` at job scope. It runs in the
-protected `forge-import-webhook-production` environment, which must require
-reviewers and allow deployment only from `main`. After approval it:
+protected `forge-import-webhook-production` environment, which requires a
+reviewer and allows deployment only from `main`. After approval it:
 
 1. assumes `FORGE_WEBHOOK_DEPLOY_ROLE_ARN` with OIDC;
 2. deploys `forge-import-webhook-artifacts` with the CloudFormation execution
@@ -186,43 +186,71 @@ reviewers and allow deployment only from `main`. After approval it:
 The environment approval is a deployment authorization, not a manual CLI
 deployment. No AWS access key or long-lived credential is stored in GitHub.
 
-### Identity prerequisite (separate approval)
+### Identity prerequisite (applied once)
 
 AWS cannot trust GitHub OIDC without an existing account identity, and this
 repository cannot bootstrap that trust unauthenticated. The reviewed definition
-is `infra/github-oidc/forge-import-webhook-deploy-role.yaml`. It creates:
+is `infra/github-oidc/forge-import-webhook-deploy-role.yaml`. An account
+administrator applied it once through the IAM API, not by deploying an identity
+stack from a workstation and not by the application deployment workflow. The
+template remains the source of truth for later reviewed changes.
 
-- a GitHub OIDC deploy role trusted for
+The applied identity uses the deployment account and region and consists of:
+
+- an existing `token.actions.githubusercontent.com` OIDC provider, reused
+  unchanged (client ID `sts.amazonaws.com`);
+- `forge-import-identity-github-deploy`, trusted for exactly
   `repo:openshift-psap/inference-playbooks:environment:forge-import-webhook-production`
   with audience `sts.amazonaws.com`;
-- a CloudFormation execution role trusted by `cloudformation.amazonaws.com`.
+- `forge-import-identity-cfn-execution`, trusted only by
+  `cloudformation.amazonaws.com`;
+- `forge-import-identity-lambda-boundary`, a customer managed policy attached
+  as the permissions boundary of the generated Lambda roles.
 
-The GitHub role may upload artifacts, manage only the two named stacks, and pass
-only the execution role. It cannot create IAM roles, change role trust, or pass
-any other role. The execution role manages only resources named for
-`forge-import-webhook` and cannot modify the identity roles because they use a
-different `IdentityRolePrefix`.
+The GitHub role may upload under `forge-import-webhook/`, manage only
+`forge-import-webhook-artifacts` and `forge-import-webhook`, read the template
+summary, and pass only the execution role. It cannot create IAM roles, change
+role trust, or pass any other role. The execution role manages only resources
+named for `forge-import-webhook` and cannot modify the identity roles: the
+`forge-import-identity` namespace is distinct from the service stack name.
 
-This is not a least-privilege claim. CloudFormation needs broad resource actions
-within the two stacks, and some actions are account-scoped because the APIs do
-not support resource-level scoping: `logs:DescribeLogGroups`,
-`secretsmanager:GetRandomPassword`, and `lambda:CreateEventSourceMapping`. The
-last is limited by an `ArnLike` condition on `lambda:FunctionArn` to this stack's
-functions. Review the policy before approving the identity bootstrap.
+The generated receiver and worker roles carry the boundary, and the execution
+role may create or update them only when the request includes that boundary and
+the `forge-import-managed=true` tag. Even if an inline function policy were
+changed, the boundary limits runtime access to the functions' log groups, the
+`forge-import-webhook-` secret prefix, the idempotency table, and the import
+queue. The secret prefix covers both generated secrets and the pre-created App
+credentials secret, which is a deployment input and therefore not known when the
+boundary is created; name that secret with the `forge-import-webhook-` prefix.
+
+This is not a blanket least-privilege claim. Some actions are account-scoped
+because the APIs do not support resource-level scoping, or because of an AWS
+limitation:
+
+- `logs:DescribeLogGroups` and `secretsmanager:GetRandomPassword` have no
+  resource type.
+- `lambda:CreateEventSourceMapping` is account-scoped but limited by an
+  `ArnLike` condition on `lambda:FunctionArn` to the worker function.
+- `cloudformation:GetTemplateSummary` has no resource type; it is a separate
+  read-only statement in the deploy role, region-conditioned.
+- API Gateway v2 creation is limited by `apigateway:Request/ApiName` and API
+  update/delete by `apigateway:Resource/ApiName` to
+  `forge-import-webhook-webhook`. Route, integration, stage, and deployment
+  mutations are limited to the region and the matching subresource path, but
+  the nested resource ARNs do not expose an API-name condition key, so the
+  execution role could target another HTTP API's nested resources. Treat that
+  as a residual broadening, not least privilege.
+- Artifact-bucket management is limited to the exact retained bucket. The
+  deploy role can upload only under the artifact prefix; the execution role
+  does not receive object-write access.
 
 Because the OIDC subject is environment-scoped and contains no `ref`, the
 `forge-import-webhook-production` environment branch policy is what makes the
-trust main-only. Set **Deployment branches and tags** to **Selected branches**
-with only `main`, in addition to required reviewers.
-
-This identity template is applied once through the organization's approved
-GitHub OIDC bootstrap/identity pipeline, not by the application deployment
-workflow and not by a local deployment command. If no such pipeline or existing
-organizational role is available, that is a blocking prerequisite for an
-approved account administrator to supply. Reuse an existing
-`token.actions.githubusercontent.com` provider if one is present; do not create
-a duplicate. The template takes the provider ARN as a parameter and never
-modifies it.
+trust main-only. The environment is configured with **Selected branches** and
+only `main`, required reviewer `thameem-abbas`, and administrator bypass
+disabled. `prevent_self_review` is left off so a solo maintainer can still
+approve; enable it and add a second reviewer if an independent four-eyes gate is
+required.
 
 Identity template inputs (defaults apply unless the organization uses different
 stack names):
@@ -245,34 +273,52 @@ aws iam list-open-id-connect-providers \
   --output text
 ```
 
-If that returns nothing, creating the provider is part of the separate identity
-approval. Do not create a second provider or a local deployment path for it.
+Do not create a second provider or a local deployment path for it. If the
+identity must be recreated in another account, use the reviewed template through
+the approved administrative process and re-run the policy validation below.
+
+The identity was checked with `aws cloudformation validate-template`,
+`aws accessanalyzer validate-policy` (no errors), and IAM policy simulation for
+positive and negative cases: own stack versus another stack, exact execution
+role versus another role, exact function/queue/table/bucket/API names versus
+other names, and role creation with versus without the required boundary.
+`tests/test_forge_deploy_workflow.py` keeps these contracts in CI.
 
 Do not grant the runtime Lambda roles deployment permissions. The deploy roles
 are separate from the execution roles created by the service stack.
 
 ### Required environment settings
 
-Create the protected `forge-import-webhook-production` environment with
-required reviewers and a `main`-only branch policy. Add these environment
-variables; none are secrets:
+The protected `forge-import-webhook-production` environment now has required
+reviewer `thameem-abbas`, a `main`-only deployment branch policy, and
+administrator bypass disabled. These non-secret variables are set:
 
-| Variable | Purpose |
-| --- | --- |
-| `FORGE_WEBHOOK_DEPLOY_ROLE_ARN` | OIDC role from the identity template |
-| `FORGE_WEBHOOK_CFN_ROLE_ARN` | CloudFormation execution role from the identity template |
-| `FORGE_WEBHOOK_AWS_REGION` | Deployment region, for example `us-east-1` |
-| `FORGE_WEBHOOK_APP_SECRET_ARN` | Pre-created App credentials secret ARN |
-| `FORGE_WEBHOOK_APP_CLIENT_ID` | Evidence App client ID |
-| `FORGE_WEBHOOK_INSTALLATION_ID` | App installation ID |
-| `FORGE_WEBHOOK_MLFLOW_TRACKING_URI` | Approved MLflow tracking URI |
-| `FORGE_WEBHOOK_MLFLOW_WORKSPACE` | Approved default workspace |
-| `FORGE_WEBHOOK_ALARM_TOPIC_ARN` | Optional approved SNS topic ARN |
+| Variable | Purpose | Set now |
+| --- | --- | --- |
+| `FORGE_WEBHOOK_DEPLOY_ROLE_ARN` | OIDC deploy role | yes |
+| `FORGE_WEBHOOK_CFN_ROLE_ARN` | CloudFormation execution role | yes |
+| `FORGE_WEBHOOK_AWS_REGION` | Deployment region (`us-east-1`) | yes |
+| `FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN` | Lambda permissions boundary | yes |
+| `FORGE_WEBHOOK_APP_SECRET_ARN` | Pre-created App credentials secret ARN | no |
+| `FORGE_WEBHOOK_APP_CLIENT_ID` | Evidence App client ID | no |
+| `FORGE_WEBHOOK_INSTALLATION_ID` | App installation ID | no |
+| `FORGE_WEBHOOK_MLFLOW_TRACKING_URI` | Approved MLflow tracking URI | no |
+| `FORGE_WEBHOOK_MLFLOW_WORKSPACE` | Approved default workspace | no |
+| `FORGE_WEBHOOK_ALARM_TOPIC_ARN` | Optional approved SNS topic ARN | no |
 
-The App credentials secret must already exist in the same region. It is secret
-material, not a stack deployment; create and populate it through the approved
-secret-management process, never by printing the key. The workflow receives
-only its ARN. An approved operator or secret pipeline prepares:
+The deploy job refuses to start if any required variable is empty, so the
+remaining rows must be supplied before the first deployment can pass its
+preflight. They are configuration, not secrets. Do not put App private keys or
+webhook secrets in variables; the App credentials secret and the generated
+dispatch secret stay in Secrets Manager and the protected `forge-evidence`
+environment.
+
+The App credentials secret must already exist in the same region and should be
+named with the `forge-import-webhook-` prefix so the Lambda permissions boundary
+covers it. It is secret material, not a stack deployment; create and populate it
+through the approved secret-management process, never by printing the key. The
+workflow receives only its ARN. An approved operator or secret pipeline
+prepares:
 
 ```json
 {"client_id": "<client id>", "private_key": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"}
@@ -283,7 +329,8 @@ command that is logged.
 
 ### First deployment
 
-After the identity prerequisite exists and the environment is configured:
+After the identity prerequisite exists, the App credentials secret is present,
+and all required environment variables are set:
 
 1. Merge the reviewed workflow, runtime, and stack changes to `main`.
 2. The path-filtered workflow builds the package, waits for environment
@@ -352,14 +399,14 @@ reports a failure on the check, and the maintainer can click again.
 
 ## Sequencing
 
-1. **Identity prerequisite (separate approval):** ensure the existing
-   `token.actions.githubusercontent.com` OIDC provider and the reviewed identity
-   roles are applied through the approved organizational bootstrap/identity
-   pipeline. This step cannot be performed unauthenticated by the application
-   workflow.
+1. **Identity prerequisite (applied):** the existing
+   `token.actions.githubusercontent.com` OIDC provider is reused, and the
+   reviewed identity roles are applied. Future changes go through the template
+   and the approved administrative process, not a local stack deployment.
 2. Configure the protected `forge-import-webhook-production` environment with
    required reviewers, a `main`-only deployment branch policy, and the variables
-   listed above.
+   listed above. The role, region, and boundary variables are set; the App and
+   MLflow values remain to be supplied.
 3. Merge the trusted workflow changes and this service to `main` through the
    normal PR process. The dispatch ref for the import is `main`; an older
    `benchmark-import-pr.yml` rejects the attestation inputs.
@@ -421,12 +468,27 @@ Order matters: stop creating and receiving clicks before changing resources.
 
 - No live deployment, App change, secret creation, or button click has been
   performed.
-- The initial OIDC provider and identity roles are an external prerequisite.
-  They must be supplied through an approved organizational identity pipeline or
-  an account administrator; this repository does not self-bootstrap AWS trust,
-  and local stack deployment is not a supported fallback.
-- The GitHub deploy role is scoped by naming convention but still carries broad
-  resource actions within the two stacks. It is not a claim of least privilege.
+- The OIDC provider, deploy role, execution role, and Lambda boundary are
+  applied in the deployment account. The reviewed template remains the source
+  of truth; later changes require the same administrative review.
+- The identity is not a blanket least-privilege claim. API Gateway v2 nested
+  route/integration/stage/deployment mutations cannot be conditioned on the API
+  name, so the execution role could target another HTTP API's nested resources
+  in the same region. `logs:DescribeLogGroups`,
+  `secretsmanager:GetRandomPassword`, `lambda:CreateEventSourceMapping`, and
+  `cloudformation:GetTemplateSummary` remain account-scoped where AWS provides
+  no resource type; the event-source mapping is narrowed by a function ARN
+  condition.
+- The Lambda boundary covers the `forge-import-webhook-` secret prefix because
+  the pre-created App credentials secret ARN is not known at identity bootstrap
+  time. Name that secret with the prefix.
+- The protected environment has one required reviewer and administrator bypass
+  disabled, but `prevent_self_review` is off. Enable it and add a second
+  reviewer if the repository wants a strict independent four-eyes gate.
+- Only the deploy role, execution role, region, and boundary variables are set.
+  The App secret ARN, App client ID, installation ID, and MLflow variables are
+  absent, so the deploy preflight will refuse a run until they are supplied. No
+  App private key or webhook secret is stored as a variable.
 - `cfn-lint` and `sam` are not installed on this host; template validation used
   `aws cloudformation validate-template` and repository tests.
 - The reconciliation path relies on the workflow's run display title containing

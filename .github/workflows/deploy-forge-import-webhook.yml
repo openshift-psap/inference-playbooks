@@ -89,12 +89,13 @@ jobs:
           INSTALLATION_ID: ${{ vars.FORGE_WEBHOOK_INSTALLATION_ID }}
           MLFLOW_TRACKING_URI: ${{ vars.FORGE_WEBHOOK_MLFLOW_TRACKING_URI }}
           MLFLOW_WORKSPACE: ${{ vars.FORGE_WEBHOOK_MLFLOW_WORKSPACE }}
+          LAMBDA_BOUNDARY_ARN: ${{ vars.FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN }}
         run: |
           set -euo pipefail
           missing=0
           for name in DEPLOY_ROLE_ARN CFN_ROLE_ARN AWS_REGION APP_SECRET_ARN \
                       APP_CLIENT_ID INSTALLATION_ID MLFLOW_TRACKING_URI \
-                      MLFLOW_WORKSPACE; do
+                      MLFLOW_WORKSPACE LAMBDA_BOUNDARY_ARN; do
             if [ -z "${!name:-}" ]; then
               echo "::error::$name is not set in the forge-import-webhook-production environment"
               missing=1
@@ -157,6 +158,7 @@ jobs:
           MLFLOW_TRACKING_URI: ${{ vars.FORGE_WEBHOOK_MLFLOW_TRACKING_URI }}
           MLFLOW_WORKSPACE: ${{ vars.FORGE_WEBHOOK_MLFLOW_WORKSPACE }}
           ALARM_TOPIC_ARN: ${{ vars.FORGE_WEBHOOK_ALARM_TOPIC_ARN }}
+          LAMBDA_BOUNDARY_ARN: ${{ vars.FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN }}
           CODE_SHA: ${{ needs.package.outputs.sha }}
         run: |
           set -euo pipefail
@@ -170,6 +172,7 @@ jobs:
             MlflowWorkspace="$MLFLOW_WORKSPACE"
             LambdaCodeBucket="$ARTIFACT_BUCKET"
             LambdaCodeKey="forge-import-webhook/$CODE_SHA.zip"
+            LambdaPermissionsBoundaryArn="$LAMBDA_BOUNDARY_ARN"
             ServiceVersion="$CODE_SHA"
           )
           if [ -n "${ALARM_TOPIC_ARN:-}" ]; then
@@ -180,7 +183,7 @@ jobs:
             --stack-name forge-import-webhook \
             --template-file infra/forge-import-webhook/template.yaml \
             --role-arn "$CFN_ROLE_ARN" \
-            --capabilities CAPABILITY_IAM \
+            --capabilities CAPABILITY_NAMED_IAM \
             --no-fail-on-empty-changeset \
             --parameter-overrides "${parameters[@]}"
       - name: Record the public endpoint

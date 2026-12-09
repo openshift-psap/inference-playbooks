@@ -171,7 +171,9 @@ def test_workflow_deploys_both_stacks_only_through_the_role():
     assert scripts.count('--role-arn "$CFN_ROLE_ARN"') == 2
     assert 'bootstrap-template.yaml' in scripts
     assert 'template.yaml' in scripts
-    assert '--capabilities CAPABILITY_IAM' in scripts
+    assert '--capabilities CAPABILITY_NAMED_IAM' in scripts
+    assert 'LambdaPermissionsBoundaryArn="$LAMBDA_BOUNDARY_ARN"' in scripts
+    assert 'FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN' in text
     assert 'aws cloudformation delete-stack' not in text
     assert '--profile' not in text
     assert 'GitHubAppSlug=psap-playbooks-evidence' in scripts
@@ -211,9 +213,15 @@ def test_deploy_role_cannot_manage_iam_or_its_own_trust():
     assert not {action for action in deploy_actions
                 if action.startswith('iam:') and action != 'iam:PassRole'}
     assert 'cloudformation:CreateStack' in deploy_actions
-    # aws cloudformation deploy reads an existing stack's summary on update.
+    # GetTemplateSummary has no resource type, so it is a separate
+    # account-scoped read rather than a stack-ARN statement.
     assert 'cloudformation:GetTemplateSummary' in deploy_actions
     assert 'cloudformation:DeleteStack' not in deploy_actions
+    for statement in statements(role):
+        if 'cloudformation:GetTemplateSummary' in actions(statement):
+            assert statement['Resource'] == '*'
+            assert statement['Condition']['StringEquals'][
+                'aws:RequestedRegion'] == 'AWS::Region'
 
     for statement in statements(role):
         if 'iam:PassRole' in actions(statement):
@@ -239,6 +247,10 @@ def test_execution_role_is_cloudformation_only_and_cannot_touch_identity_roles()
     assert trust['Principal']['Service'] == 'cloudformation.amazonaws.com'
     assert trust['Action'] == 'sts:AssumeRole'
 
+    roles = [
+        'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role',
+        'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role',
+    ]
     managed = []
     passed = []
     for statement in statements(execution):
@@ -247,14 +259,30 @@ def test_execution_role_is_cloudformation_only_and_cannot_touch_identity_roles()
         if 'iam:CreateRole' in actions(statement):
             managed.append(statement)
     assert len(passed) == 1
-    assert passed[0]['Resource'] == (
-        'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-*')
+    assert passed[0]['Resource'] == roles
     assert passed[0]['Condition']['StringEquals']['iam:PassedToService'] == (
         'lambda.amazonaws.com')
     assert len(managed) == 1
-    assert managed[0]['Resource'] == (
-        'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-*')
-    assert 'iam:UpdateAssumeRolePolicy' in actions(managed[0])
+    assert managed[0]['Resource'] == roles
+    assert managed[0]['Condition']['StringEquals']['iam:PermissionsBoundary'] == (
+        'LambdaPermissionsBoundary')
+    assert managed[0]['Condition']['StringEquals'][
+        'aws:RequestTag/forge-import-managed'] == 'true'
+
+    all_actions = set()
+    for statement in statements(execution):
+        all_actions |= actions(statement)
+    assert 'iam:UpdateAssumeRolePolicy' not in all_actions
+    assert 'iam:AttachRolePolicy' not in all_actions
+    assert 'iam:CreatePolicy' not in all_actions
+    assert 'iam:DeleteRolePermissionsBoundary' in all_actions
+    for statement in statements(execution):
+        if 'iam:DeleteRolePermissionsBoundary' in actions(statement):
+            assert statement['Resource'] == roles
+            assert statement['Condition']['StringEquals'][
+                'iam:PermissionsBoundary'] == 'LambdaPermissionsBoundary'
+            assert statement['Condition']['StringEquals'][
+                'aws:ResourceTag/forge-import-managed'] == 'true'
 
     assert execution['Properties']['RoleName'] == '${IdentityRolePrefix}-cfn-execution'
     assert identity['Resources']['GitHubDeployRole']['Properties']['RoleName'] == (
@@ -263,6 +291,43 @@ def test_execution_role_is_cloudformation_only_and_cannot_touch_identity_roles()
     for statement in statements(execution):
         if 'cloudformation:CreateStack' in actions(statement):
             raise AssertionError('execution role must not manage CloudFormation')
+
+
+def test_generated_lambda_roles_are_named_and_have_a_permissions_boundary():
+    service = load_yaml(SERVICE)
+    roles = service['Resources']
+    for resource, name in [('ReceiverRole', 'receiver'),
+                           ('WorkerRole', 'worker')]:
+        properties = roles[resource]['Properties']
+        assert properties['RoleName'] == '${AWS::StackName}-' + name + '-role'
+        assert properties['PermissionsBoundary'] == 'LambdaPermissionsBoundaryArn'
+        tags = {tag['Key']: tag['Value'] for tag in properties['Tags']}
+        assert tags['forge-import-managed'] == 'true'
+
+    assert service['Parameters']['LambdaPermissionsBoundaryArn'][
+        'AllowedPattern'] == '^arn:aws[a-zA-Z-]*:iam::[0-9]{12}:policy/.+$'
+
+
+def test_permissions_boundary_caps_runtime_permissions():
+    identity = load_yaml(IDENTITY)
+    boundary = identity['Resources']['LambdaPermissionsBoundary']
+    assert boundary['Type'] == 'AWS::IAM::ManagedPolicy'
+    assert boundary['Properties']['ManagedPolicyName'] == (
+        '${IdentityRolePrefix}-lambda-boundary')
+    allowed = set()
+    for statement in boundary['Properties']['PolicyDocument']['Statement']:
+        assert statement['Effect'] == 'Allow'
+        resources = statement['Resource']
+        resources = resources if isinstance(resources, list) else [resources]
+        assert '*' not in resources
+        allowed |= actions(statement)
+    assert allowed == {
+        'logs:CreateLogStream', 'logs:PutLogEvents',
+        'secretsmanager:GetSecretValue',
+        'dynamodb:GetItem', 'dynamodb:UpdateItem',
+        'sqs:SendMessage', 'sqs:ReceiveMessage', 'sqs:DeleteMessage',
+        'sqs:GetQueueAttributes', 'sqs:ChangeMessageVisibility',
+    }
 
 
 def test_execution_role_resources_are_named_or_explicitly_broad_for_aws_limits():
@@ -281,10 +346,49 @@ def test_execution_role_resources_are_named_or_explicitly_broad_for_aws_limits()
     mappings = [item for item in broad
                 if actions(item) == {'lambda:CreateEventSourceMapping'}]
     assert len(mappings) == 1
-    # CreateEventSourceMapping has no resource type, so the function is bounded
-    # by a condition instead of the resource ARN.
     assert mappings[0]['Condition']['ArnLike']['lambda:FunctionArn'] == (
-        'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-*')
+        'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker')
+
+
+def test_execution_role_uses_exact_service_resource_names():
+    identity = load_yaml(IDENTITY)
+    execution = identity['Resources']['CloudFormationExecutionRole']
+    resources = set()
+    for statement in statements(execution):
+        value = statement['Resource']
+        values = value if isinstance(value, list) else [value]
+        resources |= set(values)
+    assert 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-receiver' in resources
+    assert 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker' in resources
+    assert 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ServiceStackName}-imports' in resources
+    assert 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ServiceStackName}-dlq' in resources
+    assert 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table:${ServiceStackName}-idempotency' not in resources
+    assert 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ServiceStackName}-idempotency' in resources
+    assert 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-receiver-errors' in resources
+    assert 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-queue-age' in resources
+    assert 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}' in resources
+    assert 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}/*' not in resources
+
+    for statement in statements(execution):
+        if 'apigateway:POST' in actions(statement):
+            assert 'apigateway:Request/ApiName' in str(statement.get('Condition', {})) or \
+                any('routes' in item or 'integrations' in item or 'stages' in item
+                    or 'deployments' in item for item in (
+                        statement['Resource'] if isinstance(statement['Resource'], list)
+                        else [statement['Resource']]))
+
+
+def test_alarm_names_are_fixed_by_the_stack():
+    service = load_yaml(SERVICE)
+    expected = {
+        'ReceiverErrorsAlarm': '${AWS::StackName}-receiver-errors',
+        'WorkerErrorsAlarm': '${AWS::StackName}-worker-errors',
+        'QueueAgeAlarm': '${AWS::StackName}-queue-age',
+        'DeadLetterAlarm': '${AWS::StackName}-dlq-not-empty',
+    }
+    for resource, name in expected.items():
+        assert service['Resources'][resource]['Properties']['AlarmName'] == name
+
 
 
 def test_templates_stay_within_the_inline_change_set_limit():
@@ -301,6 +405,17 @@ def test_identity_and_bootstrap_agree_on_the_artifact_bucket():
     assert bucket in BOOTSTRAP.read_text()
 
 
+def test_identity_tags_are_iam_safe():
+    identity = load_yaml(IDENTITY)
+    pattern = re.compile(r'^[\w\s_.:/=+\-@]*$')
+    for resource in identity['Resources'].values():
+        properties = resource.get('Properties', {})
+        for tag in properties.get('Tags', []):
+            assert pattern.fullmatch(tag['Key']), tag
+            assert pattern.fullmatch(tag['Value']), tag
+            assert '#' not in tag['Value']
+
+
 def test_runbook_has_no_local_deployment_commands():
     text = DOCS.read_text()
     assert '--template-file' not in text
@@ -311,5 +426,9 @@ def test_runbook_has_no_local_deployment_commands():
     assert 'deploy-forge-import-webhook.yml' in text
     assert ENVIRONMENT in text
     assert 'infra/github-oidc/forge-import-webhook-deploy-role.yaml' in text
+    assert 'FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN' in text
+    assert 'forge-import-identity-lambda-boundary' in text
+    assert 'prevent_self_review' in text
+    assert 'forge-import-managed' in text
     for path in DEPLOY_PATHS:
         assert path in text
