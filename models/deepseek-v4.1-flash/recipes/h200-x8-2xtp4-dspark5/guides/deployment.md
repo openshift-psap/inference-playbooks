@@ -20,7 +20,12 @@ defaults; maximum usable context still needs verification.
    `NodeDownloaded` on the intended node. Alternatively, stage the same revision
    on a namespace PVC, change the overlay URI to `pvc://<claim>/<path>`, and rerender.
    Use this prepared-PVC path if the benchmark importer cannot resolve a pinned HF URI.
-2. Label exactly one eligible cached node `inference-playbooks.openshift.io/deepseek-tp4-pair=true` to co-locate both pods. Allow pinned host memory for two independent copies of the Engram tables.
+2. For simultaneous comparison, launch the TP8 candidate first and wait until its
+   pod holds all eight GPUs on one node before launching this candidate. With both
+   nodes cached, the two TP4 pods can then use the other node without a node pin.
+   Verify both TP4 pods land on the same node; co-location is not guaranteed when
+   both nodes have free GPUs. Allow pinned host memory for two independent copies
+   of the Engram tables.
    Allow 32 allocatable CPUs and 768 GiB allocatable host memory across the serving
    pods plus system overhead. These are initial sizing requests, not measured peaks.
 3. Apply the generated manifest in the serving namespace. Check placement, GPU

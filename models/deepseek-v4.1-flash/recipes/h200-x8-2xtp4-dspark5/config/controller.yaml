@@ -20,10 +20,7 @@
 - op: replace
   path: /spec/template/containers/0/startupProbe
   value: {failureThreshold: 720, periodSeconds: 10}
-# Both TP4 pods must share the single node selected during cache preparation.
+# Launch after the TP8 candidate occupies the other node to co-locate both pods.
 - op: replace
   path: /spec/replicas
   value: 2
-- op: add
-  path: /spec/template/nodeSelector
-  value: {inference-playbooks.openshift.io/deepseek-tp4-pair: "true"}

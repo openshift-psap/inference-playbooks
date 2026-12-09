@@ -39,8 +39,6 @@ spec:
       volumeMounts:
       - mountPath: /dev/shm
         name: dshm
-    nodeSelector:
-      inference-playbooks.openshift.io/deepseek-tp4-pair: "true"
     volumes:
     - emptyDir:
         medium: Memory
