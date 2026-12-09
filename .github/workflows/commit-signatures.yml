@@ -3,6 +3,7 @@ name: Commit signatures
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
 
 permissions:
   contents: read
@@ -21,6 +22,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify every PR commit through GitHub
+        if: ${{ github.event_name == 'pull_request_target' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -30,3 +32,18 @@ jobs:
           python3 tools/verify_pr_signatures.py
           --repository "$REPOSITORY" --pr-number "$PR_NUMBER"
           --expected-head "$EXPECTED_HEAD"
+      # A queue entry lands commits that no pull request run verified as a set:
+      # grouped entries and the queue's own merge commits. Verify the exact
+      # range the queue will add, from the same default-branch tooling.
+      - name: Verify every queued commit through GitHub
+        if: ${{ github.event_name == 'merge_group' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: >-
+          python3 tools/verify_pr_signatures.py
+          --repository "$REPOSITORY"
+          --merge-group-base "$MERGE_GROUP_BASE"
+          --merge-group-head "$MERGE_GROUP_HEAD"

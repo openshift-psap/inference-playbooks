@@ -163,3 +163,72 @@ def test_gh_api_failure_and_malformed_json_fail_closed(monkeypatch):
     monkeypatch.setattr(signatures.subprocess, 'run', lambda *args, **kwargs: malformed)
     with pytest.raises(signatures.APIError, match='malformed JSON'):
         signatures.gh_json('repos/x/y/pulls/1')
+
+
+def comparison(commits, total=None, status='ahead'):
+    return {'status': status,
+            'total_commits': len(commits) if total is None else total,
+            'commits': commits}
+
+
+def group_run(base='a' * 40, head='b' * 40):
+    return signatures.main(['--repository', REPOSITORY,
+                            '--merge-group-base', base, '--merge-group-head', head])
+
+
+def test_merge_group_verifies_the_whole_queued_range(monkeypatch):
+    head = 'b' * 40
+    api = FakeAPI([comparison([commit('c' * 40), commit(head)])], {})
+    monkeypatch.setattr(signatures, 'gh_json', api)
+    assert group_run() == 0
+    assert api.calls == [f'repos/{REPOSITORY}/compare/{"a" * 40}...{head}']
+
+
+def test_merge_group_unverified_commit_fails_closed(monkeypatch, capsys):
+    head = 'b' * 40
+    api = FakeAPI([comparison([commit('c' * 40, False, 'unsigned'), commit(head)])], {})
+    monkeypatch.setattr(signatures, 'gh_json', api)
+    assert group_run() == 1
+    assert 'unverified merge group commits' in capsys.readouterr().err
+
+
+def test_merge_group_truncated_history_fails_closed(monkeypatch, capsys):
+    api = FakeAPI([comparison([commit('c' * 40)], total=signatures.MAX_PR_COMMITS + 1)], {})
+    monkeypatch.setattr(signatures, 'gh_json', api)
+    assert group_run() == 1
+    assert 'truncated history' in capsys.readouterr().err
+
+
+def test_merge_group_short_commit_list_fails_closed(monkeypatch, capsys):
+    api = FakeAPI([comparison([commit('c' * 40)], total=2)], {})
+    monkeypatch.setattr(signatures, 'gh_json', api)
+    assert group_run() == 1
+    assert 'truncated or malformed' in capsys.readouterr().err
+
+
+def test_merge_group_not_ahead_of_base_fails_closed(monkeypatch, capsys):
+    api = FakeAPI([comparison([commit('b' * 40)], status='behind')], {})
+    monkeypatch.setattr(signatures, 'gh_json', api)
+    assert group_run() == 1
+    assert 'not ahead' in capsys.readouterr().err
+
+
+def test_merge_group_range_must_end_at_the_queue_head(monkeypatch, capsys):
+    api = FakeAPI([comparison([commit('c' * 40)])], {})
+    monkeypatch.setattr(signatures, 'gh_json', api)
+    assert group_run() == 1
+    assert 'does not end at the queue head' in capsys.readouterr().err
+
+
+def test_merge_group_rejects_identical_base_and_head(capsys):
+    sha = 'a' * 40
+    assert group_run(base=sha, head=sha) == 1
+    assert 'identical' in capsys.readouterr().err
+
+
+def test_pull_request_and_merge_group_modes_are_exclusive(capsys):
+    with pytest.raises(SystemExit):
+        signatures.main(['--repository', REPOSITORY, '--pr-number', '7',
+                         '--merge-group-base', 'a' * 40, '--merge-group-head', 'b' * 40])
+    assert 'exactly one' in capsys.readouterr().err
+

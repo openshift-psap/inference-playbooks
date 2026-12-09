@@ -5,13 +5,16 @@ permissions:
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
 jobs:
   contributor-bundles:
     # Native per-architecture proof: the GitHub-hosted ARM64 runner builds,
-    # scans, and runs the image without AMD64 emulation.
+    # scans, and runs the image without AMD64 emulation. Queue entries reuse
+    # the pull request runs; only the required checks repeat there.
+    if: ${{ github.event_name != 'merge_group' }}
     strategy:
       fail-fast: false
       matrix:
