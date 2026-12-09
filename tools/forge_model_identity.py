@@ -67,6 +67,25 @@ def checkpoint_identity(recipe, model):
     return candidates.pop()
 
 
+def tested_model_identity(recipe, model):
+    """Canonical serving identity; presentation and unrelated variants are not inputs."""
+    try:
+        checkpoint = checkpoint_identity(recipe, model)
+    except ValueError:
+        # An ambiguous local path cannot prove a particular declared variant.
+        # Retain all candidates instead of guessing which checkpoint was loaded.
+        checkpoint = None
+    declaration = {key: model[key] for key in
+                   ('model_id', 'huggingface_id', 'model_type', 'architectures') if key in model}
+    variants = [
+        {key: item[key] for key in ('name', 'huggingface_id') if key in item}
+        for item in model.get('quantizations', [])
+        if checkpoint is None or item.get('huggingface_id', model.get('huggingface_id')) == checkpoint
+    ]
+    declaration['quantizations'] = sorted(variants, key=lambda item: (item.get('name', ''), item.get('huggingface_id', '')))
+    return {'serving_model': recipe['serving']['model'], 'declaration': declaration}
+
+
 def validate_model_identity(document, recipe, model):
     served_model = recipe['serving']['model']
     for test in document['tests']:

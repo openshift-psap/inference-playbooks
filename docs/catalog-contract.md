@@ -1,5 +1,11 @@
 # V4 catalog and publication contract (JSON version 2)
 
+Reviewed recipes with `authorship` use the
+[per-platform benchmark validation policy](recipe-maturity.md), including
+independent contribution-origin labels. Its additive `maturity_labels`,
+`declared_maturity`, and `authorship` fields supersede legacy maturity/badge
+rules below for those entries. Unknown engines do not prevent Forge validation.
+
 Build with `tools/build-site.py`. The catalog at `.build/site/catalog.json` is
 generated, ignored, and never committed. The site and catalog are one artifact
 with `build-provenance.json` containing the source SHA, dirty-preview flag, and

@@ -242,6 +242,12 @@ handle any storage uploads. Import alone never promotes recipe maturity.
 
 Put harness inputs and trace provenance in `benchmarks/`, commit
 `results/<run-id>/run.yaml` and `result.json`. Link from `benchmark_runs`.
+For new recipes, record the original author's GitHub login and originating PR in
+`authorship: {author: LOGIN, pr: NUMBER}`. The catalog derives exact-platform
+validation from qualifying committed Forge evidence. See
+[recipe origin and benchmark validation](docs/recipe-maturity.md).
+Historical recipes are migrated only after individual originating-PR review.
+
 Use `maturity: day-zero` for initial configs with minimal confidence, or
 `maturity: contributed` for reviewed recipes provided by other Red Hat
 engineers that have not been independently tested on our infrastructure.

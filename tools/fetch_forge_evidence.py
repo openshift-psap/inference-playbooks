@@ -536,7 +536,7 @@ def deployment_serving_values(deployment, log):
     return {'model_revision': revision or 'main', 'image_digest': digests.pop()}
 
 
-def tested_inputs(repo, relative, expected_revision, require_clean=None):
+def tested_inputs(repo, relative, expected_revision, require_clean=None, *, platform=None):
     """Compare deployment inputs with the tested snapshot, also for local admission hits."""
     path = checked_path(repo, relative)
     if require_clean is not None:
@@ -545,26 +545,26 @@ def tested_inputs(repo, relative, expected_revision, require_clean=None):
     # Compare all deployment inputs with the exact tested Git snapshot.
     tested = load_unique_yaml(subprocess.run(['git', '-C', str(repo), 'show', f'{expected_revision}:{relative}'],
                               check=True, capture_output=True, text=True).stdout)
-    current = dict(recipe)
     # Evidence references are outputs, not deployment inputs. Replacement can
     # remove earlier runs that were still indexed when this execution was tested.
-    for data in (tested, current):
-        data.pop('benchmark_runs', None)
+    from recipe_inputs import deployment_recipe
+    tested, current = deployment_recipe(tested, platform), deployment_recipe(recipe, platform)
     if tested != current:
         raise ValueError('merged recipe differs from tested revision')
     model_relative = str(path.parent.parent.parent.relative_to(repo) / 'model.yaml')
     inputs = [recipe['hardware_profile'], model_relative]
     inputs.extend(str((path.parent / manifest['path']).relative_to(repo))
                   for manifest in recipe.get('deployment', {}).get('manifests', []))
-    inputs.extend(str((path.parent / p['overrides']).relative_to(repo)) for p in recipe['platforms'])
+    platforms = current['platforms']
+    inputs.extend(str((path.parent / p['overrides']).relative_to(repo)) for p in platforms)
     inputs.extend(str((path.parent / p['pinned_manifest']).relative_to(repo))
-                  for p in recipe['platforms'] if p.get('pinned_manifest'))
+                  for p in platforms if p.get('pinned_manifest'))
     # Forge bundle v1 launches the entire immediate platform directory. Check
     # inventory additions/removals too, including on metadata-only receipt hits.
     inputs.extend(str((path.parent / 'manifests' / f'{p["stack"]}-{p["version"]}').relative_to(repo))
-                  for p in recipe['platforms'])
+                  for p in platforms)
     inputs.extend(str(checked_path(repo, str(path.parent.relative_to(repo) / p['config'])).relative_to(repo))
-                  for p in recipe['platforms'] if p.get('config'))
+                  for p in platforms if p.get('config'))
     if require_clean is not None:
         for input_path in [*inputs, str(path.parent.relative_to(repo) / 'config')]:
             require_clean(input_path)
@@ -654,6 +654,7 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
                               for run in candidates):
         raise ValueError('selected execution has nonterminal direct children')
     prepared = []
+    configuration_bound = True
     artifact_count = 0
     for child in candidates:
         if child['info']['status'] != 'FINISHED':
@@ -681,6 +682,7 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
             manifest_bound = True
         path, recipe, profile, platform = attribution(repo, values, expected_revision, pr_number,
                                                      verified_private=verified_private)
+        configuration_bound = configuration_bound and manifest_bound
         artifact_path, raw = artifact
         document = json.loads(raw)
         safe_artifact(document)
@@ -782,7 +784,8 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
         updated_recipes[path] = append_reference(text, reference)
     if require_parent:
         from forge_admission import admission_key, prepare_admission
-        receipt_path, receipt_text, admission = prepare_admission(repo, prepared)
+        receipt_path, receipt_text, admission = prepare_admission(
+            repo, prepared, bind_configuration=configuration_bound)
         key = admission_key(admission['receipt'])
         previous = getattr(admissions, 'positive_outputs', {}).get(key, set())
         if previous - set(admission['records']):
