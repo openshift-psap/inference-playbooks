@@ -39,7 +39,9 @@ SQS import queue  (visibility 360 s, 4-day retention, 5 receives -> DLQ)
 Worker Lambda  (512 MB, 60 s, max concurrency 5, partial batch failures)
   - DynamoDB delivery claim (duplicate/retry control)
   - live PR head, current selected run, requester permission, live check
-  - DynamoDB per-check import lease (one dispatch per pinned click)
+  - DynamoDB per-check import lease (one dispatch per pinned click; the 300 s
+    lease is shorter than the 360 s SQS visibility so a crashed invocation can
+    be reclaimed)
   - PATCH check to in_progress, then dispatch benchmark-import-pr.yml
     with the short-lived HMAC attestation
   - ambiguous transport outcome: mark unknown, queue one delayed

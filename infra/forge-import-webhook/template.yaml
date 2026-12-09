@@ -326,7 +326,7 @@ Resources:
           MAX_PAYLOAD_BYTES: '200000'
           MAX_DISPATCH_ATTEMPTS: !Ref MaxDispatchAttempts
           RECONCILE_DELAY_SECONDS: !Ref ReconcileDelaySeconds
-          LEASE_SECONDS: '900'
+          LEASE_SECONDS: '300'
           DELIVERY_TTL_SECONDS: '2592000'
           SERVICE_VERSION: !Ref ServiceVersion
           LOG_LEVEL: INFO

@@ -131,7 +131,7 @@ def worker_settings(**overrides):
                   mlflow_tracking_uri='https://mlflow.example',
                   mlflow_workspace=WORKSPACE, max_payload_bytes=200_000,
                   max_dispatch_attempts=3, reconcile_delay_seconds=120,
-                  lease_seconds=900, delivery_ttl_seconds=2_592_000,
+                  lease_seconds=300, delivery_ttl_seconds=2_592_000,
                   service_version='test', log_level='INFO')
     values.update(overrides)
     return WorkerSettings(**values)

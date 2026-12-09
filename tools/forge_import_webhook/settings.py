@@ -109,7 +109,7 @@ class WorkerSettings:
             max_payload_bytes=_integer('MAX_PAYLOAD_BYTES', 200_000, maximum=262_144),
             max_dispatch_attempts=_integer('MAX_DISPATCH_ATTEMPTS', 3, maximum=5),
             reconcile_delay_seconds=_integer('RECONCILE_DELAY_SECONDS', 120, maximum=900),
-            lease_seconds=_integer('LEASE_SECONDS', 900, minimum=60, maximum=3600),
+            lease_seconds=_integer('LEASE_SECONDS', 300, minimum=60, maximum=3600),
             delivery_ttl_seconds=_integer('DELIVERY_TTL_SECONDS', 2_592_000, minimum=3600),
             service_version=_version(),
             log_level=_log_level(),
