@@ -48,6 +48,7 @@ def git(repo, *args):
 def prepare_admission(repo, prepared, *, bind_configuration=False):
     """Called only after the complete positive output set passed import validation."""
     from recipe_inputs import configuration_digest
+    from forge_model_identity import tested_model_identity
     algorithm = git(repo, 'rev-parse', '--show-object-format').strip()
     if algorithm not in {'sha1', 'sha256'}:
         raise ValueError('unsupported Git object format')
@@ -69,6 +70,9 @@ def prepare_admission(repo, prepared, *, bind_configuration=False):
                          'harness': run['harness'], 'files': blobs})
         if bind_configuration:
             outputs[-1]['configuration_sha256'] = configuration_digest(repo, recipe_path, run['platform'])
+            outputs[-1]['tested_model'] = tested_model_identity(
+                load_unique_yaml(recipe_path.read_text()),
+                load_unique_yaml((recipe_path.parents[2] / 'model.yaml').read_text()))
         if run_path in records:
             raise ValueError('duplicate Forge admission output')
         records[run_path] = run
@@ -80,7 +84,8 @@ def prepare_admission(repo, prepared, *, bind_configuration=False):
     if receipt_path.is_file():
         previous = json.loads(receipt_path.read_text(), object_pairs_hook=unique_object)
         legacy = {**receipt, 'version': 1, 'outputs': [
-            {key: value for key, value in output.items() if key != 'configuration_sha256'} for output in outputs]}
+            {key: value for key, value in output.items() if key not in {'configuration_sha256', 'tested_model'}}
+            for output in outputs]}
         if previous == legacy:
             receipt = previous
     return anchor.parent / RECEIPT, json.dumps(receipt, indent=2, sort_keys=True) + '\n', {
@@ -153,12 +158,19 @@ def load_admissions(repo, *, recipe_paths=None, allow_recipe_edits=False):
             if not isinstance(reference, str):
                 raise ValueError('Forge benchmark reference must be a canonical relative path')
             run_path = f'{recipe_path.parent.relative_to(repo)}/{reference}'
-            path = committed(run_path)
+            path = checked_path(repo, run_path)
             if not path.is_relative_to(recipe_path.parent):
                 raise ValueError('Forge benchmark reference escapes recipe')
             run = load_unique_yaml(path.read_text())
             if run.get('evidence_source') != 'forge-kpis':
+                # A dirty Forge record cannot evade integrity checks by changing
+                # its source label. Other evidence never participates in admission.
+                if run_path in dirty and run_path in tree:
+                    original = load_unique_yaml(git(repo, 'show', f'HEAD:{run_path}'))
+                    if original.get('evidence_source') == 'forge-kpis':
+                        committed(run_path)
                 continue
+            path = committed(run_path)
             validator.validate(run)
             if run_path in records or run['run_id'] in run_ids:
                 raise ValueError('duplicate referenced Forge run')
@@ -205,12 +217,26 @@ def load_admissions(repo, *, recipe_paths=None, allow_recipe_edits=False):
         for output in receipt['outputs']:
             fields = {'recipe_path', 'run_path', 'benchmark_run_id', 'harness', 'files'}
             if receipt['version'] == 2:
-                fields.add('configuration_sha256')
+                fields.update({'configuration_sha256', 'tested_model'})
             if not isinstance(output, dict) or set(output) != fields:
                 raise ValueError('invalid Forge admission output')
             if receipt['version'] == 2 and not re.fullmatch(
                     r'sha256:[a-f0-9]{64}', str(output['configuration_sha256'])):
                 raise ValueError('invalid Forge configuration fingerprint')
+            if receipt['version'] == 2:
+                from forge_model_identity import tested_model_identity
+                identity = output['tested_model']
+                if (not isinstance(identity, dict) or set(identity) != {'serving_model', 'declaration'}
+                        or not isinstance(identity['serving_model'], str) or not identity['serving_model']
+                        or not isinstance(identity['declaration'], dict)):
+                    raise ValueError('invalid Forge tested model identity')
+                try:
+                    normalized = tested_model_identity(
+                        {'serving': {'model': identity['serving_model']}}, identity['declaration'])
+                except (KeyError, TypeError, AttributeError):
+                    raise ValueError('invalid Forge tested model identity') from None
+                if normalized != identity:
+                    raise ValueError('Forge tested model identity is not canonical')
             run_path = output['run_path']
             if not isinstance(run_path, str) or run_path not in records or run_path in covered:
                 raise ValueError('Forge admission output is missing, duplicate, or unreferenced')
