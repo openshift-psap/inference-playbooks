@@ -465,6 +465,10 @@ location; removing size caps does not change repository publication policy.
 
 ### Developer verification
 
+Native Apple Silicon checks run in the dedicated `Native macOS` workflow.
+See [native CI coverage and infrastructure recovery](macos-ci.md) for change
+selection, scheduled/manual coverage, and the single runner-acquisition retry.
+
 Run from the repository root. These tests use synthetic data, not model evidence:
 
 ```sh
