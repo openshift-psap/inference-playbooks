@@ -122,9 +122,10 @@ def test_configuration_summary_explains_parallelism_without_json_or_schema_point
     expect(page.locator('.configuration-details')).to_contain_text('The manifest defines each role.')
 
 
-def test_technical_details_preserve_source_specs_and_command_caveat(page, served):
+@pytest.mark.parametrize('has_image', [True, False], ids=['explicit-image', 'controller-selected'])
+def test_technical_details_preserve_source_specs_and_command_caveat(page, served, has_image):
     payload = copy.deepcopy(served[1])
-    entry = payload['entries'][0]
+    entry = next(entry for entry in payload['entries'] if bool(entry['serving']['image']) == has_image)
     entry['specs'] = [
         {'label': 'Declared setting', 'state': 'resolved', 'value': 42, 'source': 'recipe.yaml#/serving/port'},
         {'label': 'Legacy setting', 'state': 'unverified', 'value': None, 'source': 'config/legacy.yaml#/value'},
@@ -136,7 +137,8 @@ def test_technical_details_preserve_source_specs_and_command_caveat(page, served
     technical.locator('summary').click()
     expect(technical).to_contain_text(entry['hardware']['path'])
     expect(technical).to_contain_text(f"revision {entry['hardware']['revision']}")
-    expect(technical).to_contain_text(entry['serving']['image'])
+    image_row = technical.get_by_role('row').filter(has=page.get_by_role('cell', name='Image', exact=True))
+    expect(image_row.get_by_role('cell').nth(1)).to_have_text(entry['serving']['image'] or 'Unknown')
     expect(technical).to_contain_text(entry['command_note'])
     expect(technical).to_contain_text('Declared setting: 42')
     expect(technical).to_contain_text('Legacy setting: Unverified source note — inspect final artifacts')
