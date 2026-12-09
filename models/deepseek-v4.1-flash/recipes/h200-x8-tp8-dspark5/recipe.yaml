@@ -44,3 +44,6 @@ deployment:
   status:
     state: needs-verification
     note: Targets RHOAI 3.6 GA with vLLM 0.31.0; actual runtime and performance are unverified.
+benchmark_runs:
+- results/forge-e784cb5a89f34fca96ff677840719513-guidellm/run.yaml
+- results/forge-e784cb5a89f34fca96ff677840719513-aiperf/run.yaml
