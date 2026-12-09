@@ -58,7 +58,7 @@ class ReceiverSettings:
             webhook_secret_arn=_text('WEBHOOK_SECRET_ARN',
                                      re.compile(r'arn:aws[a-z-]*:secretsmanager:[^\s]+'), maximum=512),
             queue_url=queue_url,
-            max_payload_bytes=_integer('MAX_PAYLOAD_BYTES', 1_048_576, maximum=1_048_576),
+            max_payload_bytes=_integer('MAX_PAYLOAD_BYTES', 200_000, maximum=262_144),
             service_version=_version(),
             log_level=_log_level(),
         )
@@ -106,7 +106,7 @@ class WorkerSettings:
             dispatch_ref=_text('DISPATCH_REF', BRANCH, 'main'),
             mlflow_tracking_uri=_text('MLFLOW_TRACKING_URI', re.compile(r'https://[^\s]+')),
             mlflow_workspace=_text('MLFLOW_WORKSPACE', SLUG, 'forge-sandbox'),
-            max_payload_bytes=_integer('MAX_PAYLOAD_BYTES', 1_048_576, maximum=1_048_576),
+            max_payload_bytes=_integer('MAX_PAYLOAD_BYTES', 200_000, maximum=262_144),
             max_dispatch_attempts=_integer('MAX_DISPATCH_ATTEMPTS', 3, maximum=5),
             reconcile_delay_seconds=_integer('RECONCILE_DELAY_SECONDS', 120, maximum=900),
             lease_seconds=_integer('LEASE_SECONDS', 900, minimum=60, maximum=3600),

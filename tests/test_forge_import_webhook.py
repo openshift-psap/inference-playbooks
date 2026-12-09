@@ -129,7 +129,7 @@ def worker_settings(**overrides):
                   queue_url=QUEUE_URL, table_name='forge-import-webhook-idempotency',
                   workflow_file='benchmark-import-pr.yml', dispatch_ref='main',
                   mlflow_tracking_uri='https://mlflow.example',
-                  mlflow_workspace=WORKSPACE, max_payload_bytes=1_048_576,
+                  mlflow_workspace=WORKSPACE, max_payload_bytes=200_000,
                   max_dispatch_attempts=3, reconcile_delay_seconds=120,
                   lease_seconds=900, delivery_ttl_seconds=2_592_000,
                   service_version='test', log_level='INFO')
@@ -137,7 +137,7 @@ def worker_settings(**overrides):
     return WorkerSettings(**values)
 
 
-def receiver_runtime(monkeypatch, queue=None, metrics=None, max_payload_bytes=1_048_576):
+def receiver_runtime(monkeypatch, queue=None, metrics=None, max_payload_bytes=200_000):
     from forge_import_webhook.runtime import ReceiverRuntime
     runtime = ReceiverRuntime(receiver_settings(max_payload_bytes=max_payload_bytes),
                               secrets=Secrets(), queue=queue or Queue(),

@@ -289,7 +289,7 @@ Resources:
           GITHUB_REPOSITORY: !Ref RepositoryFullName
           WEBHOOK_SECRET_ARN: !Ref WebhookSecret
           QUEUE_URL: !Ref ImportQueue
-          MAX_PAYLOAD_BYTES: '1048576'
+          MAX_PAYLOAD_BYTES: '200000'
           SERVICE_VERSION: !Ref ServiceVersion
           LOG_LEVEL: INFO
       Role: !GetAtt ReceiverRole.Arn
@@ -323,7 +323,7 @@ Resources:
           DISPATCH_REF: main
           MLFLOW_TRACKING_URI: !Ref MlflowTrackingUri
           MLFLOW_WORKSPACE: !Ref MlflowWorkspace
-          MAX_PAYLOAD_BYTES: '1048576'
+          MAX_PAYLOAD_BYTES: '200000'
           MAX_DISPATCH_ATTEMPTS: !Ref MaxDispatchAttempts
           RECONCILE_DELAY_SECONDS: !Ref ReconcileDelaySeconds
           LEASE_SECONDS: '900'

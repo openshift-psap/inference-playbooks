@@ -28,7 +28,8 @@ API Gateway HTTP API  POST /github/webhook      GET /health
         v
 Receiver Lambda  (256 MB, 10 s)
   - verify X-Hub-Signature-256 over the raw body (or decoded base64)
-  - bound body size, event type, action, repository, check identity
+  - bound body size to 200 KB (below the 256 KB SQS message limit), event
+    type, action, repository, and check identity
   - enqueue {delivery, received_at, event, payload}; never log the payload
         |
         v
