@@ -118,7 +118,12 @@ def test_serving_edits_invalidate_without_mutating_evidence(validated, change):
             'model': repo / 'models/test/model.yaml',
             'new-manifest': path.parent / 'manifests/vllm-0.24.0/extra.yaml',
         }[change]
-        target.write_text((target.read_text() if target.exists() else '') + '\nchanged: true\n')
+        if change == 'model':
+            model = yaml.safe_load(target.read_text())
+            model['huggingface_id'] = 'different/model'
+            target.write_text(yaml.safe_dump(model))
+        else:
+            target.write_text((target.read_text() if target.exists() else '') + '\nchanged: true\n')
     entry = evaluate(repo, path)
     assert entry['maturity'] == 'day-zero'
     assert 'Serving inputs changed' in entry['validation']['reason']
@@ -168,6 +173,7 @@ def test_legacy_migration_is_explicit(validated):
     receipt['version'] = 1
     for output in receipt['outputs']:
         output.pop('configuration_sha256')
+        output.pop('tested_model')
     receipt_path.write_text(json.dumps(receipt))
     commit_evidence(repo)
     assert 'reviewed configuration binding' in evaluate(repo, path)['validation']['reason']
@@ -194,8 +200,70 @@ def test_repeat_import_does_not_upgrade_legacy_receipt(parent_intake):
     receipt['version'] = 1
     for output in receipt['outputs']:
         output.pop('configuration_sha256')
+        output.pop('tested_model')
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
     commit_evidence(repo)
     before = receipt_path.read_bytes()
     import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
     assert receipt_path.read_bytes() == before
+
+
+def test_model_comment_and_unrelated_variant_preserve_receipt(parent_intake):
+    repo, path, revision, client, _, _, _ = parent_intake
+    import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
+    receipt_path = next(path.parent.glob('results/*/forge-import.json'))
+    before = receipt_path.read_bytes()
+    model_path = repo / 'models/test/model.yaml'
+    model = yaml.safe_load(model_path.read_text())
+    model['quantizations'].append({'name': 'new-variant', 'huggingface_id': 'example/unrelated'})
+    model_path.write_text(yaml.safe_dump(model) + '\n# Documentation-only edit\n')
+    import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
+    assert receipt_path.read_bytes() == before
+
+
+@pytest.mark.parametrize('committed', [False, True])
+def test_non_forge_edits_preserve_validation(validated, committed):
+    repo, path, _ = validated
+    directory = path.parent / 'results/local'
+    directory.mkdir()
+    run_path = directory / 'run.yaml'
+    run_path.write_text('evidence_source: local-guidellm\nrun_id: local\n')
+    (directory / 'result.json').write_text('{}')
+    recipe = yaml.safe_load(path.read_text())
+    recipe['benchmark_runs'].append('results/local/run.yaml')
+    path.write_text(yaml.safe_dump(recipe))
+    if committed:
+        commit_evidence(repo)
+    run_path.write_text(run_path.read_text() + '\n')
+    assert evaluate(repo, path)['maturity'] == 'validated'
+
+
+def test_dirty_forge_relabel_cannot_bypass_admission(validated):
+    repo, path, _ = validated
+    run_path = next(path.parent.glob('results/*/run.yaml'))
+    run = yaml.safe_load(run_path.read_text())
+    run['evidence_source'] = 'local-guidellm'
+    run_path.write_text(yaml.safe_dump(run))
+    assert evaluate(repo, path)['validation']['state'] == 'none'
+
+
+def test_checkpoint_change_preserves_historical_replay(validated):
+    from validate import validate_benchmark_run
+    repo, path, _ = validated
+    recipe = yaml.safe_load(path.read_text())
+    recipe['serving']['model'] = 'different/model'
+    path.write_text(yaml.safe_dump(recipe))
+    for run_path in path.parent.glob('results/*/run.yaml'):
+        errors, _ = validate_benchmark_run(repo, run_path, yaml.safe_load(run_path.read_text()))
+        assert not errors
+    assert evaluate(repo, path)['maturity'] == 'day-zero'
+
+
+def test_model_presentation_preserves_validation(validated):
+    repo, path, _ = validated
+    model_path = repo / 'models/test/model.yaml'
+    model = yaml.safe_load(model_path.read_text())
+    model['presentation'] = {'description': 'New description'}
+    model['quantizations'].append({'name': 'unrelated', 'huggingface_id': 'other/checkpoint'})
+    model_path.write_text(yaml.safe_dump(model) + '\n# A comment\n')
+    assert evaluate(repo, path)['maturity'] == 'validated'

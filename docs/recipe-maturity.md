@@ -51,8 +51,8 @@ Non-Forge evidence does not change the original author's owner/contributor statu
 
 ## Configuration continuity
 
-Version 2 Forge receipts add `configuration_sha256` to each output. The
-fingerprint covers serving recipe fields, the selected platform, model metadata,
+Version 2 Forge receipts add `configuration_sha256` and `tested_model` to each
+output. The fingerprint covers serving recipe fields, the selected platform, canonical model identity,
 hardware profile, selected platform overrides/manifests, declared deployment
 manifests and shared configuration inputs. Rendering changes therefore also
 invalidate evidence when their resulting artifacts change. Other platforms'
@@ -63,6 +63,9 @@ image lifecycle prose and deployment verification prose are excluded. Editing
 guides does not invalidate validation. Serving input changes in the same PR or
 later PRs do. Old measurements remain visible, but no longer validate the changed
 configuration. Reverting to matching inputs restores applicability.
+Model YAML comments, presentation and unrelated checkpoint variants are excluded.
+The receipt retains the tested serving model and canonical declaration so old
+KPI measurements replay against their original identity after a checkpoint change.
 
 Site builds need no network or historical tested Git objects to check a v2
 receipt. Dirty evidence/receipts cannot grant validation in previews. A valid
@@ -83,7 +86,9 @@ For each approved originating PR:
 3. In the recipe-specific migration PR, add authorship and upgrade that receipt
    to version 2, adding the digest returned by
    `recipe_inputs.configuration_digest(repo, recipe_path, run["platform"])`
-   for each output. Keep existing blob identities and run/result files intact.
+    for each output, plus `tested_model` from
+    `forge_model_identity.tested_model_identity(recipe, model)` after the tested
+    input comparison. Keep existing blob identities and run/result files intact.
 4. Reconcile stale deployment/guide wording with the tested facts. Preserve
    unknown runtime information and claims the benchmark did not establish.
 5. Confirm the intended platform is validated and other historical recipes'

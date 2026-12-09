@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from recipe_evidence import load_unique_yaml
+from forge_model_identity import tested_model_identity
 
 
 def deployment_recipe(recipe, platform=None):
@@ -29,7 +30,7 @@ def configuration_digest(repo, path, platform):
         raise ValueError('tested platform is not uniquely present in recipe')
     target = selected['platforms'][0]
     inputs = [
-        repo / recipe['hardware_profile'], path.parents[2] / 'model.yaml',
+        repo / recipe['hardware_profile'],
         path.parent / target['overrides'],
         path.parent / 'manifests' / f'{platform["stack"]}-{platform["version"]}',
     ]
@@ -48,5 +49,11 @@ def configuration_digest(repo, path, platform):
                 raise ValueError('serving inputs must be regular repository files')
             if candidate.is_file():
                 files[candidate.relative_to(repo).as_posix()] = hashlib.sha256(candidate.read_bytes()).hexdigest()
-    payload = json.dumps({'recipe': selected, 'files': files}, sort_keys=True, separators=(',', ':'))
+    model_path = path.parents[2] / 'model.yaml'
+    if model_path.is_symlink() or not model_path.resolve().is_relative_to(repo):
+        raise ValueError('serving inputs must be regular repository files')
+    model = load_unique_yaml(model_path.read_text())
+    identity = tested_model_identity(recipe, model)
+    payload = json.dumps({'recipe': selected, 'model_identity': identity, 'files': files},
+                         sort_keys=True, separators=(',', ':'))
     return 'sha256:' + hashlib.sha256(payload.encode()).hexdigest()

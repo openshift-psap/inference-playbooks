@@ -33,6 +33,33 @@ def catalog(repo=REPO):
     return build_catalog(repo, BUILD)
 
 
+def test_authored_checkpoint_change_retains_historical_evidence(repo):
+    from forge_model_identity import tested_model_identity
+    from recipe_inputs import configuration_digest
+    path = repo / 'models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/recipe.yaml'
+    recipe = yaml.safe_load(path.read_text())
+    recipe['authorship'] = {'author': 'thameem-abbas', 'pr': 210}
+    path.write_text(yaml.safe_dump(recipe))
+    model = yaml.safe_load((path.parents[2] / 'model.yaml').read_text())
+    receipt_path = next(path.parent.glob('results/*/forge-import.json'))
+    receipt = json.loads(receipt_path.read_text())
+    receipt['version'] = 2
+    for output in receipt['outputs']:
+        output['configuration_sha256'] = configuration_digest(repo, path, {'stack': 'rhoai', 'version': '3.6'})
+        output['tested_model'] = tested_model_identity(recipe, model)
+    receipt_path.write_text(json.dumps(receipt))
+    subprocess.run(['git', 'add', '.'], cwd=repo, check=True)
+    subprocess.run(['git', '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
+                    '-c', 'user.email=test@example.com', 'commit', '-qm', 'Reviewed fixture'], cwd=repo, check=True)
+    before = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    assert before['maturity'] == 'validated'
+    recipe['serving']['model'] = 'different/checkpoint'
+    path.write_text(yaml.safe_dump(recipe))
+    after = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    assert after['maturity'] == 'day-zero'
+    assert after['evidence'] == before['evidence']
+
+
 def write_settings(repo, settings):
     (repo / 'site').mkdir(exist_ok=True)
     (repo / 'site/settings.yaml').write_text(yaml.safe_dump(settings))
