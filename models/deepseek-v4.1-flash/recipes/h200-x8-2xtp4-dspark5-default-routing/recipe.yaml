@@ -22,13 +22,14 @@ serving:
   parallelism: {mode: tp, tp: 4}
   config_overrides: true
   resources:
-    requests: {cpu: "16", memory: 384Gi}
-    limits: {cpu: "16", memory: 384Gi}
+    requests: {cpu: "32", memory: 384Gi}
+    limits: {cpu: "32", memory: 384Gi}
   env:
     - {name: HOME, value: /tmp}
     - {name: VLLM_ENGINE_READY_TIMEOUT_S, value: "3600"}
   port: 8000
   args:
+    - {flag: --gpu-memory-utilization, value: "0.90", required: true, why: Explicitly budget 90 percent of GPU memory for each serving instance.}
     - {flag: --tokenizer-mode, value: deepseek_v41, required: true, why: Select the V4.1 prompt encoding.}
     - {flag: --kv-cache-dtype, value: fp8, required: true, why: Use the model-specific packed KV format on Hopper.}
     - {flag: --engram-config, value: '{"cpu_offload":true}', required: true, why: Place Engram tables in pinned host memory for TP4.}

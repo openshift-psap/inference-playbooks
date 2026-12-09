@@ -30,7 +30,7 @@ defaults; maximum usable context still needs verification.
    Verify both TP4 pods land on the same node; co-location is not guaranteed when
    both nodes have free GPUs. Allow pinned host memory for two independent copies
    of the Engram tables.
-   Allow 32 allocatable CPUs and 768 GiB allocatable host memory across the serving
+    Allow 64 allocatable CPUs and 768 GiB allocatable host memory across the serving
    pods plus system overhead. These are initial sizing requests, not measured peaks.
 3. Apply the generated manifest in the serving namespace. Check placement, GPU
    counts, startup logs for the resolved cache format and DSpark, then exercise

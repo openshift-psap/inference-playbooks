@@ -15,9 +15,10 @@ spec:
     containers:
     - env:
       - name: VLLM_ADDITIONAL_ARGS
-        value: --tokenizer-mode deepseek_v41 --kv-cache-dtype fp8 --engram-config
-          '{"cpu_offload":true}' --tool-call-parser deepseek_v41 --enable-auto-tool-choice
-          --reasoning-parser deepseek_v41 --speculative-config '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":true}'
+        value: --gpu-memory-utilization 0.90 --tokenizer-mode deepseek_v41 --kv-cache-dtype
+          fp8 --engram-config '{"cpu_offload":true}' --tool-call-parser deepseek_v41
+          --enable-auto-tool-choice --reasoning-parser deepseek_v41 --speculative-config
+          '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":true}'
           --language-model-only
       - name: HOME
         value: /tmp
@@ -26,11 +27,11 @@ spec:
       name: main
       resources:
         limits:
-          cpu: "16"
+          cpu: "32"
           memory: 384Gi
           nvidia.com/gpu: "4"
         requests:
-          cpu: "16"
+          cpu: "32"
           memory: 384Gi
           nvidia.com/gpu: "4"
       startupProbe:

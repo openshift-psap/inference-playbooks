@@ -15,7 +15,7 @@
   path: /spec/template/containers/0/env/0
 - op: add
   path: /spec/template/containers/0/resources/limits/cpu
-  value: "16"
+  value: "32"
 # Inherit the controller's TLS-aware probe handler.
 - op: replace
   path: /spec/template/containers/0/startupProbe
