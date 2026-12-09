@@ -1,8 +1,12 @@
-# DeepSeek V4.1 Flash: 2 × TP4 on H200
+# DeepSeek V4.1 Flash: 2 × TP4 on H200 with default routing
 
 This [day-zero recipe](../recipe.yaml) targets RHOAI 3.6 GA with vLLM 0.31.0.
 The [generated LLMInferenceService](../manifests/rhoai-3.6/llminferenceservice.yaml)
 uses the controller-selected runtime. Record the actual engine and image at test time.
+
+Routing uses the installed controller defaults: this recipe does not declare
+`spec.router` or select a specific load-balancing algorithm. Record the effective
+routing policy at test time.
 
 The [upstream H200 text-only DSpark recipe](https://recipes.vllm.ai/deepseek-ai/DeepSeek-V4.1-Flash.md?hardware=h200&features=tool_calling,reasoning,spec_decoding,text_only)
 uses TP4 with host Engram offload. This candidate replicates that configuration twice.

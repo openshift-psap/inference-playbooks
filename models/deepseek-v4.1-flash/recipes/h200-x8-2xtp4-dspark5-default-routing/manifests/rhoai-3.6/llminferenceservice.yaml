@@ -1,7 +1,7 @@
 apiVersion: serving.kserve.io/v1alpha2
 kind: LLMInferenceService
 metadata:
-  name: deepseek-v4-1-flash-h200-x8
+  name: deepseek-v4-1-flash-h200-x8-2xtp4-dspark5-default-routing
 spec:
   model:
     name: deepseek-ai/DeepSeek-V4.1-Flash-1017

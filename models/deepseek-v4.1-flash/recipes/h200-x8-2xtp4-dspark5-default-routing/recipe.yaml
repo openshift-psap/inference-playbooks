@@ -1,5 +1,5 @@
 schema_version: 4
-recipe_id: deepseek-v4.1-flash-h200-x8
+recipe_id: deepseek-v4.1-flash-h200-x8-2xtp4-dspark5-default-routing
 model_id: deepseek-v4.1-flash
 platforms:
   - stack: rhoai
@@ -7,7 +7,7 @@ platforms:
     overrides: platforms/rhoai-3.6.yaml
 hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml
 workload_profile: guidellm-8k1k
-deployment_mode: 2x-tp4-aggregated-dspark5
+deployment_mode: 2x-tp4-aggregated-dspark5-default-routing
 optimization_intent: throughput
 maturity: day-zero
 quantization: native-MXFP8-MXFP4
