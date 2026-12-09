@@ -195,7 +195,10 @@ maintainer path, which is authorized by the workflow actor.
 
 The approval-gated AWS deployment, App changes, secret population, sequencing,
 verification gates, and rollback are in
-[Forge import webhook on AWS](forge-import-webhook-aws.md). In summary, the
+[Forge import webhook on AWS](forge-import-webhook-aws.md). Deployment is only
+through the main-only GitHub OIDC workflow
+`.github/workflows/deploy-forge-import-webhook.yml`; there is no supported local
+stack deployment. In summary, the
 evidence App (`psap-playbooks-evidence`, not the `psap-forge-bot` report bot)
 needs:
 

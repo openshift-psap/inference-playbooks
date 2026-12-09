@@ -312,7 +312,10 @@ target definitions, current authentication, and reviewed sync instructions.
   previous evidence in the current tree, retaining all its harnesses.
   Re-selecting it revalidates the source and makes no commit when evidence
   matches. The click handler is a deployable AWS App webhook service under
-  `infra/forge-import-webhook`, not an Actions workflow; see
+  `infra/forge-import-webhook`, not an Actions workflow. It is deployed only by
+  the main-only GitHub OIDC workflow
+  `.github/workflows/deploy-forge-import-webhook.yml`; local stack deployment is
+  not a supported path. See
   [open-PR import](tests/forge/README.md#maintainer-workflow-open-pr), the
   [import check contract](docs/forge-import-check.md), and the
   [AWS deployment runbook](docs/forge-import-webhook-aws.md).
