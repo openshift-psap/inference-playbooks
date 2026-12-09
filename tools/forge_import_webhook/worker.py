@@ -85,11 +85,17 @@ def _import_key(runtime, identity):
                                     identity['head_sha'], identity['check_run_id'])
 
 
+def _assert_repository(runtime, identity):
+    if identity['repository'] != runtime.settings.repository:
+        raise PermanentError('click is for an unconfigured repository')
+
+
 def _dispatch(message, runtime, check, delivery_key):
     payload = message['payload']
     identity = _identity(check, payload)
     repository, number = identity['repository'], identity['number']
     now = int(runtime.clock())
+    _assert_repository(runtime, identity)
     snapshot = check.pr_snapshot(repository, number)
     if snapshot is None:
         _finish(runtime, delivery_key, 'skipped', 'the pull request is closed', now)
@@ -226,6 +232,7 @@ def _reconcile(message, runtime, check, delivery_key):
     identity = _identity(check, payload)
     repository, number = identity['repository'], identity['number']
     now = int(runtime.clock())
+    _assert_repository(runtime, identity)
     import_key = _import_key(runtime, identity)
     run = find_dispatch_run(check, repository, runtime.settings.workflow_file,
                             message.get('dispatch_after') or now, identity['check_run_id'])

@@ -373,6 +373,16 @@ def test_worker_skips_a_redelivered_message_without_dispatching(monkeypatch):
     assert 'DeliveryDuplicate' in metrics.names()
 
 
+def test_worker_rejects_an_unconfigured_repository(monkeypatch):
+    check = Check()
+    check.identity['repository'] = 'someone/else'
+    store = Store()
+    runtime = worker_runtime(monkeypatch, check, store=store)
+    worker.process(message(), runtime, check)
+    assert check.dispatched == []
+    assert last_status(store.delivery) == 'failed'
+
+
 def test_worker_refreshes_stale_head_selection_and_permission(monkeypatch):
     for case, check, outcome in (
         ('stale_head', Check(snapshot={'head_sha': 'b' * 40}), 'stale_head'),
