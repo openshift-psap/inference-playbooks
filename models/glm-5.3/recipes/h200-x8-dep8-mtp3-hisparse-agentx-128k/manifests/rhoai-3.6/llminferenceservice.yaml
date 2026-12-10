@@ -12,6 +12,9 @@ spec:
     expert: true
     tensor: 1
   replicas: 1
+  router:
+    gateway: {}
+    route: {}
   storageInitializer:
     enabled: true
   template:

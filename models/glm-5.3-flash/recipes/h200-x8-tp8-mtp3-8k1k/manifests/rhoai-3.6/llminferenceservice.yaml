@@ -9,6 +9,9 @@ spec:
   parallelism:
     tensor: 8
   replicas: 1
+  router:
+    gateway: {}
+    route: {}
   storageInitializer:
     enabled: true
   template:
