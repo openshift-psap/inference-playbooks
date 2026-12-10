@@ -104,13 +104,17 @@ def message(payload, delivery, received_at=None):
     }
 
 
-def reconcile_message(payload, delivery, attempt, now=None):
-    return {
+def reconcile_message(payload, delivery, attempt, now=None, mode='dispatch', attempt_id=None):
+    message = {
         'v': 1,
         'delivery': delivery,
         'stage': 'reconcile',
         'attempt': int(attempt),
+        'mode': mode,
         'dispatch_after': int(now if now is not None else time.time()),
         'event': 'check_run',
         'payload': payload,
     }
+    if attempt_id is not None:
+        message['attempt_id'] = attempt_id
+    return message

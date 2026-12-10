@@ -1,6 +1,7 @@
 """Forge evidence check publisher, App webhook handler, and outcome reporting."""
 import copy
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -15,6 +16,7 @@ HEAD = 'a' * 40
 RUN = 'd' * 32
 OTHER_RUN = 'e' * 32
 WORKSPACE = 'forge-sandbox'
+ATTEMPT = 'a1b2c3d4e5f60718'
 SLUG = 'psap-forge-evidence'
 CHECK_ID = 900
 ROOT = Path(__file__).resolve().parents[1]
@@ -138,6 +140,10 @@ def existing_check(external_id, status='completed', check_id=CHECK_ID, **extra):
 
 def pinned_external_id(tag=None, head=HEAD):
     return check.external_id(REPOSITORY, 34, head, tag or f'{RUN}.{WORKSPACE}')
+
+
+def attempted_external_id(tag=None, head=HEAD, attempt=ATTEMPT):
+    return check.external_id(REPOSITORY, 34, head, tag or f'{RUN}.{WORKSPACE}', attempt)
 
 
 def payload_for(external_id=None, head=HEAD, check_id=CHECK_ID, sender='maintainer',
@@ -280,10 +286,14 @@ def test_dispatch_preserves_the_clicking_maintainer(api, monkeypatch):
     assert inputs['check_run_id'] == str(CHECK_ID)
     claims = check.verify_attestation(inputs['import_attestation'], 'dispatch-secret', {
         'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
-        'check_run_id': CHECK_ID, 'dispatcher': f'{SLUG}[bot]'})
+        'check_run_id': CHECK_ID, 'attempt_id': inputs['attempt_id'],
+        'dispatcher': f'{SLUG}[bot]'})
     assert claims['requester'] == 'maintainer'
     assert claims['run_id'] == RUN
     assert claims['delivery'] == 'delivery-guid'
+    assert re.fullmatch(check.ATTEMPT_ID, inputs['attempt_id'])
+    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id(
+        attempt=inputs['attempt_id'])
     marks = [index for index, (method, endpoint, _) in enumerate(api.calls)
              if method == 'PATCH' and endpoint.endswith(f'/check-runs/{CHECK_ID}')]
     assert marks and marks[0] < len(api.calls) - 1
@@ -298,6 +308,7 @@ def test_dispatch_failure_restores_a_retryable_check(api):
     body = api.by_id[CHECK_ID]
     assert body['conclusion'] == 'action_required'
     assert body['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
+    assert body['external_id'] == pinned_external_id()
     assert 'could not be dispatched' in body['output']['summary']
 
 
@@ -406,8 +417,9 @@ def test_check_run_from_another_selection_is_refused(api):
 def claims():
     return {'version': 1, 'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
             'run_id': RUN, 'workspace': WORKSPACE, 'head_sha': HEAD,
-            'check_run_id': CHECK_ID, 'requester': 'maintainer', 'dispatcher': f'{SLUG}[bot]',
-            'delivery': 'guid', 'issued_at': int(check.utcnow().timestamp()),
+            'check_run_id': CHECK_ID, 'attempt_id': ATTEMPT, 'requester': 'maintainer',
+            'dispatcher': f'{SLUG}[bot]', 'delivery': 'guid',
+            'issued_at': int(check.utcnow().timestamp()),
             'expires_at': int(check.utcnow().timestamp()) + 600}
 
 
@@ -433,13 +445,14 @@ def test_verify_dispatch_exports_the_authenticated_selection(tmp_path, monkeypat
         'forge_import_check.py', 'verify-dispatch',
         '--attestation', check.attest(claims(), 'secret'),
         '--repository', REPOSITORY, '--pr-number', '34', '--comment-id', '123',
-        '--check-run-id', str(CHECK_ID), '--dispatcher', f'{SLUG}[bot]',
+        '--check-run-id', str(CHECK_ID), '--attempt-id', ATTEMPT,
+        '--dispatcher', f'{SLUG}[bot]',
         '--github-output', str(output)])
     assert check.main() == 0
     assert output.read_text().splitlines() == [
         'actor=maintainer', f'repository={REPOSITORY}', 'pr_number=34',
         f'check_run_id={CHECK_ID}', f'head_sha={HEAD}', f'run_id={RUN}',
-        f'workspace={WORKSPACE}']
+        f'workspace={WORKSPACE}', f'attempt_id={ATTEMPT}']
 
 
 def test_verify_dispatch_never_exports_an_unbounded_claim(tmp_path, monkeypatch):
@@ -451,7 +464,8 @@ def test_verify_dispatch_never_exports_an_unbounded_claim(tmp_path, monkeypatch)
         'forge_import_check.py', 'verify-dispatch',
         '--attestation', check.attest(value, 'secret'),
         '--repository', REPOSITORY, '--pr-number', '34', '--comment-id', '123',
-        '--check-run-id', str(CHECK_ID), '--dispatcher', f'{SLUG}[bot]',
+        '--check-run-id', str(CHECK_ID), '--attempt-id', ATTEMPT,
+        '--dispatcher', f'{SLUG}[bot]',
         '--github-output', str(output)])
     with pytest.raises(ValueError, match='workspace claim'):
         check.main()
@@ -467,7 +481,7 @@ def test_attestation_roundtrip_and_binding():
 
 @pytest.mark.parametrize('change', ['secret', 'tamper', 'expired', 'future', 'long',
                                     'dispatcher', 'check', 'repository', 'extra', 'head',
-                                    'run', 'workspace', 'number'])
+                                    'run', 'workspace', 'attempt', 'number'])
 def test_attestation_rejects_invalid_claims(change):
     value = claims()
     secret = 'secret'
@@ -494,6 +508,8 @@ def test_attestation_rejects_invalid_claims(change):
         value['run_id'] = 'z' * 32
     elif change == 'workspace':
         value['workspace'] = 'forge-sandbox\nactor=attacker'
+    elif change == 'attempt':
+        value['attempt_id'] = 'not-an-attempt'
     elif change == 'number':
         value['pr_number'] = 0
     token = check.attest(value, 'secret')
@@ -514,12 +530,13 @@ def plan(mode='publish', head=HEAD, run=RUN):
 
 def target(**changes):
     return {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': CHECK_ID,
-            'head_sha': HEAD, 'run_id': RUN, 'workspace': WORKSPACE, **changes}
+            'head_sha': HEAD, 'run_id': RUN, 'workspace': WORKSPACE,
+            'attempt_id': ATTEMPT, **changes}
 
 
 @pytest.fixture
 def reporting(api):
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(attempted_external_id())
     return api
 
 
@@ -586,7 +603,8 @@ def test_report_requires_a_complete_authenticated_target(reporting, value):
     assert reporting.mutations() == []
 
 
-@pytest.mark.parametrize('change', ['repository', 'number', 'head', 'run', 'workspace', 'external'])
+@pytest.mark.parametrize('change', ['repository', 'number', 'head', 'run', 'workspace',
+                                    'attempt', 'external'])
 def test_report_refuses_a_target_that_does_not_match_the_live_check(reporting, change):
     live = reporting.by_id[CHECK_ID]
     if change == 'external':
@@ -601,6 +619,8 @@ def test_report_refuses_a_target_that_does_not_match_the_live_check(reporting, c
         live['external_id'] = pinned_external_id(tag=f'{OTHER_RUN}.{WORKSPACE}')
     elif change == 'workspace':
         live['external_id'] = pinned_external_id(tag=f'{RUN}.forge-inference-playbooks')
+    elif change == 'attempt':
+        live['external_id'] = attempted_external_id(attempt='b' * 16)
     with pytest.raises(ValueError):
         check.report_outcome(target(), None, '', 'url', 'failure', 'skipped', 'skipped')
     assert reporting.mutations() == []
@@ -639,11 +659,30 @@ def test_external_id_roundtrip_and_rejection():
     value = check.external_id(REPOSITORY, 34, HEAD, f'{RUN}.{WORKSPACE}')
     parsed = check.parse_external_id(value)
     assert parsed['run_id'] == RUN and parsed['workspace'] == WORKSPACE
+    assert parsed['attempt'] is None
+    owned = check.external_id(REPOSITORY, 34, HEAD, f'{RUN}.{WORKSPACE}', ATTEMPT)
+    assert check.parse_external_id(owned)['attempt'] == ATTEMPT
+    assert check.same_selection(value, owned)
     assert check.parse_external_id(check.external_id(REPOSITORY, 34, HEAD, 'none'))['run_id'] is None
     for invalid in ('', 'forge-import/v2:x/y:34:none:' + HEAD,
                     check.external_id(REPOSITORY, 34, HEAD, 'none') + 'x',
+                    check.external_id(REPOSITORY, 34, HEAD, 'none') + ':not-an-attempt',
                     check.external_id(REPOSITORY, 0, HEAD, 'none')):
         assert check.parse_external_id(invalid) is None
+
+
+def test_publish_treats_an_attempt_owned_check_as_the_same_selection(api):
+    api.checks[HEAD] = [existing_check(attempted_external_id(), status='in_progress')]
+    result = check.publish_check(REPOSITORY, 34)
+    assert result == {'published': False, 'state': 'importing', 'check_run_id': CHECK_ID}
+    assert api.mutations() == []
+
+
+def test_publish_refreshes_a_completed_attempt_owned_check(api):
+    api.checks[HEAD] = [existing_check(attempted_external_id(), status='completed')]
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['published'] is True
+    assert api.by_id[CHECK_ID]['external_id'] == pinned_external_id()
 
 
 def test_import_workflow_preserves_trust_and_reports_to_the_check():
@@ -651,7 +690,7 @@ def test_import_workflow_preserves_trust_and_reports_to_the_check():
     document = yaml.safe_load((ROOT / '.github/workflows/benchmark-import-pr.yml').read_text())
     events = document.get('on', document.get(True))
     assert set(events['workflow_dispatch']['inputs']) == {
-        'pr_number', 'report_comment_id', 'check_run_id', 'import_attestation'}
+        'pr_number', 'report_comment_id', 'check_run_id', 'attempt_id', 'import_attestation'}
     job = document['jobs']['import']
     assert job['if'] == "${{ github.ref == 'refs/heads/main' }}"
     assert job['environment'] == 'forge-evidence'
@@ -683,9 +722,9 @@ def test_import_workflow_preserves_trust_and_reports_to_the_check():
     assert report['env']['REPOSITORY'] == '${{ steps.requester.outputs.repository }}'
     assert report['env']['PR_NUMBER'] == '${{ steps.requester.outputs.pr_number }}'
     assert report['env']['CHECK_RUN_ID'] == '${{ steps.requester.outputs.check_run_id }}'
-    for name in ('head_sha', 'run_id', 'workspace'):
+    for name in ('head_sha', 'run_id', 'workspace', 'attempt_id'):
         assert report['env']['EXPECTED_' + name.upper()] == f'${{{{ steps.requester.outputs.{name} }}}}'
-    for name in ('head-sha', 'run-id', 'workspace'):
+    for name in ('head-sha', 'run-id', 'workspace', 'attempt-id'):
         assert f'--expected-{name} "$EXPECTED_' in report['run']
     assert 'inputs.check_run_id' not in check_token['if'] + report['if']
     assert all('inputs.check_run_id' not in value for value in report['env'].values())

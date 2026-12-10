@@ -43,10 +43,14 @@ Worker Lambda  (512 MB, 60 s, unreserved; SQS max concurrency 5,
   - DynamoDB per-check import lease (one dispatch per pinned click; the 300 s
     lease is shorter than the 360 s SQS visibility so a crashed invocation can
     be reclaimed)
-  - PATCH check to in_progress, then dispatch benchmark-import-pr.yml
-    with the short-lived HMAC attestation
-  - ambiguous transport outcome: mark unknown, queue one delayed
-    reconciliation, match the workflow run by display title, then re-dispatch
+  - PATCH check to in_progress under a new attempt owner, then dispatch
+    benchmark-import-pr.yml with the short-lived HMAC attestation
+  - ambiguous claim or dispatch transport outcome: mark unknown, queue a
+    delayed reconciliation under the same owner, match the run by
+    `(check <id>) attempt <owner>` display title, then adopt, restore, or
+    re-dispatch under a fresh owner
+  - accepted dispatch: queue a bounded post-dispatch watch that restores the
+    action if the run is canceled or replaced before it reports
   - permanent rejection: restore the action button and record the failure
         |
         v
@@ -491,9 +495,15 @@ Order matters: stop creating and receiving clicks before changing resources.
   App private key or webhook secret is stored as a variable.
 - `cfn-lint` and `sam` are not installed on this host; template validation used
   `aws cloudformation validate-template` and repository tests.
-- The reconciliation path relies on the workflow's run display title containing
-  `(check <check_run_id>)`. That title is set by `run-name` in
-  `benchmark-import-pr.yml`; the workflow-run API is queried by creation time and
-  matched on the title, not on dispatch inputs.
+- The reconciliation path correlates the actual attempt, not the check alone. It
+  relies on the workflow's run display title containing
+  `(check <check_run_id>) attempt <attempt_id>`. That title is set by `run-name`
+  in `benchmark-import-pr.yml`; the workflow-run API is queried by creation time
+  and matched on the title, not on dispatch inputs. The watch is bounded by
+  `MAX_DISPATCH_ATTEMPTS`/`RECONCILE_DELAY_SECONDS`; a run still active or
+  waiting for approval at the last check is recorded as unknown and left alone.
+  Cancellation after that bound, a dispatch with no run at all after all
+  retries, or an action that cannot be restored still needs a maintainer to
+  inspect the PR's Actions runs and retry manually.
 - CloudWatch alarms have no actions until an approved SNS topic is supplied.
 - Cost figures are estimates for low volume, not a billing guarantee.

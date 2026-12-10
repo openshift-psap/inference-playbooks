@@ -8,9 +8,11 @@ Two item kinds share one table:
 
 ``import#<repo>#<pr>#<head>#<check>``
     At most one dispatch per pinned check execution. Concurrent duplicate
-    deliveries lose the conditional claim and stop. Expired leases and
-    previously failed attempts are reclaimable; completed and skipped imports
-    are not.
+    deliveries lose the conditional claim and stop. Expired leases (including an
+    abandoned `recovering` state) and previously failed attempts are reclaimable;
+    completed and skipped imports are not. Each claim stores an opaque attempt
+    owner so a superseded attempt cannot overwrite the state or check outcome of
+    its replacement.
 """
 import time
 from hashlib import sha256
@@ -21,7 +23,8 @@ from .errors import TransientError
 DELIVERY_CLAIM = ('attribute_not_exists(pk) OR #status = :retry OR '
                   '(#status = :processing AND delivery_lease_expires_at < :now)')
 IMPORT_CLAIM = ('attribute_not_exists(pk) OR #status IN (:retry, :failed) OR '
-                '((#status = :processing OR #status = :unknown) AND lease_expires_at < :now)')
+                '((#status = :processing OR #status = :unknown OR #status = :recovering) '
+                'AND lease_expires_at < :now)')
 NAMES = {'#status': 'status'}
 DELIVERY_LEASE_SECONDS = 300
 
@@ -92,26 +95,34 @@ class DurableStore:
         value = self._get(self.delivery_key(delivery))
         return value.get('status') if value else None
 
-    def claim_import(self, key, now=None, lease_seconds=900):
+    def claim_import(self, key, attempt_id, now=None, lease_seconds=900):
         now = int(now if now is not None else self._clock())
         return self._update(
             key,
-            'SET #status = :processing, updated_at = :now, expires_at = :ttl, '
-            'lease_expires_at = :lease, attempt = if_not_exists(attempt, :zero) + :one',
+            'SET #status = :processing, attempt_id = :attempt, updated_at = :now, '
+            'expires_at = :ttl, lease_expires_at = :lease, '
+            'attempt = if_not_exists(attempt, :zero) + :one',
             {':processing': 'processing', ':retry': 'retry', ':failed': 'failed',
-             ':unknown': 'unknown', ':now': now, ':ttl': now + self._ttl,
+             ':unknown': 'unknown', ':recovering': 'recovering', ':attempt': attempt_id,
+             ':now': now, ':ttl': now + self._ttl,
              ':lease': now + lease_seconds, ':zero': 0, ':one': 1},
             IMPORT_CLAIM)
 
-    def set_import(self, key, status, reason='', run_url='', now=None, lease_seconds=0):
+    def set_import(self, key, status, reason='', run_url='', now=None, lease_seconds=0,
+                   attempt_id=None):
         now = int(now if now is not None else self._clock())
-        self._update(
+        condition = 'attribute_exists(pk)'
+        values = {':status': status, ':reason': reason[:500], ':run_url': run_url[:500],
+                  ':lease': now + lease_seconds, ':now': now, ':ttl': now + self._ttl}
+        if attempt_id is not None:
+            condition += ' AND attempt_id = :attempt'
+            values[':attempt'] = attempt_id
+        return self._update(
             key,
             'SET #status = :status, reason = :reason, run_url = :run_url, '
             'lease_expires_at = :lease, updated_at = :now, expires_at = :ttl',
-            {':status': status, ':reason': reason[:500], ':run_url': run_url[:500],
-             ':lease': now + lease_seconds, ':now': now, ':ttl': now + self._ttl},
-            'attribute_exists(pk)')
+            values,
+            condition)
 
     def import_state(self, key):
         return self._get(key)

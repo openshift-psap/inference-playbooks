@@ -551,7 +551,7 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     events = workflow_yaml.get('on', workflow_yaml.get(True))
     assert set(events) == {'workflow_dispatch'}
     assert set(events['workflow_dispatch']['inputs']) == {
-        'pr_number', 'report_comment_id', 'check_run_id', 'import_attestation'}
+        'pr_number', 'report_comment_id', 'check_run_id', 'attempt_id', 'import_attestation'}
     job = workflow_yaml['jobs']['import']
     assert job['if'] == "${{ github.ref == 'refs/heads/main' }}"
     assert job['environment'] == 'forge-evidence'
@@ -577,6 +577,8 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     assert report['if'] == ("${{ always() && steps.requester.outcome == 'success' "
                             "&& steps.check-token.outcome == 'success' }}")
     assert report['env']['CHECK_RUN_ID'] == '${{ steps.requester.outputs.check_run_id }}'
+    assert report['env']['EXPECTED_ATTEMPT_ID'] == '${{ steps.requester.outputs.attempt_id }}'
+    assert '--expected-attempt-id "$EXPECTED_ATTEMPT_ID"' in report['run']
     assert 'inputs.check_run_id' not in check_token['if'] + report['if']
     publisher = next(step for step in steps if step.get('name', '').startswith('Publish'))
     assert publisher['id'] == 'publish'

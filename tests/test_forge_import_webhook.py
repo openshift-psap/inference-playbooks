@@ -23,6 +23,8 @@ RUN = 'd' * 32
 WORKSPACE = 'forge-sandbox'
 SLUG = 'psap-playbooks-evidence'
 CHECK_ID = 900
+ATTEMPT = 'a1b2c3d4e5f60718'
+OTHER_ATTEMPT = 'b1b2c3d4e5f60718'
 DELIVERY = '72d3162e-cc78-11e3-81ab-4c9367dc0958'
 WEBHOOK_SECRET = 'webhook-secret-value'
 DISPATCH_SECRET = 'dispatch-secret-value'
@@ -217,9 +219,10 @@ def test_receiver_health_is_unauthenticated(monkeypatch):
 
 class Check:
     MAINTAINERS = {'admin', 'maintain', 'write'}
+    CHECK_NAME = 'Forge evidence'
 
     def __init__(self, snapshot=None, state=None, permission='write',
-                 live_external_id=None, live_status='completed',
+                 live_external_id=None, live_status='completed', live_conclusion='action_required',
                  dispatch_error=None, runs=None):
         self.identity = identity()
         self.snapshot = snapshot if snapshot is not None else {
@@ -229,15 +232,27 @@ class Check:
             'state': 'available', **self.identity, 'comment_id': 123,
             'report_url': 'https://github.com/openshift-psap/inference-playbooks/pull/34#issuecomment-123'}
         self.permission = permission
-        self.live_external_id = live_external_id or self.identity['external_id']
+        self.current_external_id = live_external_id or self.identity['external_id']
         self.live_status = live_status
+        self.live_conclusion = live_conclusion
         self.dispatch_error = dispatch_error
         self.runs = runs if runs is not None else []
+        self.runs_error = None
+        self.get_failures = 0
+        self.fail_get_after_patch = False
+        self._fail_next_get = False
+        self.patch_failures = 0
+        self.patch_error = None
+        self.restore_error = None
         self.in_progress = False
         self.patches = []
         self.restored = []
         self.refreshed = []
         self.dispatched = []
+
+    @property
+    def live_external_id(self):
+        return self.current_external_id
 
     def event_identity(self, payload):
         if payload.get('check_run', {}).get('id') != CHECK_ID:
@@ -260,33 +275,63 @@ class Check:
 
     def github(self, method, endpoint, payload=None, paginate=False):
         if '/actions/workflows/' in endpoint:
+            if self.runs_error is not None:
+                raise self.runs_error
             return {'workflow_runs': copy.deepcopy(self.runs)}
         if endpoint.startswith(f'repos/{REPOSITORY}/check-runs/'):
             if method == 'PATCH':
+                if self.patch_error is not None:
+                    raise self.patch_error
+                if self.patch_failures:
+                    self.patch_failures -= 1
+                    raise TransientError('PATCH failed')
                 self.patches.append(copy.deepcopy(payload))
-                self.in_progress = True
+                self.current_external_id = payload.get('external_id', self.current_external_id)
+                self.live_status = payload.get('status', 'completed')
+                self.in_progress = self.live_status == 'in_progress'
+                self._fail_next_get, self.fail_get_after_patch = self.fail_get_after_patch, False
+                if payload.get('conclusion'):
+                    self.live_conclusion = payload['conclusion']
                 return copy.deepcopy(payload)
-            return {'id': CHECK_ID, 'app': {'slug': SLUG},
-                    'external_id': self.live_external_id,
-                    'status': 'in_progress' if self.in_progress else self.live_status}
+            if self._fail_next_get:
+                self._fail_next_get = False
+                raise TransientError('GET failed')
+            if self.get_failures:
+                self.get_failures -= 1
+                raise TransientError('GET failed')
+            return {'id': CHECK_ID, 'name': self.CHECK_NAME, 'app': {'slug': SLUG},
+                    'external_id': self.current_external_id,
+                    'status': 'in_progress' if self.in_progress else self.live_status,
+                    'conclusion': self.live_conclusion}
         raise AssertionError('unexpected GitHub request: ' + endpoint)
 
-    def importing_payload(self, identity, state):
-        return {'name': 'Forge evidence', 'status': 'in_progress',
-                'external_id': identity['external_id']}
+    def importing_payload(self, identity, state, attempt_id=None):
+        value = identity['external_id']
+        if attempt_id:
+            value = f'{value}:{attempt_id}'
+        return {'name': self.CHECK_NAME, 'status': 'in_progress',
+                'external_id': value}
 
-    def dispatch_import(self, repository, identity, requester, comment_id, delivery, secret=None):
+    def dispatch_import(self, repository, identity, requester, comment_id, delivery, secret=None,
+                        attempt_id=None):
         if self.dispatch_error is not None:
             raise self.dispatch_error
         self.dispatched.append({'repository': repository, 'identity': dict(identity),
                                 'requester': requester, 'comment_id': comment_id,
-                                'delivery': delivery, 'secret': secret})
+                                'delivery': delivery, 'secret': secret,
+                                'attempt_id': attempt_id})
 
     def publish_check(self, repository, number):
         self.refreshed.append((repository, number))
 
     def restore_action(self, identity, title, summary):
+        if self.restore_error is not None:
+            raise self.restore_error
         self.restored.append((identity['check_run_id'], title, summary))
+        self.in_progress = False
+        self.live_status = 'completed'
+        self.live_conclusion = 'action_required'
+        self.current_external_id = identity['external_id']
 
 
 class Store:
@@ -297,6 +342,7 @@ class Store:
         self.imports = []
         self.delivery_keys = []
         self.import_keys = []
+        self.items = {}
 
     def claim_delivery(self, key, now=None):
         self.delivery_keys.append(key)
@@ -310,17 +356,59 @@ class Store:
     def set_delivery(self, key, status, reason='', now=None):
         self.delivery.append((key, status, reason))
 
-    def claim_import(self, key, now=None, lease_seconds=0):
+    def claim_import(self, key, attempt_id=None, now=None, lease_seconds=0):
         self.import_keys.append(key)
-        return self.import_claims
+        if isinstance(self.import_claims, list):
+            value = self.import_claims.pop(0)
+            if isinstance(value, Exception):
+                raise value
+            if not value:
+                return False
+        elif not self.import_claims:
+            return False
+        current = self.items.get(key)
+        if current is not None:
+            now = int(now or 0)
+            if current['status'] in {'dispatched', 'completed', 'skipped'}:
+                return False
+            if current['status'] in {'processing', 'unknown', 'recovering'} and (
+                    current.get('lease_expires_at', 0) > now):
+                return False
+        self.items[key] = {'status': 'processing', 'attempt_id': attempt_id,
+                           'lease_expires_at': int(now or 0) + lease_seconds}
+        return True
 
-    def set_import(self, key, status, reason='', run_url='', now=None, lease_seconds=0):
+    def set_import(self, key, status, reason='', run_url='', now=None, lease_seconds=0,
+                   attempt_id=None):
         self.imports.append((key, status, reason, run_url))
+        current = self.items.get(key)
+        if current is not None and attempt_id is not None and (
+                current.get('attempt_id') != attempt_id):
+            return False
+        if current is None:
+            current = self.items[key] = {'attempt_id': attempt_id}
+        current.update({'status': status, 'reason': reason, 'run_url': run_url,
+                        'lease_expires_at': int(now or 0) + lease_seconds})
+        return True
+
+    def import_state(self, key):
+        return copy.deepcopy(self.items.get(key))
 
     @staticmethod
     def import_key(repository, number, head, check_run_id):
         value = f'{repository}|{number}|{head}|{check_run_id}'.encode()
         return 'import#' + hashlib.sha256(value).hexdigest()[:40]
+
+
+def import_key():
+    return Store.import_key(REPOSITORY, 34, HEAD, CHECK_ID)
+
+
+def seed(store, status='unknown', attempt_id=ATTEMPT, lease_seconds=0):
+    key = import_key()
+    store.items[key] = {'status': status, 'attempt_id': attempt_id,
+                        'lease_expires_at': 1_700_000_000 + lease_seconds}
+    return key
 
 
 def worker_runtime(monkeypatch, check, store=None, queue=None, metrics=None):
@@ -333,13 +421,15 @@ def worker_runtime(monkeypatch, check, store=None, queue=None, metrics=None):
     return runtime
 
 
-def message(stage=None, attempt=None):
-    value = {'v': 1, 'delivery': DELIVERY, 'received_at': 1_700_000_000,
+def message(stage=None, attempt=None, mode=None, attempt_id=ATTEMPT, delivery=DELIVERY):
+    value = {'v': 1, 'delivery': delivery, 'received_at': 1_700_000_000,
              'event': 'check_run', 'payload': click_payload()}
     if stage is not None:
         value['stage'] = stage
-    if attempt is not None:
-        value['attempt'] = attempt
+        value['attempt'] = 1 if attempt is None else attempt
+        value['mode'] = 'dispatch' if mode is None else mode
+        value['attempt_id'] = attempt_id
+        value['dispatch_after'] = 1_700_000_000
     return value
 
 
@@ -347,19 +437,33 @@ def last_status(entries):
     return entries[-1][1] if entries else None
 
 
+def marker(attempt=ATTEMPT):
+    return f'Forge import PR #34 (check {CHECK_ID}) attempt {attempt}'
+
+
+def owned_external(attempt=ATTEMPT):
+    return f"{identity()['external_id']}:{attempt}"
+
+
 def test_worker_dispatches_a_validated_click_with_attested_secret(monkeypatch):
     check = Check()
     store = Store()
     metrics = MetricsRecorder()
-    runtime = worker_runtime(monkeypatch, check, store=store, metrics=metrics)
+    queue = Queue()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue, metrics=metrics)
     worker.process(message(), runtime, check)
     assert check.patches and check.patches[0]['status'] == 'in_progress'
+    attempt_id = check.patches[0]['external_id'].rsplit(':', 1)[1]
     assert check.dispatched[0]['requester'] == 'maintainer'
     assert check.dispatched[0]['secret'] == DISPATCH_SECRET
     assert check.dispatched[0]['comment_id'] == 123
+    assert check.dispatched[0]['attempt_id'] == attempt_id
     assert last_status(store.imports) == 'dispatched'
     assert last_status(store.delivery) == 'completed'
     assert 'ImportDispatched' in metrics.names()
+    sent, delay = queue.sent[0]
+    assert sent['mode'] == 'watch' and sent['attempt_id'] == attempt_id
+    assert delay == 120
 
 
 def test_worker_skips_a_redelivered_message_without_dispatching(monkeypatch):
@@ -423,6 +527,21 @@ def test_worker_restores_the_action_when_dispatch_is_permanently_rejected(monkey
     assert last_status(store.delivery) == 'failed'
 
 
+def test_worker_does_not_lock_a_check_that_never_entered_progress(monkeypatch):
+    check = Check()
+    check.patch_error = PermanentError('HTTP 403')
+    store, queue = Store(), Queue()
+    metrics = MetricsRecorder()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue, metrics=metrics)
+    worker.process(message(), runtime, check)
+    assert check.patches == [] and check.restored == [] and check.dispatched == []
+    assert last_status(store.imports) == 'failed'
+    assert last_status(store.delivery) == 'failed'
+    assert queue.sent == []
+    # The failed claim does not leave a live lease that blocks the retry click.
+    assert store.claim_import(import_key(), OTHER_ATTEMPT, now=1_700_000_000, lease_seconds=300)
+
+
 def test_worker_queues_reconciliation_when_dispatch_is_ambiguous(monkeypatch):
     check = Check(dispatch_error=TransientError('timed out'))
     store, queue = Store(), Queue()
@@ -432,37 +551,231 @@ def test_worker_queues_reconciliation_when_dispatch_is_ambiguous(monkeypatch):
     assert check.restored == []
     sent, delay = queue.sent[0]
     assert sent['stage'] == 'reconcile' and sent['attempt'] == 1
+    assert sent['mode'] == 'dispatch'
+    assert sent['attempt_id'] == store.items[import_key()]['attempt_id']
     assert delay == 120
     assert last_status(store.imports) == 'unknown'
     assert last_status(store.delivery) == 'unknown'
     assert 'DispatchAmbiguous' in metrics.names()
 
 
+@pytest.mark.parametrize('failure', ['patch', 'get'])
+def test_worker_reconciles_an_unconfirmed_claim_before_dispatching(monkeypatch, failure):
+    check = Check()
+    if failure == 'patch':
+        check.patch_failures = 1
+    else:
+        check.fail_get_after_patch = True
+    store, queue = Store(), Queue()
+    metrics = MetricsRecorder()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue, metrics=metrics)
+    worker.process(message(), runtime, check)
+    assert check.dispatched == []
+    assert check.restored == []
+    sent, delay = queue.sent[0]
+    attempt_id = store.items[import_key()]['attempt_id']
+    assert sent['mode'] == 'claim' and sent['attempt_id'] == attempt_id
+    assert delay == 120
+    assert last_status(store.imports) == 'unknown'
+    assert last_status(store.delivery) == 'unknown'
+    assert 'DispatchAmbiguous' in metrics.names()
+
+    # The delayed reconciliation proves that no run exists for this attempt and
+    # retries under a fresh owner instead of leaving the check stuck.
+    worker.process(sent, runtime, check)
+    assert check.dispatched and check.dispatched[0]['attempt_id'] != attempt_id
+    assert last_status(store.imports) == 'dispatched'
+    assert last_status(store.delivery) == 'completed'
+
+
+def test_worker_reconciles_a_redelivered_click_after_an_unconfirmed_claim(monkeypatch):
+    check = Check()
+    check.fail_get_after_patch = True
+    store, queue = Store(), Queue()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message(), runtime, check)
+    assert check.dispatched == []
+    attempt_id = store.items[import_key()]['attempt_id']
+
+    # GitHub redelivers the same click under a fresh delivery ID. The check is
+    # still in_progress, so the worker must not stop at "already importing"; it
+    # queues another reconciliation under the recorded owner.
+    worker.process(message(delivery='fresh-delivery'), runtime, check)
+    assert check.dispatched == []
+    assert last_status(store.delivery) == 'skipped'
+    sent, _ = queue.sent[-1]
+    assert sent['mode'] == 'claim' and sent['attempt_id'] == attempt_id
+
+
+def test_worker_skips_a_duplicate_import_claim(monkeypatch):
+    check = Check()
+    store = Store(import_claims=False)
+    metrics = MetricsRecorder()
+    runtime = worker_runtime(monkeypatch, check, store=store, metrics=metrics)
+    worker.process(message(), runtime, check)
+    assert check.dispatched == [] and check.patches == []
+    assert last_status(store.delivery) == 'skipped'
+    assert 'DeliveryDuplicate' in metrics.names()
+
+
+def test_store_reclaims_an_expired_recovering_import():
+    table = Table()
+    store = DurableStore(table=table, ttl_seconds=100, clock=lambda: 500)
+    assert store.claim_import('import#x', 'b' * 16, 500, 300) is True
+    condition = table.calls[0]['ConditionExpression']
+    assert ':recovering' in condition
+    assert table.calls[0]['ExpressionAttributeValues'][':recovering'] == 'recovering'
+
+
+def test_worker_reclaims_an_expired_predispatch_claim(monkeypatch):
+    check = Check()
+    store, queue = Store(), Queue()
+    seed(store, status='processing', attempt_id=ATTEMPT, lease_seconds=-10)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message('reconcile', 1, mode='claim'), runtime, check)
+    assert check.dispatched and check.dispatched[0]['attempt_id'] != ATTEMPT
+    assert last_status(store.imports) == 'dispatched'
+    assert last_status(store.delivery) == 'completed'
+
+
 def test_worker_reconciles_an_existing_workflow_run(monkeypatch):
-    check = Check(runs=[{'id': 7, 'display_title': 'Forge import PR #34 (check 900)',
+    check = Check(runs=[{'id': 7, 'display_title': marker(), 'status': 'in_progress',
                          'html_url': 'https://github.com/run/7'}])
-    store = Store()
-    runtime = worker_runtime(monkeypatch, check, store=store)
+    store, queue = Store(), Queue()
+    seed(store)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
     worker.process(message('reconcile', 1), runtime, check)
     assert check.dispatched == []
     assert last_status(store.imports) == 'dispatched'
     assert store.imports[-1][3] == 'https://github.com/run/7'
     assert last_status(store.delivery) == 'completed'
+    sent, delay = queue.sent[0]
+    assert sent['mode'] == 'watch' and sent['attempt'] == 2 and delay == 240
 
 
-def test_worker_stops_reconciliation_at_the_attempt_limit(monkeypatch):
+def test_worker_correlates_the_exact_attempt_not_just_the_check(monkeypatch):
+    check = Check(runs=[
+        {'id': 6, 'display_title': marker(OTHER_ATTEMPT), 'status': 'completed',
+         'conclusion': 'cancelled', 'html_url': 'https://github.com/run/6'},
+        {'id': 7, 'display_title': marker(), 'status': 'waiting',
+         'html_url': 'https://github.com/run/7'}])
+    store, queue = Store(), Queue()
+    seed(store)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message('reconcile', 1, mode='watch'), runtime, check)
+    assert check.restored == []
+    assert last_status(store.imports) == 'dispatched'
+    assert store.imports[-1][3] == 'https://github.com/run/7'
+    assert queue.sent[0][0]['attempt'] == 2
+
+
+@pytest.mark.parametrize('status', ['queued', 'in_progress', 'waiting'])
+def test_worker_keeps_a_running_or_approval_waiting_workflow(monkeypatch, status):
+    check = Check(runs=[{'id': 7, 'display_title': marker(), 'status': status,
+                         'html_url': 'https://github.com/run/7'}])
+    store, queue = Store(), Queue()
+    seed(store)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message('reconcile', 1, mode='watch'), runtime, check)
+    assert check.restored == []
+    assert last_status(store.imports) == 'dispatched'
+    assert last_status(store.delivery) == 'completed'
+    assert queue.sent[0][0]['mode'] == 'watch'
+
+
+def test_worker_stops_the_watch_without_unlocking_an_active_workflow(monkeypatch):
+    check = Check(runs=[{'id': 7, 'display_title': marker(), 'status': 'waiting',
+                         'html_url': 'https://github.com/run/7'}])
+    store, queue = Store(), Queue()
+    seed(store)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message('reconcile', 3, mode='watch'), runtime, check)
+    assert check.restored == []
+    assert queue.sent == []
+    assert last_status(store.delivery) == 'unknown'
+
+
+def test_worker_stops_redispatching_at_the_attempt_limit(monkeypatch):
     check = Check()
-    store = Store()
-    runtime = worker_runtime(monkeypatch, check, store=store)
-    worker.process(message('reconcile', 3), runtime, check)
+    store, queue = Store(), Queue()
+    key = seed(store)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message('reconcile', 3, mode='dispatch'), runtime, check)
     assert check.dispatched == []
     assert check.restored and 'outcome unknown' in check.restored[0][1]
+    assert 'not a confirmed failure' in check.restored[0][2]
+    assert store.items[key]['status'] == 'failed'
     assert last_status(store.delivery) == 'failed'
+    assert queue.sent == []
+
+
+@pytest.mark.parametrize('run', [
+    {'id': 7, 'display_title': marker(), 'status': 'completed', 'conclusion': 'cancelled',
+     'html_url': 'https://github.com/run/7'},
+    {'id': 7, 'display_title': marker(), 'status': 'completed', 'conclusion': 'startup_failure',
+     'html_url': 'https://github.com/run/7'},
+    None,
+])
+def test_worker_restores_the_action_for_a_canceled_or_missing_run(monkeypatch, run):
+    check = Check(runs=[] if run is None else [run])
+    store = Store()
+    seed(store)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store)
+    worker.process(message('reconcile', 1, mode='watch'), runtime, check)
+    assert check.restored and 'did not report an outcome' in check.restored[0][1]
+    assert 'not reported as a successful or failed import' in check.restored[0][2]
+    assert store.items[import_key()]['status'] == 'failed'
+    assert last_status(store.delivery) == 'failed'
+
+
+def test_worker_fences_a_superseded_reconciliation(monkeypatch):
+    check = Check()
+    store = Store()
+    seed(store, attempt_id=OTHER_ATTEMPT)
+    metrics = MetricsRecorder()
+    runtime = worker_runtime(monkeypatch, check, store=store, metrics=metrics)
+    worker.process(message('reconcile', 1, mode='watch', attempt_id=ATTEMPT), runtime, check)
+    assert check.patches == [] and check.restored == [] and check.dispatched == []
+    assert last_status(store.delivery) == 'skipped'
+    assert 'ReconcileFenced' in metrics.names()
+
+
+def test_worker_retains_ownership_when_restoring_the_action_fails(monkeypatch):
+    check = Check(runs=[{'id': 7, 'display_title': marker(), 'status': 'completed',
+                         'conclusion': 'cancelled', 'html_url': 'https://github.com/run/7'}])
+    check.restore_error = PermanentError('HTTP 403')
+    store, queue = Store(), Queue()
+    key = seed(store)
+    check.in_progress = True
+    check.current_external_id = owned_external()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message('reconcile', 1, mode='watch'), runtime, check)
+    assert store.items[key]['status'] == 'recovering'
+    assert last_status(store.delivery) == 'unknown'
+    sent, _ = queue.sent[0]
+    assert sent['mode'] == 'restore' and sent['attempt_id'] == ATTEMPT
+    # The unconfirmed attempt still owns the import, so a new click cannot claim it.
+    assert store.claim_import(key, OTHER_ATTEMPT, now=1_700_000_000, lease_seconds=300) is False
 
 
 def test_worker_redispatches_after_an_ambiguous_first_attempt(monkeypatch):
     check = Check()
     store, queue = Store(), Queue()
+    seed(store)
     runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
     worker.process(message('reconcile', 1), runtime, check)
     assert check.dispatched and check.dispatched[0]['delivery'] == DELIVERY
@@ -510,6 +823,22 @@ def test_store_claims_are_conditional_and_classified():
     table.error = RuntimeError('unavailable')
     with pytest.raises(TransientError):
         store.claim_delivery('abc', 42)
+
+
+def test_store_import_claim_records_and_fences_the_attempt():
+    table = Table()
+    store = DurableStore(table=table, ttl_seconds=100, clock=lambda: 42)
+    assert store.claim_import('import#x', 'a' * 16, 42, 300) is True
+    call = table.calls[0]
+    assert call['ExpressionAttributeValues'][':attempt'] == 'a' * 16
+    assert call['ExpressionAttributeValues'][':lease'] == 342
+    assert 'attempt_id = :attempt' not in call['ConditionExpression']
+    assert store.set_import('import#x', 'dispatched', attempt_id='b' * 16, now=42) is True
+    call = table.calls[1]
+    assert 'attempt_id = :attempt' in call['ConditionExpression']
+    assert call['ExpressionAttributeValues'][':attempt'] == 'b' * 16
+    table.error = Conditional()
+    assert store.set_import('import#x', 'dispatched', attempt_id='b' * 16, now=42) is False
 
 
 def test_store_import_key_is_deterministic_and_scoped():
@@ -570,7 +899,8 @@ def test_workflow_run_name_carries_the_reconciliation_marker():
     import yaml
     workflow = yaml.safe_load(
         (ROOT / '.github' / 'workflows' / 'benchmark-import-pr.yml').read_text())
-    assert '(check ${{ inputs.check_run_id }})' in workflow['run-name']
+    assert '(check ${{ inputs.check_run_id }}) attempt ${{ inputs.attempt_id }}' in (
+        workflow['run-name'])
 
 
 def test_app_jwt_is_a_verifiable_rs256_token():

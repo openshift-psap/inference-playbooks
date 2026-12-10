@@ -1,5 +1,5 @@
 name: Import Forge evidence into open PR
-run-name: "Forge import PR #${{ inputs.pr_number }} (check ${{ inputs.check_run_id }})"
+run-name: "Forge import PR #${{ inputs.pr_number }} (check ${{ inputs.check_run_id }}) attempt ${{ inputs.attempt_id }}"
 
 on:
   workflow_dispatch:
@@ -17,6 +17,11 @@ on:
         required: false
         default: 0
         type: number
+      attempt_id:
+        description: Opaque per-attempt owner for the App-dispatched import
+        required: false
+        default: ''
+        type: string
       import_attestation:
         description: Short-lived App-signed requester attestation from the check action
         required: false
@@ -64,16 +69,18 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
           COMMENT_ID: ${{ inputs.report_comment_id }}
           CHECK_RUN_ID: ${{ inputs.check_run_id }}
+          ATTEMPT_ID: ${{ inputs.attempt_id }}
           DISPATCHER: ${{ github.triggering_actor }}
         run: |
-          if [[ "$CHECK_RUN_ID" == "0" || -z "$DISPATCH_SECRET" ]]; then
-            echo "A check-action import needs --check-run-id and the dispatch secret." >&2
+          if [[ "$CHECK_RUN_ID" == "0" || -z "$DISPATCH_SECRET" || -z "$ATTEMPT_ID" ]]; then
+            echo "A check-action import needs --check-run-id, --attempt-id, and the dispatch secret." >&2
             exit 1
           fi
           actor=$(python3 trusted/tools/forge_import_check.py verify-dispatch \
             --attestation "$ATTESTATION" --repository "$REPOSITORY" \
             --pr-number "$PR_NUMBER" --comment-id "$COMMENT_ID" \
-            --check-run-id "$CHECK_RUN_ID" --dispatcher "$DISPATCHER" \
+            --check-run-id "$CHECK_RUN_ID" --attempt-id "$ATTEMPT_ID" \
+            --dispatcher "$DISPATCHER" \
             --github-output "$GITHUB_OUTPUT")
           echo "Authenticated import selection for $actor." >&2
       - name: Re-check the requesting maintainer's live permission
@@ -189,6 +196,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ steps.requester.outputs.head_sha }}
           EXPECTED_RUN_ID: ${{ steps.requester.outputs.run_id }}
           EXPECTED_WORKSPACE: ${{ steps.requester.outputs.workspace }}
+          EXPECTED_ATTEMPT_ID: ${{ steps.requester.outputs.attempt_id }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
           SIGNATURE_OUTCOME: ${{ steps.signatures.outcome }}
@@ -199,6 +207,7 @@ jobs:
             --expected-head-sha "$EXPECTED_HEAD_SHA" \
             --expected-run-id "$EXPECTED_RUN_ID" \
             --expected-workspace "$EXPECTED_WORKSPACE" \
+            --expected-attempt-id "$EXPECTED_ATTEMPT_ID" \
             --plan "$RUNNER_TEMP/forge-open-pr/plan.json" \
             --summary "$RUNNER_TEMP/forge-open-pr/summary.md" \
             --run-url "$RUN_URL" \

@@ -14,6 +14,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -32,14 +33,17 @@ MAX_ATTESTATION_AGE = 900
 SHA = r'[a-f0-9]{40}'
 LOGIN = r'[A-Za-z0-9][A-Za-z0-9-]*'
 REPOSITORY = r'[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*'
+ATTEMPT_ID = r'[a-f0-9]{16}'
 EXTERNAL_ID = re.compile(
     rf'forge-import/v1:(?P<repository>{REPOSITORY}):(?P<number>[1-9][0-9]*):'
-    rf'(?P<tag>[a-z0-9.-]+):(?P<head>{SHA})')
+    rf'(?P<tag>[a-z0-9.-]+):(?P<head>{SHA})(?::(?P<attempt>{ATTEMPT_ID}))?')
 RUN_ID = r'[a-f0-9]{32}'
 WORKSPACE_ID = r'[a-z0-9][a-z0-9-]*'
 RUN = re.compile(rf'(?P<run_id>{RUN_ID})\.(?P<workspace>{WORKSPACE_ID})')
 MAINTAINERS = {'admin', 'maintain', 'write'}
-TARGET_IDENTITY = frozenset({'repository', 'pr_number', 'check_run_id', 'head_sha', 'run_id', 'workspace'})
+TARGET_IDENTITY = frozenset({'repository', 'pr_number', 'check_run_id', 'head_sha', 'run_id',
+                             'workspace', 'attempt_id'})
+SELECTION_KEYS = ('repository', 'number', 'tag', 'head', 'run_id', 'workspace')
 
 
 class InputFile:
@@ -116,8 +120,17 @@ def github(method, endpoint, payload=None, paginate=False):
     return value
 
 
-def external_id(repository, number, head, tag):
-    return f'forge-import/v1:{repository}:{number}:{tag}:{head}'
+def external_id(repository, number, head, tag, attempt=None):
+    value = f'forge-import/v1:{repository}:{number}:{tag}:{head}'
+    return f'{value}:{attempt}' if attempt else value
+
+
+def same_selection(left, right):
+    """Compare the pinned selection while ignoring the current attempt owner."""
+    a, b = parse_external_id(left), parse_external_id(right)
+    if a is None or b is None:
+        return False
+    return all(a[key] == b[key] for key in SELECTION_KEYS)
 
 
 def parse_external_id(value):
@@ -272,7 +285,10 @@ def publish_check(repository, number):
         return {'published': False, 'state': state['state']}
     head, desired = state['head_sha'], check_external_id(state)
     checks = published_checks(repository, head)
-    current = next((check for check in checks if check.get('external_id') == desired), None)
+    # An in-flight import owns the check even though its external ID carries an
+    # attempt fence. Match the pinned selection, not the exact attempt string.
+    current = next((check for check in checks
+                    if same_selection(check.get('external_id'), desired)), None)
     if current is not None and current.get('status') in {'in_progress', 'queued'}:
         # The import workflow owns this check until it reports an outcome.
         return {'published': False, 'state': 'importing', 'check_run_id': current['id']}
@@ -284,7 +300,7 @@ def publish_check(repository, number):
     for stale in checks:
         if stale.get('id') == check.get('id') or stale.get('status') != 'completed':
             continue
-        github('PATCH', f"repos/{repository}/check-runs/{stale['id']}", superseded_payload())
+        github('PATCH', f'repos/{repository}/check-runs/{stale["id"]}', superseded_payload())
     return {'published': True, 'state': state['state'], 'check_run_id': check['id'], 'head_sha': head}
 
 
@@ -319,7 +335,7 @@ def verify_attestation(token, secret, expected):
     except (ValueError, TypeError):
         raise ValueError('malformed import attestation claims') from None
     required = {'version', 'repository', 'pr_number', 'comment_id', 'run_id', 'workspace',
-                'head_sha', 'check_run_id', 'requester', 'dispatcher', 'delivery',
+                'head_sha', 'check_run_id', 'attempt_id', 'requester', 'dispatcher', 'delivery',
                 'issued_at', 'expires_at'}
     if not isinstance(claims, dict) or set(claims) != required or claims['version'] != 1:
         raise ValueError('unexpected import attestation claims')
@@ -348,6 +364,8 @@ def verify_attestation(token, secret, expected):
         raise ValueError('invalid run ID claim')
     if not isinstance(claims['workspace'], str) or not re.fullmatch(WORKSPACE_ID, claims['workspace']):
         raise ValueError('invalid workspace claim')
+    if not isinstance(claims['attempt_id'], str) or not re.fullmatch(ATTEMPT_ID, claims['attempt_id']):
+        raise ValueError('invalid attempt claim')
     for name, value in expected.items():
         if claims.get(name) != value:
             raise ValueError(f'import attestation does not match the dispatched {name.replace("_", " ")}')
@@ -397,9 +415,11 @@ def event_identity(payload):
             'external_id': check['external_id'], 'check_run_id': check['id']}
 
 
-def importing_payload(identity, state):
+def importing_payload(identity, state, attempt_id=None):
     return {'name': CHECK_NAME, 'status': 'in_progress', 'started_at': timestamp(),
-            'external_id': identity['external_id'],
+            'external_id': external_id(identity['repository'], identity['number'],
+                                       identity['head_sha'],
+                                       f"{state['run_id']}.{state['workspace']}", attempt_id),
             'output': {'title': 'Importing latest Forge data',
                        'summary': (f"Importing Forge run `{state['run_id']}` selected from "
                                    f"[issue comment #{state['comment_id']}]({state['report_url']}). "
@@ -407,11 +427,14 @@ def importing_payload(identity, state):
                                    'or deploy anything.')}}
 
 
-def dispatch_import(repository, identity, requester, comment_id, delivery, secret=None):
+def dispatch_import(repository, identity, requester, comment_id, delivery, secret=None,
+                    attempt_id=None):
+    attempt_id = attempt_id or secrets.token_hex(8)
     claims = {'version': 1, 'repository': repository, 'pr_number': identity['number'],
               'comment_id': comment_id, 'run_id': identity['run_id'],
               'workspace': identity['workspace'], 'head_sha': identity['head_sha'],
-              'check_run_id': identity['check_run_id'], 'requester': requester,
+              'check_run_id': identity['check_run_id'], 'attempt_id': attempt_id,
+              'requester': requester,
               'dispatcher': f'{app_slug()}[bot]', 'delivery': delivery or '',
               'issued_at': int(utcnow().timestamp()),
               'expires_at': int((utcnow() + timedelta(seconds=MAX_ATTESTATION_AGE)).timestamp())}
@@ -422,6 +445,7 @@ def dispatch_import(repository, identity, requester, comment_id, delivery, secre
         'ref': DISPATCH_REF,
         'inputs': {'pr_number': str(identity['number']), 'report_comment_id': str(comment_id),
                    'check_run_id': str(identity['check_run_id']),
+                   'attempt_id': attempt_id,
                    'import_attestation': attest(claims, secret)}})
     return claims
 
@@ -463,21 +487,23 @@ def handle_event(payload, delivery=None):
                 'reason': 'only repository maintainers may import evidence'}
     live = github('GET', f"repos/{repository}/check-runs/{identity['check_run_id']}")
     if (live.get('name') != CHECK_NAME or (live.get('app') or {}).get('slug') != app_slug()
-            or live.get('external_id') != identity['external_id']):
+            or not same_selection(live.get('external_id'), identity['external_id'])):
         return {'status': 'stale_check', 'http_status': 409,
                 'reason': 'the check run no longer matches this selection'}
     if live.get('status') in {'in_progress', 'queued'}:
         return {'status': 'already_importing', 'http_status': 202,
                 'reason': 'this import was already requested'}
+    attempt_id = secrets.token_hex(8)
     github('PATCH', f"repos/{repository}/check-runs/{identity['check_run_id']}",
-           importing_payload(identity, state))
+           importing_payload(identity, state, attempt_id))
     confirmed = github('GET', f"repos/{repository}/check-runs/{identity['check_run_id']}")
     if confirmed.get('status') != 'in_progress':
         return {'status': 'already_importing', 'http_status': 202,
                 'reason': 'another delivery claimed this import'}
     claims = None
     try:
-        claims = dispatch_import(repository, identity, sender, state['comment_id'], delivery)
+        claims = dispatch_import(repository, identity, sender, state['comment_id'], delivery,
+                                 attempt_id=attempt_id)
     except (subprocess.CalledProcessError, ValueError):
         # Never leave the check in progress when no workflow run will report on it.
         restore_action(identity, 'Import dispatch failed',
@@ -507,6 +533,8 @@ def outcome_target(expected):
         raise ValueError('invalid authenticated Forge run')
     if not isinstance(expected['workspace'], str) or not re.fullmatch(WORKSPACE_ID, expected['workspace']):
         raise ValueError('invalid authenticated workspace')
+    if not isinstance(expected['attempt_id'], str) or not re.fullmatch(ATTEMPT_ID, expected['attempt_id']):
+        raise ValueError('invalid authenticated import attempt')
     return repository
 
 
@@ -530,6 +558,8 @@ def report_outcome(expected, plan, summary, run_url,
             pinned['workspace']) != (repository, expected['pr_number'], expected['head_sha'],
                                      expected['run_id'], expected['workspace']):
         raise ValueError('authenticated import target does not match the originating check')
+    if pinned['attempt'] != expected['attempt_id']:
+        raise ValueError('originating check is not owned by this import attempt')
     if check.get('head_sha') != expected['head_sha']:
         raise ValueError('refusing to report an outcome on a different PR head')
     if plan:
@@ -603,6 +633,7 @@ def main():
     verify.add_argument('--pr-number', required=True, type=int)
     verify.add_argument('--comment-id', required=True, type=int)
     verify.add_argument('--check-run-id', required=True, type=int)
+    verify.add_argument('--attempt-id', required=True)
     verify.add_argument('--dispatcher', required=True)
     verify.add_argument('--github-output', help='append the authenticated selection to this step-output file')
 
@@ -613,6 +644,7 @@ def main():
     report.add_argument('--expected-head-sha', required=True)
     report.add_argument('--expected-run-id', required=True)
     report.add_argument('--expected-workspace', required=True)
+    report.add_argument('--expected-attempt-id', required=True)
     report.add_argument('--plan', type=InputFile)
     report.add_argument('--summary', type=InputFile)
     report.add_argument('--run-url', required=True)
@@ -636,7 +668,7 @@ def main():
         claims = verify_attestation(args.attestation, secret, {
             'repository': repository_name(args.repository), 'pr_number': args.pr_number,
             'comment_id': args.comment_id, 'check_run_id': args.check_run_id,
-            'dispatcher': args.dispatcher})
+            'attempt_id': args.attempt_id, 'dispatcher': args.dispatcher})
         # The attested selection is the only source of the preparation pins.
         # Raw workflow inputs must never supply the head, run, or workspace.
         if args.github_output:
@@ -647,7 +679,8 @@ def main():
                                     ('check_run_id', str(claims['check_run_id'])),
                                     ('head_sha', claims['head_sha']),
                                     ('run_id', claims['run_id']),
-                                    ('workspace', claims['workspace'])):
+                                    ('workspace', claims['workspace']),
+                                    ('attempt_id', claims['attempt_id'])):
                     stream.write(f'{name}={value}\n')
         print(claims['requester'])
         return 0
@@ -656,7 +689,8 @@ def main():
         summary = args.summary.read() if args.summary and args.summary.exists() else ''
         expected = {'repository': repository_name(args.repository), 'pr_number': args.pr_number,
                     'check_run_id': args.check_run_id, 'head_sha': args.expected_head_sha,
-                    'run_id': args.expected_run_id, 'workspace': args.expected_workspace}
+                    'run_id': args.expected_run_id, 'workspace': args.expected_workspace,
+                    'attempt_id': args.expected_attempt_id}
         result = report_outcome(expected, plan, summary, args.run_url,
                                 args.prepare_outcome, args.publish_outcome,
                                 args.signature_outcome)
