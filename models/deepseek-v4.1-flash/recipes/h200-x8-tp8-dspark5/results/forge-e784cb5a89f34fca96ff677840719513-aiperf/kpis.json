@@ -1,0 +1,2123 @@
+{
+  "schema_version": "2",
+  "tests": [
+    {
+      "run_id": "001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k",
+      "labels": {
+        "phase": "benchmark",
+        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "product_version": "3.6",
+        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "guidellm_loadshape": "IP-8k/1k",
+        "gpu_type": "NVIDIA-H200",
+        "platform": "OCP",
+        "test_harness": "forge-inference-playbooks",
+        "benchmark_key": "IP-8k/1k",
+        "benchmark_tool": "guidellm",
+        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "quantization": "native-MXFP8-MXFP4",
+        "cluster": "janus",
+        "guidellm_version": "0.7.4",
+        "prompt_toks": "8000",
+        "output_toks": "1000",
+        "turns": "1",
+        "prefix_tokens": "",
+        "prefix_count": "",
+        "request_type": "/v1/chat/completions",
+        "guidellm_start_time_ms": "1796788812140",
+        "guidellm_end_time_ms": "1796790625855",
+        "runtime_args": "",
+        "mlflow_run_id": "",
+        "mlflow_experiment_id": ""
+      },
+      "metadata": {
+        "timestamp": "2026-12-09T08:27:11Z",
+        "run_id": "001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k"
+      },
+      "kpis": [
+        {
+          "kpi_id": "playbooks_output_tok_per_sec",
+          "values": [
+            [
+              1.0,
+              274.0502380952381
+            ],
+            [
+              4.0,
+              686.0689743589728
+            ],
+            [
+              16.0,
+              1166.6666666666688
+            ],
+            [
+              32.0,
+              1336.6666666666788
+            ],
+            [
+              128.0,
+              1483.3253477218527
+            ],
+            [
+              64.0,
+              1503.333333333292
+            ]
+          ],
+          "name": "playbooks_output_tok_per_sec",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: output_tok_per_sec",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "tokens/s",
+          "y_help": "Performance metric: output_tok_per_sec"
+        },
+        {
+          "kpi_id": "playbooks_total_tok_per_sec",
+          "values": [
+            [
+              1.0,
+              2495.6835714285717
+            ],
+            [
+              4.0,
+              6200.002307692211
+            ],
+            [
+              16.0,
+              10535.000000000084
+            ],
+            [
+              32.0,
+              12070.100000000164
+            ],
+            [
+              128.0,
+              13394.49201438874
+            ],
+            [
+              64.0,
+              13575.10000000029
+            ]
+          ],
+          "name": "playbooks_total_tok_per_sec",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: total_tok_per_sec",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "tokens/s",
+          "y_help": "Performance metric: total_tok_per_sec"
+        },
+        {
+          "kpi_id": "playbooks_measured_concurrency",
+          "values": [
+            [
+              1.0,
+              0.9996189967791239
+            ],
+            [
+              4.0,
+              3.975922429561615
+            ],
+            [
+              16.0,
+              15.660363467534383
+            ],
+            [
+              32.0,
+              30.753986767927806
+            ],
+            [
+              128.0,
+              112.22082507848741
+            ],
+            [
+              64.0,
+              59.63931397914887
+            ]
+          ],
+          "name": "playbooks_measured_concurrency",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: measured_concurrency",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "count",
+          "y_help": "Performance metric: measured_concurrency"
+        },
+        {
+          "kpi_id": "playbooks_measured_rps",
+          "values": [
+            [
+              1.0,
+              0.2733333333333334
+            ],
+            [
+              4.0,
+              0.6833333333333335
+            ],
+            [
+              16.0,
+              1.1666666666666667
+            ],
+            [
+              32.0,
+              1.3366666666666667
+            ],
+            [
+              128.0,
+              1.4800000000000004
+            ],
+            [
+              64.0,
+              1.5033333333333336
+            ]
+          ],
+          "name": "playbooks_measured_rps",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: measured_rps",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "req/s",
+          "y_help": "Performance metric: measured_rps"
+        },
+        {
+          "kpi_id": "playbooks_intended_concurrency",
+          "values": [
+            [
+              1.0,
+              1.0
+            ],
+            [
+              4.0,
+              4.0
+            ],
+            [
+              16.0,
+              16.0
+            ],
+            [
+              32.0,
+              32.0
+            ],
+            [
+              128.0,
+              128.0
+            ],
+            [
+              64.0,
+              64.0
+            ]
+          ],
+          "name": "playbooks_intended_concurrency",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: intended_concurrency",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "count",
+          "y_help": "Performance metric: intended_concurrency"
+        },
+        {
+          "kpi_id": "playbooks_completed_requests",
+          "values": [
+            [
+              1.0,
+              83.0
+            ],
+            [
+              4.0,
+              206.0
+            ],
+            [
+              16.0,
+              350.0
+            ],
+            [
+              32.0,
+              401.0
+            ],
+            [
+              128.0,
+              445.0
+            ],
+            [
+              64.0,
+              451.0
+            ]
+          ],
+          "name": "playbooks_completed_requests",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: completed_requests",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "count",
+          "y_help": "Performance metric: completed_requests"
+        },
+        {
+          "kpi_id": "playbooks_failed_requests",
+          "values": [
+            [
+              1.0,
+              0.0
+            ],
+            [
+              4.0,
+              0.0
+            ],
+            [
+              16.0,
+              0.0
+            ],
+            [
+              32.0,
+              0.0
+            ],
+            [
+              128.0,
+              0.0
+            ],
+            [
+              64.0,
+              0.0
+            ]
+          ],
+          "name": "playbooks_failed_requests",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: failed_requests",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "count",
+          "y_help": "Performance metric: failed_requests"
+        },
+        {
+          "kpi_id": "playbooks_ttft_median",
+          "values": [
+            [
+              1.0,
+              0.39528346061706543
+            ],
+            [
+              4.0,
+              0.4070422649383545
+            ],
+            [
+              16.0,
+              0.42935895919799805
+            ],
+            [
+              32.0,
+              0.49323439598083496
+            ],
+            [
+              128.0,
+              1.8582968711853027
+            ],
+            [
+              64.0,
+              0.9034450054168701
+            ]
+          ],
+          "name": "playbooks_ttft_median",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: ttft_median",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: ttft_median"
+        },
+        {
+          "kpi_id": "playbooks_ttft_p95",
+          "values": [
+            [
+              1.0,
+              0.39820408821105957
+            ],
+            [
+              4.0,
+              0.4199528694152832
+            ],
+            [
+              16.0,
+              1.1274144649505615
+            ],
+            [
+              32.0,
+              4.4732513427734375
+            ],
+            [
+              128.0,
+              39.790451526641846
+            ],
+            [
+              64.0,
+              15.407672643661499
+            ]
+          ],
+          "name": "playbooks_ttft_p95",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: ttft_p95",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: ttft_p95"
+        },
+        {
+          "kpi_id": "playbooks_ttft_p99",
+          "values": [
+            [
+              1.0,
+              0.4022815227508545
+            ],
+            [
+              4.0,
+              0.7776060104370117
+            ],
+            [
+              16.0,
+              4.738142251968384
+            ],
+            [
+              32.0,
+              9.96884799003601
+            ],
+            [
+              128.0,
+              50.310519218444824
+            ],
+            [
+              64.0,
+              21.68793034553528
+            ]
+          ],
+          "name": "playbooks_ttft_p99",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: ttft_p99",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: ttft_p99"
+        },
+        {
+          "kpi_id": "playbooks_ttft_p1",
+          "values": [
+            [
+              1.0,
+              0.39246487617492676
+            ],
+            [
+              4.0,
+              0.40334272384643555
+            ],
+            [
+              16.0,
+              0.42093753814697266
+            ],
+            [
+              32.0,
+              0.47279906272888184
+            ],
+            [
+              128.0,
+              0.6017587184906006
+            ],
+            [
+              64.0,
+              0.5247151851654053
+            ]
+          ],
+          "name": "playbooks_ttft_p1",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: ttft_p1",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: ttft_p1"
+        },
+        {
+          "kpi_id": "playbooks_ttft_p999",
+          "values": [
+            [
+              1.0,
+              0.4022815227508545
+            ],
+            [
+              4.0,
+              2.3668251037597656
+            ],
+            [
+              16.0,
+              5.6871912479400635
+            ],
+            [
+              32.0,
+              11.330237865447998
+            ],
+            [
+              128.0,
+              51.82180428504944
+            ],
+            [
+              64.0,
+              22.813319444656372
+            ]
+          ],
+          "name": "playbooks_ttft_p999",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: ttft_p999",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: ttft_p999"
+        },
+        {
+          "kpi_id": "playbooks_ttft_mean",
+          "values": [
+            [
+              1.0,
+              0.3951312720057477
+            ],
+            [
+              4.0,
+              0.4327028943497
+            ],
+            [
+              16.0,
+              0.6088821697235107
+            ],
+            [
+              32.0,
+              1.0746850902005622
+            ],
+            [
+              128.0,
+              8.094808065757324
+            ],
+            [
+              64.0,
+              2.4917727584585116
+            ]
+          ],
+          "name": "playbooks_ttft_mean",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: ttft_mean",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: ttft_mean"
+        },
+        {
+          "kpi_id": "playbooks_tpot_median",
+          "values": [
+            [
+              1.0,
+              0.0036185081005096435
+            ],
+            [
+              4.0,
+              0.005769462585449219
+            ],
+            [
+              16.0,
+              0.013474493980407716
+            ],
+            [
+              32.0,
+              0.022638630390167235
+            ],
+            [
+              128.0,
+              0.0714025583267212
+            ],
+            [
+              64.0,
+              0.038811923265457154
+            ]
+          ],
+          "name": "playbooks_tpot_median",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: tpot_median",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: tpot_median"
+        },
+        {
+          "kpi_id": "playbooks_tpot_p95",
+          "values": [
+            [
+              1.0,
+              0.004159697771072388
+            ],
+            [
+              4.0,
+              0.006940377473831177
+            ],
+            [
+              16.0,
+              0.016155394315719603
+            ],
+            [
+              32.0,
+              0.029391005992889404
+            ],
+            [
+              128.0,
+              0.10975891327857971
+            ],
+            [
+              64.0,
+              0.05433448624610901
+            ]
+          ],
+          "name": "playbooks_tpot_p95",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: tpot_p95",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: tpot_p95"
+        },
+        {
+          "kpi_id": "playbooks_tpot_p99",
+          "values": [
+            [
+              1.0,
+              0.0060752322673797605
+            ],
+            [
+              4.0,
+              0.008058606386184693
+            ],
+            [
+              16.0,
+              0.01905838394165039
+            ],
+            [
+              32.0,
+              0.0348334949016571
+            ],
+            [
+              128.0,
+              0.12012476801872253
+            ],
+            [
+              64.0,
+              0.060057804584503174
+            ]
+          ],
+          "name": "playbooks_tpot_p99",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: tpot_p99",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: tpot_p99"
+        },
+        {
+          "kpi_id": "playbooks_tpot_p1",
+          "values": [
+            [
+              1.0,
+              0.0025611326694488525
+            ],
+            [
+              4.0,
+              0.004279197692871094
+            ],
+            [
+              16.0,
+              0.00921391487121582
+            ],
+            [
+              32.0,
+              0.015261527061462402
+            ],
+            [
+              128.0,
+              0.042958476066589354
+            ],
+            [
+              64.0,
+              0.02523074746131897
+            ]
+          ],
+          "name": "playbooks_tpot_p1",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: tpot_p1",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: tpot_p1"
+        },
+        {
+          "kpi_id": "playbooks_tpot_p999",
+          "values": [
+            [
+              1.0,
+              0.0060752322673797605
+            ],
+            [
+              4.0,
+              0.008853480815887452
+            ],
+            [
+              16.0,
+              0.022186427116394042
+            ],
+            [
+              32.0,
+              0.036924014568328854
+            ],
+            [
+              128.0,
+              0.1265624656677246
+            ],
+            [
+              64.0,
+              0.06417600393295288
+            ]
+          ],
+          "name": "playbooks_tpot_p999",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: tpot_p999",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: tpot_p999"
+        },
+        {
+          "kpi_id": "playbooks_itl_median",
+          "values": [
+            [
+              1.0,
+              0.003228166320541122
+            ],
+            [
+              4.0,
+              0.005363971740753205
+            ],
+            [
+              16.0,
+              0.01297358564428381
+            ],
+            [
+              32.0,
+              0.021929502009868145
+            ],
+            [
+              128.0,
+              0.06790823048657484
+            ],
+            [
+              64.0,
+              0.03734558146517794
+            ]
+          ],
+          "name": "playbooks_itl_median",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: itl_median",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: itl_median"
+        },
+        {
+          "kpi_id": "playbooks_itl_p95",
+          "values": [
+            [
+              1.0,
+              0.003765063242869334
+            ],
+            [
+              4.0,
+              0.006465862224529217
+            ],
+            [
+              16.0,
+              0.015209978884524173
+            ],
+            [
+              32.0,
+              0.027134276009178733
+            ],
+            [
+              128.0,
+              0.08434583594252518
+            ],
+            [
+              64.0,
+              0.04735887134158695
+            ]
+          ],
+          "name": "playbooks_itl_p95",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: itl_p95",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: itl_p95"
+        },
+        {
+          "kpi_id": "playbooks_itl_p99",
+          "values": [
+            [
+              1.0,
+              0.0056786293740029095
+            ],
+            [
+              4.0,
+              0.007659589683448708
+            ],
+            [
+              16.0,
+              0.017233502996099128
+            ],
+            [
+              32.0,
+              0.030449800424508983
+            ],
+            [
+              128.0,
+              0.09535898198117246
+            ],
+            [
+              64.0,
+              0.05456250446575421
+            ]
+          ],
+          "name": "playbooks_itl_p99",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: itl_p99",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: itl_p99"
+        },
+        {
+          "kpi_id": "playbooks_itl_p1",
+          "values": [
+            [
+              1.0,
+              0.002167844915533209
+            ],
+            [
+              4.0,
+              0.003863645626140667
+            ],
+            [
+              16.0,
+              0.008769847012616253
+            ],
+            [
+              32.0,
+              0.013291869435582433
+            ],
+            [
+              128.0,
+              0.03563789538554362
+            ],
+            [
+              64.0,
+              0.021002414586904408
+            ]
+          ],
+          "name": "playbooks_itl_p1",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: itl_p1",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: itl_p1"
+        },
+        {
+          "kpi_id": "playbooks_itl_p999",
+          "values": [
+            [
+              1.0,
+              0.0056786293740029095
+            ],
+            [
+              4.0,
+              0.008043803490914622
+            ],
+            [
+              16.0,
+              0.021781867688840575
+            ],
+            [
+              32.0,
+              0.03645772881455369
+            ],
+            [
+              128.0,
+              0.10852917512735209
+            ],
+            [
+              64.0,
+              0.0583141804696084
+            ]
+          ],
+          "name": "playbooks_itl_p999",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: itl_p999",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: itl_p999"
+        },
+        {
+          "kpi_id": "playbooks_itl_mean",
+          "values": [
+            [
+              1.0,
+              0.00325168408479972
+            ],
+            [
+              4.0,
+              0.005366031090874959
+            ],
+            [
+              16.0,
+              0.012826398294847888
+            ],
+            [
+              32.0,
+              0.021954391902166647
+            ],
+            [
+              128.0,
+              0.0676260585282713
+            ],
+            [
+              64.0,
+              0.03719500894601268
+            ]
+          ],
+          "name": "playbooks_itl_mean",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: itl_mean",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: itl_mean"
+        },
+        {
+          "kpi_id": "playbooks_request_latency_median",
+          "values": [
+            [
+              1.0,
+              3.618779420852661
+            ],
+            [
+              4.0,
+              5.769899606704712
+            ],
+            [
+              16.0,
+              13.475143432617188
+            ],
+            [
+              32.0,
+              22.63923668861389
+            ],
+            [
+              128.0,
+              71.40316891670227
+            ],
+            [
+              64.0,
+              38.872472047805786
+            ]
+          ],
+          "name": "playbooks_request_latency_median",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: request_latency_median",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: request_latency_median"
+        },
+        {
+          "kpi_id": "playbooks_request_latency_min",
+          "values": [
+            [
+              1.0,
+              2.5617127418518066
+            ],
+            [
+              4.0,
+              3.9793856143951416
+            ],
+            [
+              16.0,
+              8.744641542434692
+            ],
+            [
+              32.0,
+              13.23143458366394
+            ],
+            [
+              128.0,
+              29.60184359550476
+            ],
+            [
+              64.0,
+              17.462701320648193
+            ]
+          ],
+          "name": "playbooks_request_latency_min",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: request_latency_min",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: request_latency_min"
+        },
+        {
+          "kpi_id": "playbooks_request_latency_max",
+          "values": [
+            [
+              1.0,
+              6.075809478759766
+            ],
+            [
+              4.0,
+              8.854279279708862
+            ],
+            [
+              16.0,
+              22.186711311340332
+            ],
+            [
+              32.0,
+              36.92465329170227
+            ],
+            [
+              128.0,
+              126.56296157836914
+            ],
+            [
+              64.0,
+              64.17628574371338
+            ]
+          ],
+          "name": "playbooks_request_latency_max",
+          "higher_is_better": false,
+          "is_curve": true,
+          "help": "Dashboard curve metric: request_latency_max",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "s",
+          "y_help": "Performance metric: request_latency_max"
+        },
+        {
+          "kpi_id": "playbooks_prompt_token_count_mean",
+          "values": [
+            [
+              1.0,
+              8030.0
+            ],
+            [
+              4.0,
+              8030.0
+            ],
+            [
+              16.0,
+              8030.0
+            ],
+            [
+              32.0,
+              8030.0
+            ],
+            [
+              128.0,
+              8030.0
+            ],
+            [
+              64.0,
+              8030.0
+            ]
+          ],
+          "name": "playbooks_prompt_token_count_mean",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: prompt_token_count_mean",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "tokens",
+          "y_help": "Performance metric: prompt_token_count_mean"
+        },
+        {
+          "kpi_id": "playbooks_prompt_token_count_p99",
+          "values": [
+            [
+              1.0,
+              8030.0
+            ],
+            [
+              4.0,
+              8030.0
+            ],
+            [
+              16.0,
+              8030.0
+            ],
+            [
+              32.0,
+              8030.0
+            ],
+            [
+              128.0,
+              8030.0
+            ],
+            [
+              64.0,
+              8030.0
+            ]
+          ],
+          "name": "playbooks_prompt_token_count_p99",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: prompt_token_count_p99",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "tokens",
+          "y_help": "Performance metric: prompt_token_count_p99"
+        },
+        {
+          "kpi_id": "playbooks_output_token_count_mean",
+          "values": [
+            [
+              1.0,
+              1000.0
+            ],
+            [
+              4.0,
+              1000.0
+            ],
+            [
+              16.0,
+              1000.0
+            ],
+            [
+              32.0,
+              1000.0
+            ],
+            [
+              128.0,
+              1000.0
+            ],
+            [
+              64.0,
+              1000.0
+            ]
+          ],
+          "name": "playbooks_output_token_count_mean",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: output_token_count_mean",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "tokens",
+          "y_help": "Performance metric: output_token_count_mean"
+        },
+        {
+          "kpi_id": "playbooks_output_token_count_p99",
+          "values": [
+            [
+              1.0,
+              1000.0
+            ],
+            [
+              4.0,
+              1000.0
+            ],
+            [
+              16.0,
+              1000.0
+            ],
+            [
+              32.0,
+              1000.0
+            ],
+            [
+              128.0,
+              1000.0
+            ],
+            [
+              64.0,
+              1000.0
+            ]
+          ],
+          "name": "playbooks_output_token_count_p99",
+          "higher_is_better": true,
+          "is_curve": true,
+          "help": "Dashboard curve metric: output_token_count_p99",
+          "x_unit": "rps",
+          "x_help": "Request rate (concurrency)",
+          "y_unit": "tokens",
+          "y_help": "Performance metric: output_token_count_p99"
+        }
+      ]
+    },
+    {
+      "run_id": "001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4",
+      "labels": {
+        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "product_version": "3.6",
+        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "guidellm_loadshape": "aiperf-agentx-128k",
+        "gpu_type": "NVIDIA-H200",
+        "platform": "OCP",
+        "test_harness": "forge-inference-playbooks",
+        "benchmark_key": "aiperf-agentx-128k",
+        "benchmark_tool": "aiperf",
+        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "quantization": "native-MXFP8-MXFP4",
+        "phase": "benchmark",
+        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "concurrency": "4"
+      },
+      "metadata": {
+        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "run_id": "001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4"
+      },
+      "kpis": [
+        {
+          "kpi_id": "aiperf_request_count_avg",
+          "value": 370.0,
+          "name": "AI Perf Request count avg",
+          "unit": "requests",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_throughput_avg",
+          "value": 0.20218575994752527,
+          "name": "AI Perf Request throughput avg",
+          "unit": "requests/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_output_token_throughput_avg",
+          "value": 160.59614912631932,
+          "name": "AI Perf Output token throughput avg",
+          "unit": "tokens/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_avg",
+          "value": 459.0987844324324,
+          "name": "AI Perf Time to first token avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p50",
+          "value": 309.5014925,
+          "name": "AI Perf Time to first token p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p90",
+          "value": 878.6350656000001,
+          "name": "AI Perf Time to first token p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p95",
+          "value": 1564.7701494000003,
+          "name": "AI Perf Time to first token p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p99",
+          "value": 2336.0071903099997,
+          "name": "AI Perf Time to first token p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_avg",
+          "value": 3.704143136041653,
+          "name": "AI Perf Inter token latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p50",
+          "value": 3.1523520450173095,
+          "name": "AI Perf Inter token latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p90",
+          "value": 4.2957942762306764,
+          "name": "AI Perf Inter token latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p95",
+          "value": 5.054008578713019,
+          "name": "AI Perf Inter token latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p99",
+          "value": 6.533263995211064,
+          "name": "AI Perf Inter token latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_avg",
+          "value": 3146.915081408108,
+          "name": "AI Perf Request latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p50",
+          "value": 1660.7805185,
+          "name": "AI Perf Request latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p90",
+          "value": 7841.003970700001,
+          "name": "AI Perf Request latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p95",
+          "value": 11428.954568050009,
+          "name": "AI Perf Request latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p99",
+          "value": 23216.822805250013,
+          "name": "AI Perf Request latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        }
+      ]
+    },
+    {
+      "run_id": "001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8",
+      "labels": {
+        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "product_version": "3.6",
+        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "guidellm_loadshape": "aiperf-agentx-128k",
+        "gpu_type": "NVIDIA-H200",
+        "platform": "OCP",
+        "test_harness": "forge-inference-playbooks",
+        "benchmark_key": "aiperf-agentx-128k",
+        "benchmark_tool": "aiperf",
+        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "quantization": "native-MXFP8-MXFP4",
+        "phase": "benchmark",
+        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "concurrency": "8"
+      },
+      "metadata": {
+        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "run_id": "001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8"
+      },
+      "kpis": [
+        {
+          "kpi_id": "aiperf_request_count_avg",
+          "value": 552.0,
+          "name": "AI Perf Request count avg",
+          "unit": "requests",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_throughput_avg",
+          "value": 0.3016385034116712,
+          "name": "AI Perf Request throughput avg",
+          "unit": "requests/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_output_token_throughput_avg",
+          "value": 256.1047505606126,
+          "name": "AI Perf Output token throughput avg",
+          "unit": "tokens/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_avg",
+          "value": 539.2689692880434,
+          "name": "AI Perf Time to first token avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p50",
+          "value": 357.47036199999997,
+          "name": "AI Perf Time to first token p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p90",
+          "value": 946.4198845000017,
+          "name": "AI Perf Time to first token p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p95",
+          "value": 1680.495507049993,
+          "name": "AI Perf Time to first token p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p99",
+          "value": 3461.3703590600035,
+          "name": "AI Perf Time to first token p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_avg",
+          "value": 4.689638690990833,
+          "name": "AI Perf Inter token latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p50",
+          "value": 3.6805419864864866,
+          "name": "AI Perf Inter token latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p90",
+          "value": 7.103344222222222,
+          "name": "AI Perf Inter token latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p95",
+          "value": 8.997708776821096,
+          "name": "AI Perf Inter token latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p99",
+          "value": 14.962104690920437,
+          "name": "AI Perf Inter token latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_avg",
+          "value": 3915.0201363188403,
+          "name": "AI Perf Request latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p50",
+          "value": 2067.9515779999997,
+          "name": "AI Perf Request latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p90",
+          "value": 8146.518567700002,
+          "name": "AI Perf Request latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p95",
+          "value": 15297.47829809999,
+          "name": "AI Perf Request latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p99",
+          "value": 29860.679760180043,
+          "name": "AI Perf Request latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        }
+      ]
+    },
+    {
+      "run_id": "001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16",
+      "labels": {
+        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "product_version": "3.6",
+        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "guidellm_loadshape": "aiperf-agentx-128k",
+        "gpu_type": "NVIDIA-H200",
+        "platform": "OCP",
+        "test_harness": "forge-inference-playbooks",
+        "benchmark_key": "aiperf-agentx-128k",
+        "benchmark_tool": "aiperf",
+        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "quantization": "native-MXFP8-MXFP4",
+        "phase": "benchmark",
+        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "concurrency": "16"
+      },
+      "metadata": {
+        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "run_id": "001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16"
+      },
+      "kpis": [
+        {
+          "kpi_id": "aiperf_request_count_avg",
+          "value": 735.0,
+          "name": "AI Perf Request count avg",
+          "unit": "requests",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_throughput_avg",
+          "value": 0.4080313554406148,
+          "name": "AI Perf Request throughput avg",
+          "unit": "requests/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_output_token_throughput_avg",
+          "value": 364.5418746870606,
+          "name": "AI Perf Output token throughput avg",
+          "unit": "tokens/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_avg",
+          "value": 450.4788975891156,
+          "name": "AI Perf Time to first token avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p50",
+          "value": 313.395351,
+          "name": "AI Perf Time to first token p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p90",
+          "value": 699.673107,
+          "name": "AI Perf Time to first token p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p95",
+          "value": 1635.5295891999983,
+          "name": "AI Perf Time to first token p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p99",
+          "value": 2580.5495831,
+          "name": "AI Perf Time to first token p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_avg",
+          "value": 4.446770751404927,
+          "name": "AI Perf Inter token latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p50",
+          "value": 3.6037989893828795,
+          "name": "AI Perf Inter token latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p90",
+          "value": 6.499523557227388,
+          "name": "AI Perf Inter token latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p95",
+          "value": 8.575086896281798,
+          "name": "AI Perf Inter token latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p99",
+          "value": 15.425781557196727,
+          "name": "AI Perf Inter token latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_avg",
+          "value": 4069.7266852421767,
+          "name": "AI Perf Request latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p50",
+          "value": 1779.043082,
+          "name": "AI Perf Request latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p90",
+          "value": 6505.1963160000005,
+          "name": "AI Perf Request latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p95",
+          "value": 9430.9436099,
+          "name": "AI Perf Request latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p99",
+          "value": 34453.79963719994,
+          "name": "AI Perf Request latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        }
+      ]
+    },
+    {
+      "run_id": "001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32",
+      "labels": {
+        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "product_version": "3.6",
+        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "guidellm_loadshape": "aiperf-agentx-128k",
+        "gpu_type": "NVIDIA-H200",
+        "platform": "OCP",
+        "test_harness": "forge-inference-playbooks",
+        "benchmark_key": "aiperf-agentx-128k",
+        "benchmark_tool": "aiperf",
+        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "quantization": "native-MXFP8-MXFP4",
+        "phase": "benchmark",
+        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "concurrency": "32"
+      },
+      "metadata": {
+        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "run_id": "001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32"
+      },
+      "kpis": [
+        {
+          "kpi_id": "aiperf_request_count_avg",
+          "value": 1421.0,
+          "name": "AI Perf Request count avg",
+          "unit": "requests",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_throughput_avg",
+          "value": 0.7765021490996283,
+          "name": "AI Perf Request throughput avg",
+          "unit": "requests/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_output_token_throughput_avg",
+          "value": 452.38435972006664,
+          "name": "AI Perf Output token throughput avg",
+          "unit": "tokens/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_avg",
+          "value": 535.3964710738916,
+          "name": "AI Perf Time to first token avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p50",
+          "value": 329.112577,
+          "name": "AI Perf Time to first token p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p90",
+          "value": 959.14576,
+          "name": "AI Perf Time to first token p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p95",
+          "value": 1837.8176839999999,
+          "name": "AI Perf Time to first token p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p99",
+          "value": 4281.148732799996,
+          "name": "AI Perf Time to first token p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_avg",
+          "value": 6.673736475696356,
+          "name": "AI Perf Inter token latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p50",
+          "value": 4.8988779389978205,
+          "name": "AI Perf Inter token latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p90",
+          "value": 11.265893193548386,
+          "name": "AI Perf Inter token latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p95",
+          "value": 13.740154598647125,
+          "name": "AI Perf Inter token latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p99",
+          "value": 25.255380181960767,
+          "name": "AI Perf Inter token latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_avg",
+          "value": 3937.1847714890923,
+          "name": "AI Perf Request latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p50",
+          "value": 2204.657522,
+          "name": "AI Perf Request latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p90",
+          "value": 9033.393542,
+          "name": "AI Perf Request latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p95",
+          "value": 13215.419426999999,
+          "name": "AI Perf Request latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p99",
+          "value": 24690.051202399947,
+          "name": "AI Perf Request latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        }
+      ]
+    },
+    {
+      "run_id": "001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64",
+      "labels": {
+        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "product_version": "3.6",
+        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "guidellm_loadshape": "aiperf-agentx-128k",
+        "gpu_type": "NVIDIA-H200",
+        "platform": "OCP",
+        "test_harness": "forge-inference-playbooks",
+        "benchmark_key": "aiperf-agentx-128k",
+        "benchmark_tool": "aiperf",
+        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "quantization": "native-MXFP8-MXFP4",
+        "phase": "benchmark",
+        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "concurrency": "64"
+      },
+      "metadata": {
+        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "run_id": "001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64"
+      },
+      "kpis": [
+        {
+          "kpi_id": "aiperf_request_count_avg",
+          "value": 2608.0,
+          "name": "AI Perf Request count avg",
+          "unit": "requests",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_throughput_avg",
+          "value": 1.4251350992362775,
+          "name": "AI Perf Request throughput avg",
+          "unit": "requests/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_output_token_throughput_avg",
+          "value": 998.1847327733601,
+          "name": "AI Perf Output token throughput avg",
+          "unit": "tokens/sec",
+          "higher_is_better": true,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_avg",
+          "value": 928.6727145161043,
+          "name": "AI Perf Time to first token avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p50",
+          "value": 381.503712,
+          "name": "AI Perf Time to first token p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p90",
+          "value": 2045.8846334,
+          "name": "AI Perf Time to first token p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p95",
+          "value": 3012.255058050002,
+          "name": "AI Perf Time to first token p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_time_to_first_token_p99",
+          "value": 12313.95193169,
+          "name": "AI Perf Time to first token p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_avg",
+          "value": 14.568366881156802,
+          "name": "AI Perf Inter token latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p50",
+          "value": 10.71300390291262,
+          "name": "AI Perf Inter token latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p90",
+          "value": 27.816890222333445,
+          "name": "AI Perf Inter token latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p95",
+          "value": 36.256295962330995,
+          "name": "AI Perf Inter token latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_inter_token_latency_p99",
+          "value": 69.83599885042858,
+          "name": "AI Perf Inter token latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_avg",
+          "value": 9240.348257789494,
+          "name": "AI Perf Request latency avg",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p50",
+          "value": 4087.5059189999997,
+          "name": "AI Perf Request latency p50",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p90",
+          "value": 21774.007906000017,
+          "name": "AI Perf Request latency p90",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p95",
+          "value": 34511.35417535,
+          "name": "AI Perf Request latency p95",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
+          "kpi_id": "aiperf_request_latency_p99",
+          "value": 75388.62962899984,
+          "name": "AI Perf Request latency p99",
+          "unit": "ms",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        }
+      ]
+    }
+  ]
+}

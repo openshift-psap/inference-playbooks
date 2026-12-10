@@ -1,0 +1,32 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "e784cb5a89f34fca96ff677840719513",
+      "files": {
+        "kpis.json": "41a795ee2153542244c461122675cfb149d8ced3",
+        "result.json": "e4b2eceedf06f746c6e57651f88dddc0cddd1a9b",
+        "run.yaml": "9176537c82f979c38625a22705562c3fff28304e"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/recipe.yaml",
+      "run_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/results/forge-e784cb5a89f34fca96ff677840719513-aiperf/run.yaml"
+    },
+    {
+      "benchmark_run_id": "e784cb5a89f34fca96ff677840719513",
+      "files": {
+        "kpis.json": "41a795ee2153542244c461122675cfb149d8ced3",
+        "result.json": "1d09d1832656e1bcc714c6fa9ce12756fc23abf4",
+        "run.yaml": "05265a0909a0a93033699e49d01b9027fe70e624"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/recipe.yaml",
+      "run_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/results/forge-e784cb5a89f34fca96ff677840719513-guidellm/run.yaml"
+    }
+  ],
+  "parent_run_id": "e784cb5a89f34fca96ff677840719513",
+  "pr_number": 210,
+  "tested_revision": "f4b56004ee425bc181d04f9a1aee2dbe0bf11197",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 1,
+  "workspace": "forge-inference-playbooks"
+}

@@ -46,6 +46,27 @@ The renderer and benchmark normalizer will consume the same references in a
 follow-up change. Their checks belong in the same targeted matrix, so an
 unrelated recipe is not rendered or parsed.
 
+## Schema changes in model recipe PRs
+
+The `Recipe schema changes` step in the required `hardware-profiles` job compares
+the tested merge commit with the actual PR base parent (the same
+`tools/ci_baseline.py` comparison used by the other jobs). It reports every
+added, modified, deleted, or renamed path under `schema/` in the check summary,
+with source links and a link to the full diff. The result is refreshed on every
+run, so resolving the schema difference also clears the check.
+
+A PR that also changes `models/<model>/model.yaml` or files below
+`models/<model>/recipes/` **fails** when it carries schema changes. This is
+blocking because Forge evidence import validates the candidate with the trusted
+`main` tools and schemas: such a PR can pass recipe validation and still fail
+import. Move the schema change into a schema-only PR, merge it into trusted
+`main`, then update the recipe PR. Schema-only prerequisite PRs pass the check
+and are reported as schema-only changes; recipe-only PRs explicitly report that
+no schema changes were detected. The step emits file-linked error or notice
+annotations in addition to the summary, so the outcome is visible in the GitHub
+checks UI rather than only in the job log. It runs even after an earlier
+validation failure so a schema problem is not hidden by another error.
+
 ## Advisory warnings for newly introduced files
 
 `tools/validate.py --base <base> --head <head>` also reviews new file placement.

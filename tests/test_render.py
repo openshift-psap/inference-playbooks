@@ -387,6 +387,15 @@ class RenderTemplateTests(unittest.TestCase):
         self.assertEqual(parsed["spec"]["parallelism"]["tensor"], 8)
         self.assertIn("worker", parsed["spec"])
 
+    def test_single_pool_llmisvcs_are_routed_through_the_inference_gateway(self):
+        for template, recipe in (
+            ("rhoai/llmisvc.yaml.j2", make_recipe(stack="rhoai", version="3.5")),
+            ("rhoai/llmisvc-pp.yaml.j2", make_recipe(stack="rhoai", version="3.5", mode="tp+pp", tp=8, pp=2)),
+        ):
+            with self.subTest(template=template):
+                spec = yaml.safe_load(render_template(template, build_template_context(recipe, {}, None)))["spec"]
+                self.assertEqual(spec["router"], {"route": {}, "gateway": {}})
+
 
 class RenderRecipeIntegrationTests(unittest.TestCase):
     """Test render_recipe end-to-end with temp directories."""

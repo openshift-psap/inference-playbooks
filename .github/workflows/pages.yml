@@ -2,6 +2,7 @@ name: Catalog site
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,13 +15,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('catalog-pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/staging/all-pr-manifests' && 'catalog-staging-build' || 'catalog-main-build') }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('catalog-pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('catalog-queue-{0}', github.event.merge_group.head_sha) || (github.ref == 'refs/heads/staging/all-pr-manifests' && 'catalog-staging-build' || 'catalog-main-build')) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
   build:
     if: >-
-      ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') &&
+      ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      github.ref == 'refs/heads/main') &&
       (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     runs-on: ubuntu-latest

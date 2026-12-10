@@ -5,13 +5,16 @@ permissions:
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
 jobs:
   contributor-bundles:
     # Native per-architecture proof: the GitHub-hosted ARM64 runner builds,
-    # scans, and runs the image without AMD64 emulation.
+    # scans, and runs the image without AMD64 emulation. Queue entries reuse
+    # the pull request runs; only the required checks repeat there.
+    if: ${{ github.event_name != 'merge_group' }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,6 +104,19 @@ jobs:
         run: |
           python3 -m pip install pytest==8.3.4
           python3 -m pytest tests/test_local_aiperf.py -q
+      - name: Recipe schema changes
+        # Run even after an earlier validation failure so schema diagnostics are
+        # never hidden by an unrelated error.
+        if: ${{ always() && steps.comparison.outcome == 'success' }}
+        env:
+          BASE: ${{ steps.comparison.outputs.base }}
+          HEAD: ${{ steps.comparison.outputs.head }}
+        run: |
+          python3 -m pip install --disable-pip-version-check -r tools/requirements.txt
+          python3 tools/schema_changes.py \
+            --base "$BASE" \
+            --head "$HEAD" \
+            --repository "$GITHUB_REPOSITORY"
 
   affected-recipes:
     needs: hardware-profiles

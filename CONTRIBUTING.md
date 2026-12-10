@@ -2,6 +2,14 @@
 
 This guide covers all contribution paths for Inference Playbooks.
 
+## Issue triage
+
+New issues automatically receive `triage/needs-triage`, including issues opened
+without a template or through the GitHub API. Existing labels are preserved.
+After reviewing an issue, a maintainer records its workstream, priority and next
+action (or closes it with a disposition), then removes `triage/needs-triage`.
+Reopening or editing an issue does not automatically reapply the label.
+
 ## Quick path: submit raw manifests
 
 If you have a working deployment but not the bandwidth for a full v4 recipe,
@@ -242,6 +250,12 @@ handle any storage uploads. Import alone never promotes recipe maturity.
 
 Put harness inputs and trace provenance in `benchmarks/`, commit
 `results/<run-id>/run.yaml` and `result.json`. Link from `benchmark_runs`.
+For new recipes, record the original author's GitHub login and originating PR in
+`authorship: {author: LOGIN, pr: NUMBER}`. The catalog derives exact-platform
+validation from qualifying committed Forge evidence. See
+[recipe origin and benchmark validation](docs/recipe-maturity.md).
+Historical recipes are migrated only after individual originating-PR review.
+
 Use `maturity: day-zero` for initial configs with minimal confidence, or
 `maturity: contributed` for reviewed recipes provided by other Red Hat
 engineers that have not been independently tested on our infrastructure.
@@ -255,6 +269,12 @@ Benchmark artifacts can be stored locally (`path`) or externally
 ### 7. Open a PR
 
 Do not push directly to `main`. CI validates and computes affected recipes.
+
+`main` lands through a [merge queue](docs/merge-queue.md): promote the pull
+request with the **Merge when ready** button or `gh pr merge <number>` and the
+queue builds a group from the current `main`. There is no need to update the
+branch first — staleness does not affect mergeability, and a conflicting pull
+request is refused at promotion instead of after a CI run.
 
 ## Migrating v3 recipes
 

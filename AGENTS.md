@@ -149,6 +149,17 @@ same intent.
 
 Each recipe declares `maturity` with one of four levels:
 
+For recipes with reviewed `authorship`, the catalog derives effective maturity
+per platform using [the benchmark validation policy](docs/recipe-maturity.md).
+Original authors in `OWNERS` have no contributed label; other authors retain it
+alongside validated. Successful committed Forge evidence for `IP-8k/1k`,
+`aiperf-agentx-128k`, or `aiperf-agentx-1m` qualifies at partial/full coverage,
+including runs with request errors. Smoke and non-Forge evidence do not qualify.
+The tested serving inputs and exact platform must match. Engine resolution is
+independent. Historical migrations require individual originating-PR review;
+adding authorship and a reviewed v2 receipt enables the new policy.
+The following declared baseline and legacy rules remain for unmigrated recipes:
+
 - `day-zero` — initial config with minimal confidence.
 - `contributed` — provided by other Red Hat engineers, reviewed but not
   independently tested on our infrastructure.
@@ -257,8 +268,8 @@ display text. Source prerequisites explicitly rather than guessing storage or
 model-download requirements from deployment scope.
 
 Declared maturity is separate from evidence completeness and engine compatibility.
-Validation badges require applicable benchmark/configuration proof and a resolved
-engine; neither maturity nor a full sweep alone grants one. Preserve the original
+Legacy validation badges require applicable benchmark/configuration proof and a resolved
+engine; migrated recipes use the Forge-success policy above. Preserve the original
 tested platform and engine attribution, including earlier-engine qualifications.
 Filter/display measurements by the recorded per-harness workload and platform,
 not by relabelling them to match the recipe's intended workload. See the
@@ -276,8 +287,8 @@ configured; see `.github/workflows/pages.yml` for publication gates.
 One tracking issue per model owns the planned recipe/platform targets. Catalog
 inputs own implementation, maturity, and evidence status; do not maintain a
 parallel status table. Each target must meet its own completion criterion.
-`validated` completion requires applicable same-engine evidence tested on that
-exact stack/version; an earlier-engine or different-platform badge does not
+`validated` completion requires applicable evidence tested on that
+exact stack/version (same-engine for legacy entries); a different-platform badge does not
 satisfy it. Passing CI or closing an issue does not establish completion, and
 closing a tracking issue does not retire its plan.
 
@@ -357,8 +368,9 @@ permits the specifically recorded Deployment CI node-selector transformation.
 Do not apply arbitrary serving repairs. Retain the importer-generated provenance
 and expectation snapshots for offline replay. `smoke`, `partial`, and `full-sweep`
 come from normalization against recorded workload expectations, not just the
-observed concurrency points. A smoke run or successful import does not promote
-maturity or prove the recipe's nominal workload was benchmarked. See
+observed concurrency points. A smoke run does not promote maturity. For migrated
+recipes, qualifying Forge imports derive per-platform validation; other imports
+do not promote it or prove the recipe's nominal workload was benchmarked. See
 [the ingestion contract](docs/forge-benchmark-ingestion.md).
 
 ### Evidence records
