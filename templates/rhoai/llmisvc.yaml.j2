@@ -71,3 +71,7 @@ spec:
           medium: Memory
           sizeLimit: 4Gi
 {% endif %}
+  {# A route on the inference gateway, the endpoint RHOAI serves models through; one pool needs no scheduler. #}
+  router:
+    route: {}
+    gateway: {}

@@ -8,11 +8,58 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
+MERGE_GROUP_REF = re.compile(
+    r"refs/heads/gh-readonly-queue/(?:.+/)?pr-([1-9][0-9]*)-([0-9a-f]{40})")
+
+
 def git(repo, *args):
     """Run Git without shell interpolation and return stripped stdout."""
     return subprocess.check_output(
         ["git", "-C", str(repo), *args], text=True, stderr=subprocess.PIPE,
     ).strip()
+
+
+def is_ancestor(repo, ancestor, descendant):
+    """Report whether one commit is reachable from another; fail closed on error."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", "--is-ancestor", ancestor, descendant],
+        capture_output=True, text=True,
+    )
+    if result.returncode not in (0, 1):
+        raise ValueError(f"cannot compare history: {result.stderr.strip()}")
+    return result.returncode == 0
+
+
+def resolve_merge_group(repo, event, sha, ref):
+    """Resolve the tested comparison for a merge-queue group.
+
+    The queue builds ``refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`` from
+    the base branch tip captured when the group was created, not from the pull
+    request's stale event base. The group head is what will land: with
+    ``SQUASH`` landing it is a single-parent squash commit on that base, so the
+    head is deliberately not required to be a merge commit. The trailing ref
+    component is not treated as an identity either; only the event SHAs, the
+    local checkout, and ancestry decide.
+    """
+    if not MERGE_GROUP_REF.fullmatch(ref):
+        raise ValueError("merge_group validation requires the queue head ref")
+    groups = event.get("merge_group") if isinstance(event, dict) else None
+    if not isinstance(groups, dict):
+        raise ValueError("merge_group event is missing its merge group")
+    base = groups.get("base_sha", "")
+    group_head = groups.get("head_sha", "")
+    if not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise ValueError("merge_group base is missing or malformed")
+    if group_head != sha:
+        raise ValueError("merge_group event head differs from the tested commit")
+    head = git(repo, "rev-parse", "--verify", f"{sha}^{{commit}}")
+    if git(repo, "rev-parse", "HEAD") != head:
+        raise ValueError("checkout HEAD differs from the event commit")
+    if head == base:
+        raise ValueError("merge_group tested commit adds no commits to its base")
+    if not is_ancestor(repo, base, head):
+        raise ValueError("merge_group base is not an ancestor of the tested commit")
+    return {"base": base, "head": head}
 
 
 def github_pr_head(repo, server, repository, number):
@@ -73,6 +120,8 @@ def resolve_baseline(repo, event_name, event, sha, ref, head_lookup=None):
         if not re.fullmatch(r"[0-9a-f]{40}", before) or before == "0" * 40:
             raise ValueError("push comparison requires an existing before commit")
         base = git(repo, "rev-parse", "--verify", f"{before}^{{commit}}")
+    elif event_name == "merge_group":
+        return resolve_merge_group(repo, event, sha, ref)
     else:
         raise ValueError(f"unsupported CI event: {event_name}")
     return {"base": base, "head": head}
