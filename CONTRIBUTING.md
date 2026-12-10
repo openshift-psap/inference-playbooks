@@ -270,6 +270,12 @@ Benchmark artifacts can be stored locally (`path`) or externally
 
 Do not push directly to `main`. CI validates and computes affected recipes.
 
+`main` lands through a [merge queue](docs/merge-queue.md): promote the pull
+request with the **Merge when ready** button or `gh pr merge <number>` and the
+queue builds a group from the current `main`. There is no need to update the
+branch first — staleness does not affect mergeability, and a conflicting pull
+request is refused at promotion instead of after a CI run.
+
 ## Migrating v3 recipes
 
 The v3 schema (`schema_version: 3`, `deployment.components`) is no longer

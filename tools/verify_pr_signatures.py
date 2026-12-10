@@ -152,6 +152,58 @@ def verify(repository, number, api=None, expected_head=None):
     return len(commits)
 
 
+def verify_merge_group(repository, base, head, api=None):
+    """Verify every commit a merge queue is about to add to the default branch.
+
+    The queue's group head is a merge of one or more pull requests onto the
+    captured base. Verifying the whole ``base...head`` range covers grouped
+    entries without depending on which pull request the ref happens to name.
+    """
+    api = api or gh_json
+    if not isinstance(repository, str) or not REPOSITORY.fullmatch(repository):
+        raise VerificationError('invalid GitHub repository name')
+    for label, value in (('base', base), ('head', head)):
+        if not isinstance(value, str) or not SHA.fullmatch(value):
+            raise VerificationError(f'merge group {label} SHA is missing or malformed')
+    if base == head:
+        raise VerificationError('merge group base and head are identical')
+
+    comparison = api(f'repos/{repository}/compare/{base}...{head}')
+    if not isinstance(comparison, dict):
+        raise VerificationError('merge group comparison response is not an object')
+    if comparison.get('status') not in ('ahead', 'diverged'):
+        raise VerificationError('merge group is not ahead of its base branch')
+    total = comparison.get('total_commits')
+    if isinstance(total, bool) or not isinstance(total, int) or total < 1:
+        raise VerificationError('merge group commit count is missing or malformed')
+    if total > MAX_PR_COMMITS:
+        raise VerificationError(
+            f'merge group reports {total} commits; refusing to verify a truncated history')
+    commits = comparison.get('commits')
+    if not isinstance(commits, list) or len(commits) != total:
+        raise VerificationError(
+            'merge group commit list is truncated or malformed; refusing to verify')
+
+    shas, failures = set(), []
+    for commit in commits:
+        sha, author, verified, reason = commit_verification(commit)
+        if sha in shas:
+            raise VerificationError(f'{sha}: duplicate commit in merge group history')
+        shas.add(sha)
+        print(f'{sha}: {"verified" if verified else "unverified"} reason={reason} author={author}',
+              flush=True)
+        if not verified or reason != 'valid':
+            failures.append(f'{sha} ({reason}, {author})')
+    if commits[-1].get('sha') != head:
+        raise VerificationError(
+            'merge group commit list does not end at the queue head; refusing to verify')
+
+    if failures:
+        raise VerificationError('unverified merge group commits: ' + ', '.join(failures))
+    print(f'merge group: all {total} commits verified at head {head}')
+    return total
+
+
 def positive_int(value):
     try:
         number = int(value)
@@ -165,13 +217,28 @@ def positive_int(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repository', required=True, help='owner/repository')
-    parser.add_argument('--pr-number', required=True, type=positive_int)
+    parser.add_argument('--pr-number', type=positive_int)
     parser.add_argument('--expected-head', help='reject an outdated PR event head')
+    parser.add_argument('--merge-group-base', help='merge queue group base SHA')
+    parser.add_argument('--merge-group-head', help='merge queue group head SHA')
     args = parser.parse_args(argv)
+    pulling = args.pr_number is not None or args.expected_head is not None
+    grouping = args.merge_group_base is not None or args.merge_group_head is not None
+    if pulling and grouping:
+        parser.error('choose exactly one of pull request or merge group verification')
+    if not pulling and not grouping:
+        parser.error('choose pull request or merge group verification')
     try:
-        verify(args.repository, args.pr_number, expected_head=args.expected_head)
+        if grouping:
+            if args.merge_group_base is None or args.merge_group_head is None:
+                parser.error('merge group verification requires both base and head')
+            verify_merge_group(args.repository, args.merge_group_base, args.merge_group_head)
+        else:
+            if args.pr_number is None:
+                parser.error('pull request verification requires --pr-number')
+            verify(args.repository, args.pr_number, expected_head=args.expected_head)
     except VerificationError as error:
-        print(f'PR signature verification failed: {error}', file=sys.stderr)
+        print(f'Signature verification failed: {error}', file=sys.stderr)
         return 1
     return 0
 
