@@ -43,7 +43,9 @@ def test_queue_build_does_not_publish_and_keeps_main_deploy():
 
 def test_queue_skips_the_expensive_bundle_builds():
     workflow = yaml.safe_load((REPO / '.github/workflows/recipe-evidence.yml').read_text())
-    assert workflow['jobs']['contributor-bundles']['if'] == "${{ github.event_name != 'merge_group' }}"
+    assert workflow['jobs']['contributor-bundles']['if'] == (
+        "${{ github.event_name != 'merge_group' && "
+        "needs.change-scope.outputs.plans_only != 'true' }}")
 
 
 def test_mergeability_probe_is_advisory_and_never_checks_out_a_pull_request():

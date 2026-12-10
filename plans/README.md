@@ -75,7 +75,8 @@ deployment checks are skipped because plan documents are not deployment inputs.
 
 Any non-`plans/` path, including a deletion, a rename out of `plans/`, or a mixed
 diff, runs the full pull-request pipeline. That includes changes to this
-convention, the classifier, and the workflows. The required check contexts are
+convention, the classifier, and the workflows. Merge-queue entries and
+main-branch runs always take the full path. The required check contexts are
 unchanged, so plans-only PRs still report the same successful required checks.
 
 Adding a plan file does not authorize implementation. The implementation PR is
