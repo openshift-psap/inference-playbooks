@@ -184,6 +184,24 @@ def test_workflow_deploys_both_stacks_only_through_the_role():
     assert '"$GITHUB_REPOSITORY"' in scripts
 
 
+def test_workflow_refuses_to_redeploy_an_older_main_revision():
+    document = workflow()
+    scripts = '\n'.join(step.get('run', '') for step in steps(document))
+    # A rerun keeps the original SHA; deploying after main advanced would roll
+    # production back without a reviewed change.
+    assert 'commits/main' in scripts
+    assert '$head" != "$GITHUB_SHA' in scripts
+
+
+def test_workflow_clears_a_removed_alarm_topic():
+    document = workflow()
+    scripts = '\n'.join(step.get('run', '') for step in steps(document))
+    # Passing the empty value explicitly removes a topic that was cleared from
+    # the variable instead of silently keeping the previous stack parameter.
+    assert 'AlarmTopicArn="${ALARM_TOPIC_ARN:-}"' in scripts
+    assert 'parameters+=(AlarmTopicArn=' not in scripts
+
+
 def test_identity_trusts_the_environment_subject_and_not_a_branch():
     identity = load_yaml(IDENTITY)
     role = identity['Resources']['GitHubDeployRole']
@@ -275,14 +293,10 @@ def test_execution_role_is_cloudformation_only_and_cannot_touch_identity_roles()
     assert 'iam:UpdateAssumeRolePolicy' not in all_actions
     assert 'iam:AttachRolePolicy' not in all_actions
     assert 'iam:CreatePolicy' not in all_actions
-    assert 'iam:DeleteRolePermissionsBoundary' in all_actions
-    for statement in statements(execution):
-        if 'iam:DeleteRolePermissionsBoundary' in actions(statement):
-            assert statement['Resource'] == roles
-            assert statement['Condition']['StringEquals'][
-                'iam:PermissionsBoundary'] == 'LambdaPermissionsBoundary'
-            assert statement['Condition']['StringEquals'][
-                'aws:ResourceTag/forge-import-managed'] == 'true'
+    # CloudFormation removes the boundary itself when a function role is
+    # replaced; granting that action would let it strip the boundary from any
+    # role that carries the managed tag.
+    assert 'iam:DeleteRolePermissionsBoundary' not in all_actions
 
     assert execution['Properties']['RoleName'] == '${IdentityRolePrefix}-cfn-execution'
     assert identity['Resources']['GitHubDeployRole']['Properties']['RoleName'] == (
@@ -314,6 +328,9 @@ def test_permissions_boundary_caps_runtime_permissions():
     assert boundary['Type'] == 'AWS::IAM::ManagedPolicy'
     assert boundary['Properties']['ManagedPolicyName'] == (
         '${IdentityRolePrefix}-lambda-boundary')
+    # AWS::IAM::ManagedPolicy does not accept Tags; a template that carries
+    # them fails validation before any resource is updated.
+    assert 'Tags' not in boundary['Properties']
     allowed = set()
     for statement in boundary['Properties']['PolicyDocument']['Statement']:
         assert statement['Effect'] == 'Allow'
@@ -383,11 +400,22 @@ def test_alarm_names_are_fixed_by_the_stack():
     expected = {
         'ReceiverErrorsAlarm': '${AWS::StackName}-receiver-errors',
         'WorkerErrorsAlarm': '${AWS::StackName}-worker-errors',
+        'WebhookFailureAlarm': '${AWS::StackName}-receiver-webhook-failed',
+        'WorkerRecordRetryAlarm': '${AWS::StackName}-worker-record-retry',
         'QueueAgeAlarm': '${AWS::StackName}-queue-age',
         'DeadLetterAlarm': '${AWS::StackName}-dlq-not-empty',
     }
     for resource, name in expected.items():
         assert service['Resources'][resource]['Properties']['AlarmName'] == name
+
+
+def test_worker_processes_one_queue_record_per_invocation():
+    service = load_yaml(SERVICE)
+    mapping = next(resource for resource in service['Resources'].values()
+                   if resource['Type'] == 'AWS::Lambda::EventSourceMapping')
+    # A batch shares the function timeout, so one slow import would let the
+    # records behind it expire before they are handled.
+    assert mapping['Properties']['BatchSize'] == 1
 
 
 
@@ -403,6 +431,20 @@ def test_identity_and_bootstrap_agree_on_the_artifact_bucket():
     bucket = 'forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}'
     assert bucket in IDENTITY.read_text()
     assert bucket in BOOTSTRAP.read_text()
+
+
+def test_execution_role_can_read_only_the_packaged_artifact_objects():
+    identity = load_yaml(IDENTITY)
+    execution = identity['Resources']['CloudFormationExecutionRole']
+    reads = [statement for statement in statements(execution)
+             if 's3:GetObject' in actions(statement)]
+    assert len(reads) == 1
+    # CloudFormation resolves the Lambda code URL through the task role, so
+    # without this read the deploy fails after the package is uploaded.
+    assert reads[0]['Action'] == 's3:GetObject'
+    assert reads[0]['Resource'].endswith('/${ArtifactPrefix}*')
+    assert 'forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}' in (
+        reads[0]['Resource'])
 
 
 def test_identity_tags_are_iam_safe():

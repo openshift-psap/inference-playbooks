@@ -42,9 +42,11 @@ def handler(event, context=None):
                 raise PermanentError('queue message has no body')
             process(json.loads(body), runtime, check)
         except TransientError as error:
+            runtime.metrics.emit('WorkerRecordFailure', outcome='transient')
             logger.warning('queue message will be retried: id=%s reason=%s', message_id, error)
             failures.append({'itemIdentifier': message_id})
         except Exception:
+            runtime.metrics.emit('WorkerRecordFailure', outcome='unexpected')
             logger.exception('unexpected queue message failure: id=%s', message_id)
             failures.append({'itemIdentifier': message_id})
     return {'batchItemFailures': failures}
@@ -185,7 +187,7 @@ def _dispatch(message, runtime, check, delivery_key):
         # no workflow run exists for this attempt.
         current = runtime.store.import_state(import_key)
         attempt_id = (current or {}).get('attempt_id')
-        if (current or {}).get('status') in {'processing', 'unknown'} and isinstance(
+        if (current or {}).get('status') in {'processing', 'unknown', 'retry'} and isinstance(
                 attempt_id, str) and ATTEMPT_ID.fullmatch(attempt_id):
             _schedule(runtime, message, 'claim', 1, attempt_id, now, now)
         _finish(runtime, delivery_key, 'skipped', 'import already in progress', now)
@@ -322,8 +324,12 @@ def _ambiguous(message, runtime, check, identity, import_key, delivery_key, atte
     try:
         _schedule(runtime, message, 'dispatch', next_attempt, attempt_id, now, now)
     except TransientError:
-        runtime.store.set_import(import_key, 'retry', 'dispatch and reconcile enqueue failed',
-                                 now=now, attempt_id=attempt_id)
+        # Keep the ambiguous owner instead of dropping to `retry`: a redelivery
+        # must enqueue reconciliation for this same attempt rather than being
+        # acknowledged as a duplicate with no recovery scheduled.
+        runtime.store.set_import(import_key, 'unknown', 'dispatch and reconcile enqueue failed',
+                                 now=now, lease_seconds=runtime.settings.lease_seconds,
+                                 attempt_id=attempt_id)
         raise
     runtime.store.set_import(import_key, 'unknown', 'dispatch outcome is ambiguous', now=now,
                              lease_seconds=runtime.settings.lease_seconds,
@@ -441,6 +447,24 @@ def _reconcile(message, runtime, check, delivery_key, mode, attempt_id):
                            attempt_id, 'Import dispatch outcome unknown',
                            UNKNOWN_DISPATCH_SUMMARY, now, attempt, 'dispatch')
             return
+        sender = (payload.get('sender') or {}).get('login')
+        try:
+            permission = check.permission_of(repository, sender)
+        except PermanentError:
+            permission = None
+        if not isinstance(sender, str) or permission not in check.MAINTAINERS:
+            # The click-time permission gate is not durable. Re-check the same
+            # requester before creating another Actions run under that sender.
+            _restore_owned(runtime, message, check, identity, import_key, delivery_key,
+                           attempt_id, 'Import permission changed',
+                           'The maintainer who requested this import no longer has repository '
+                           'write permission. Refresh the check and click **Import latest data** '
+                           'again if it is still available.',
+                           now, attempt, 'permission')
+            return
+        # Read the secret before replacing the owner. A failed secrets read must
+        # leave the existing attempt and its recovery path intact.
+        secret = runtime.dispatch_secret()
         new_attempt = _new_attempt()
         if not runtime.store.claim_import(import_key, new_attempt, now=now,
                                           lease_seconds=runtime.settings.lease_seconds):
@@ -448,8 +472,8 @@ def _reconcile(message, runtime, check, delivery_key, mode, attempt_id):
             runtime.metrics.emit('DeliveryDuplicate', outcome='reconcile')
             return
         _dispatch_claimed(message, runtime, check, delivery_key, identity, state,
-                          (payload.get('sender') or {}).get('login'), import_key,
-                          runtime.dispatch_secret(), new_attempt, next_attempt=attempt + 1)
+                          sender, import_key,
+                          secret, new_attempt, next_attempt=attempt + 1)
         return
     # A watch with neither an active nor a terminal run: the accepted run never
     # started, or was replaced before GitHub created it.

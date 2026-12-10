@@ -364,7 +364,9 @@ Resources:
     Properties:
       EventSourceArn: !GetAtt ImportQueue.Arn
       FunctionName: !Ref WorkerFunction
-      BatchSize: 5
+      # One click per invocation: a batch of five would share the function
+      # timeout, so one slow import could expire the records behind it.
+      BatchSize: 1
       MaximumBatchingWindowInSeconds: 0
       FunctionResponseTypes:
         - ReportBatchItemFailures
@@ -460,6 +462,46 @@ Resources:
       Period: 300
       EvaluationPeriods: 1
       Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  WebhookFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-receiver-webhook-failed'
+      AlarmDescription: >-
+        The receiver returned HTTP 500 for a valid click, usually because the
+        queue was unavailable; the Lambda invocation itself succeeded.
+      Namespace: ForgeImportWebhook
+      MetricName: WebhookFailed
+      Dimensions:
+        - Name: Service
+          Value: forge-import-webhook
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  WorkerRecordRetryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-worker-record-retry'
+      AlarmDescription: >-
+        A worker record was returned in batchItemFailures for a retry; this is
+        not counted by the Lambda Errors metric.
+      Namespace: ForgeImportWebhook
+      MetricName: WorkerRecordFailure
+      Dimensions:
+        - Name: Service
+          Value: forge-import-webhook
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']

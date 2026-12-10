@@ -44,9 +44,20 @@ class WorkerRuntime:
                 repository=self.settings.repository,
                 installation_id=self.settings.installation_id,
                 clock=self.clock,
+                credential_provider=self._app_credentials,
             )
             self._api = GitHubApi(tokens.token)
         return self._api
+
+    def _app_credentials(self):
+        """Read the current App credentials when a replacement token is minted.
+
+        The secrets cache TTL bounds how long a rotated key can be reused; a warm
+        container no longer pins the first key for its whole lifetime.
+        """
+        credentials = self.secrets.json(self.settings.app_secret_arn)
+        return (credentials.get('client_id') or self.settings.app_client_id,
+                private_key_from(credentials))
 
     def dispatch_secret(self):
         return self.secrets.value(self.settings.dispatch_secret_arn)

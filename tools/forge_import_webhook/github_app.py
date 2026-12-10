@@ -25,7 +25,9 @@ INSTALLATION_PERMISSIONS = {
     'pull_requests': 'read',
 }
 LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
-MAX_PAGES = 10
+# A hard safety cap, not a truncation point: reaching it means the response is
+# incomplete and must be retried rather than accepted as a full listing.
+MAX_PAGES = 100
 
 
 def b64url(value):
@@ -119,10 +121,15 @@ class GitHubApi:
             _, headers, body = self._send(method, url, payload if seen == 0 else None)
             pages.append(self._decode(body))
             url, seen = _next_link(headers), seen + 1
+        if url:
+            # Never return a truncated listing as if it were complete: the
+            # worker would treat a missing comment as an absent selection.
+            raise TransientError('GitHub API response is too large to page completely')
         items = []
         for page in pages:
             if isinstance(page, dict):
                 items.extend(page.get('check_runs', []))
+                items.extend(page.get('workflow_runs', []))
             elif isinstance(page, list):
                 items.extend(page)
         return items
@@ -148,7 +155,8 @@ class InstallationTokens:
     """Mint and cache a downscoped installation token for one repository."""
 
     def __init__(self, client_id, private_key, repository, installation_id=None,
-                 transport=None, base_url=BASE_URL, clock=time.time, timeout=10):
+                 transport=None, base_url=BASE_URL, clock=time.time, timeout=10,
+                 credential_provider=None):
         self._client_id = client_id
         self._private_key = private_key
         self._repository = repository
@@ -158,6 +166,9 @@ class InstallationTokens:
         self._clock = clock
         self._timeout = timeout
         self._cached = None
+        # Called whenever a fresh token must be minted, so a rotated App key is
+        # read from Secrets Manager instead of being pinned in a warm container.
+        self._credential_provider = credential_provider
 
     def _call(self, method, endpoint, payload, jwt):
         headers = {
@@ -174,7 +185,7 @@ class InstallationTokens:
             method, f'{self._base_url}/{endpoint.lstrip("/")}', headers, body, self._timeout)
         if not 200 <= status < 300:
             raise _classify(status, response_headers)(f'GitHub App API returned HTTP {status}')
-        return json.loads(response_body) if response_body else None
+        return GitHubApi._decode(response_body)
 
     def _installation(self, jwt):
         if self._installation_id is None:
@@ -189,12 +200,17 @@ class InstallationTokens:
         now = self._clock()
         if self._cached and self._cached[1] - now > 300:
             return self._cached[0]
-        jwt = app_jwt(self._client_id, self._private_key, now)
+        client_id, private_key = self._client_id, self._private_key
+        if self._credential_provider is not None:
+            client_id, private_key = self._credential_provider()
+        jwt = app_jwt(client_id, private_key, now)
         installation_id = self._installation(jwt)
         value = self._call('POST', f'app/installations/{installation_id}/access_tokens', {
             'repositories': [self._repository.split('/', 1)[1]],
             'permissions': INSTALLATION_PERMISSIONS,
-        }, jwt) or {}
+        }, jwt)
+        if not isinstance(value, dict):
+            raise TransientError('GitHub returned an unreadable installation token response')
         token = value.get('token')
         if not isinstance(token, str) or not token:
             raise PermanentError('GitHub did not return an installation token')

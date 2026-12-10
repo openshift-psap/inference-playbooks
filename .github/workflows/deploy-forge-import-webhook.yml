@@ -79,6 +79,18 @@ jobs:
         with:
           name: forge-import-webhook-package
           path: .build/forge-import-webhook
+      - name: Refuse a rerun that is no longer the main head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A rerun keeps the original event SHA and ref. Deploying it after a
+          # newer revision landed would roll production back outside review.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::this run is for $GITHUB_SHA but main is $head; trigger a fresh deployment from main"
+            exit 1
+          fi
       - name: Refuse missing deployment settings
         env:
           DEPLOY_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_DEPLOY_ROLE_ARN }}
@@ -174,10 +186,10 @@ jobs:
             LambdaCodeKey="forge-import-webhook/$CODE_SHA.zip"
             LambdaPermissionsBoundaryArn="$LAMBDA_BOUNDARY_ARN"
             ServiceVersion="$CODE_SHA"
+            # Pass the topic explicitly, including an empty value, so clearing
+            # the variable also clears the previous stack parameter.
+            AlarmTopicArn="${ALARM_TOPIC_ARN:-}"
           )
-          if [ -n "${ALARM_TOPIC_ARN:-}" ]; then
-            parameters+=(AlarmTopicArn="$ALARM_TOPIC_ARN")
-          fi
           aws cloudformation deploy \
             --region "$AWS_REGION" \
             --stack-name forge-import-webhook \

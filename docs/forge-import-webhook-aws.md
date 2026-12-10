@@ -220,7 +220,7 @@ named for `forge-import-webhook` and cannot modify the identity roles: the
 
 The generated receiver and worker roles carry the boundary, and the execution
 role may create or update them only when the request includes that boundary and
-the `forge-import-managed=true` tag. Even if an inline function policy were
+the `forge-import-managed=true` tag. It cannot remove a boundary from a role. Even if an inline function policy were
 changed, the boundary limits runtime access to the functions' log groups, the
 `forge-import-webhook-` secret prefix, the idempotency table, and the import
 queue. The secret prefix covers both generated secrets and the pre-created App
@@ -246,7 +246,8 @@ limitation:
   as a residual broadening, not least privilege.
 - Artifact-bucket management is limited to the exact retained bucket. The
   deploy role can upload only under the artifact prefix; the execution role
-  does not receive object-write access.
+  reads only the packaged objects under that same prefix, which CloudFormation
+  needs for the Lambda code URL, and has no object-write access.
 
 Because the OIDC subject is environment-scoped and contains no `ref`, the
 `forge-import-webhook-production` environment branch policy is what makes the
@@ -398,8 +399,16 @@ Keep the `forge-evidence` environment restricted to `main`. The publisher job
 uses the same environment; if required reviewers are enabled, the check button
 appears only after approval. Do not weaken the import job's protection to avoid
 that. If reviewers are required for the import job, approve the run within the
-15-minute attestation lifetime; a later start fails attestation verification and
-reports a failure on the check, and the maintainer can click again.
+15-minute attestation lifetime. A later approval starts the workflow, but
+`verify-dispatch` rejects the expired attestation, so the reporting token and the
+check report are skipped, and the final watch may already have observed the
+waiting run and scheduled no further recovery. That can leave the check showing
+the import as in progress even though nothing was imported. Cancel the stale run,
+then use the manual `Import Forge evidence into open PR` workflow with the PR
+number and report comment ID: it needs no attestation, while another button click
+is refused until the check is no longer in progress. A pushed import commit is
+what makes the publisher create a fresh check, so dispatch the import promptly
+after approval.
 
 ## Sequencing
 

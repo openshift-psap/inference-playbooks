@@ -86,13 +86,6 @@ Resources:
               - sqs:ChangeMessageVisibility
             Resource:
               - !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ServiceStackName}-imports'
-      Tags:
-        - Key: managed-by
-          Value: github-oidc-bootstrap
-        - Key: service
-          Value: forge-import-webhook
-        - Key: issue
-          Value: openshift-psap/inference-playbooks/issues/231
 
   CloudFormationExecutionRole:
     Type: AWS::IAM::Role
@@ -140,6 +133,12 @@ Resources:
                   - s3:GetBucketTagging
                   - s3:PutBucketTagging
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}'
+              - Sid: ReadArtifactObjects
+                Effect: Allow
+                # CloudFormation reads the packaged Lambda zip from the task
+                # token's object URL, which is an s3:GetObject on the artifact.
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}/${ArtifactPrefix}*'
               - Sid: LambdaFunctions
                 Effect: Allow
                 Action:
@@ -327,16 +326,6 @@ Resources:
                   - iam:PutRolePolicy
                   - iam:DeleteRolePolicy
                   - iam:PutRolePermissionsBoundary
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
-                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
-                Condition:
-                  StringEquals:
-                    iam:PermissionsBoundary: !Ref LambdaPermissionsBoundary
-                    aws:ResourceTag/forge-import-managed: 'true'
-              - Sid: RemoveGeneratedFunctionRoleBoundary
-                Effect: Allow
-                Action: iam:DeleteRolePermissionsBoundary
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'

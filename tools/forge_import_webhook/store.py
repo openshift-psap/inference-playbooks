@@ -129,6 +129,8 @@ class DurableStore:
 
     def _get(self, key):
         try:
-            return self._aws().get_item(Key={'pk': key}).get('Item')
+            # Ownership checks must observe the latest conditional write; an
+            # eventually consistent read can accept a superseded reconciliation.
+            return self._aws().get_item(Key={'pk': key}, ConsistentRead=True).get('Item')
         except Exception:
             raise TransientError('the idempotency store is unavailable') from None

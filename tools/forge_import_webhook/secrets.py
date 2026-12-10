@@ -46,8 +46,12 @@ class Secrets:
         try:
             value = json.loads(self._get(arn))
         except ValueError:
+            # Evict the rejected string so an operator's corrected secret is
+            # read on the next attempt instead of after the cache TTL.
+            self._cache.pop(arn, None)
             raise TransientError(f'secret {arn} is not valid JSON') from None
         if not isinstance(value, dict):
+            self._cache.pop(arn, None)
             raise TransientError(f'secret {arn} is not a JSON object')
         return value
 

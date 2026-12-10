@@ -195,11 +195,17 @@ comment for that run is used only as the human-readable report link.
   the check by itself. Reconciliation only restores the action when the attempt's
   run is terminal without a report or absent entirely. The watch is bounded
   (`MAX_DISPATCH_ATTEMPTS`); after the last scheduled check an active or
-  approval-waiting run is left alone and recorded as `unknown`, so recovery
-  requires a maintainer to cancel or rerun it deliberately. If the action cannot
-  be restored at all, the import stays in `recovering` under its owner, and a new
-  click is refused until the recovery lease expires. Repair the App Checks
-  permission, restore the action manually, then retry after the lease expires.
+  approval-waiting run is left alone and recorded as `unknown`, and no further
+  watch is scheduled. Canceling that run afterwards does not restore the action,
+  and another click is refused while the check still shows the import in progress.
+  The supported recovery is the manual `Import Forge evidence into open PR`
+  workflow with this PR number and report comment ID: it is unpinned, needs no
+  attestation, and does not rewrite the stuck check. If it pushes an import
+  commit, the synchronize publisher creates a fresh check for the new head; if it
+  proves a no-op, the old check simply stays, which is harmless because the check
+  is never a required merge gate. If action restoration itself keeps failing, the
+  import stays in `recovering` under its owner and the manual workflow remains the
+  fallback; repair the App Checks permission so normal recovery can resume.
 - **Permanent dispatch rejection:** a 4xx from the dispatch API restores the
   action button and records `failed`. It does not leave the check stuck in
   progress.
@@ -290,8 +296,9 @@ signature over the exact raw body. The provided AWS worker additionally adds
 durable deduplication, leases, attempt ownership, and bounded dispatch
 reconciliation. The CLI handler has no durable store: if it crashes or its
 confirmation GET fails after the check is marked `in_progress`, a webhook
-redelivery cannot recover the check, so it must be restored manually (or the AWS
-worker used) before the action can be retried.
+redelivery cannot recover the check, so an operator must reset that check run
+through the App Checks API (or use the AWS worker) before the action can be
+retried.
 
 ## Deliberate limitations
 

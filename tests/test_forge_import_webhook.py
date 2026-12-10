@@ -13,6 +13,7 @@ import pytest
 from forge_import_webhook import envelope, github_app, receiver, worker
 from forge_import_webhook.errors import PermanentError, TransientError
 from forge_import_webhook.queue import ImportQueue, Metrics
+from forge_import_webhook.secrets import Secrets as SecretCache
 from forge_import_webhook.settings import ReceiverSettings, WorkerSettings
 from forge_import_webhook.store import DurableStore
 
@@ -445,6 +446,22 @@ def owned_external(attempt=ATTEMPT):
     return f"{identity()['external_id']}:{attempt}"
 
 
+def test_worker_reports_a_retry_metric_for_a_transient_record_failure(monkeypatch):
+    metrics = MetricsRecorder()
+    worker_runtime(monkeypatch, Check(), metrics=metrics)
+
+    def explode(message, runtime, check):
+        raise TransientError('the queue is unavailable')
+
+    monkeypatch.setattr(worker, 'process', explode)
+    response = worker.handler({'Records': [
+        {'messageId': 'message-1', 'body': json.dumps({'v': 1})}]})
+    assert response == {'batchItemFailures': [{'itemIdentifier': 'message-1'}]}
+    # A returned batch item failure is not a Lambda error, so the alarm needs
+    # the explicit metric to see the retry.
+    assert ('WorkerRecordFailure', 'transient') in metrics.emitted
+
+
 def test_worker_dispatches_a_validated_click_with_attested_secret(monkeypatch):
     check = Check()
     store = Store()
@@ -559,6 +576,44 @@ def test_worker_queues_reconciliation_when_dispatch_is_ambiguous(monkeypatch):
     assert 'DispatchAmbiguous' in metrics.names()
 
 
+def test_worker_keeps_an_ambiguous_dispatch_owned_when_enqueue_fails(monkeypatch):
+    check = Check(dispatch_error=TransientError('timed out'))
+    queue = Queue(error=TransientError('queue down'))
+    store = Store()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    with pytest.raises(TransientError):
+        worker.process(message(), runtime, check)
+    owner = store.items[import_key()]['attempt_id']
+    # Dropping to an unowned state would make the redelivery acknowledge the
+    # click without scheduling any reconciliation.
+    assert store.items[import_key()]['status'] == 'unknown'
+
+    queue.error = None
+    worker.process(message(), runtime, check)
+    sent, _ = queue.sent[-1]
+    assert sent['mode'] == 'claim' and sent['attempt_id'] == owner
+
+
+def test_worker_reads_the_secret_before_replacing_the_reconciliation_owner(monkeypatch):
+    check = Check(dispatch_error=TransientError('timed out'))
+    store, queue = Store(), Queue()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message(), runtime, check)
+    sent, _ = queue.sent[-1]
+    owner = store.items[import_key()]['attempt_id']
+
+    def unavailable():
+        raise TransientError('secret lookup failed')
+
+    monkeypatch.setattr(runtime, 'dispatch_secret', unavailable)
+    with pytest.raises(TransientError):
+        worker.process(sent, runtime, check)
+    assert check.dispatched == []
+    # The old owner stays reclaimable instead of being replaced by an attempt
+    # that cannot read the dispatch secret.
+    assert store.items[import_key()]['attempt_id'] == owner
+
+
 @pytest.mark.parametrize('failure', ['patch', 'get'])
 def test_worker_reconciles_an_unconfirmed_claim_before_dispatching(monkeypatch, failure):
     check = Check()
@@ -588,7 +643,25 @@ def test_worker_reconciles_an_unconfirmed_claim_before_dispatching(monkeypatch, 
     assert last_status(store.delivery) == 'completed'
 
 
-def test_worker_reconciles_a_redelivered_click_after_an_unconfirmed_claim(monkeypatch):
+def test_worker_rechecks_permission_before_a_redispatch(monkeypatch):
+    check = Check()
+    check.fail_get_after_patch = True
+    store, queue = Store(), Queue()
+    runtime = worker_runtime(monkeypatch, check, store=store, queue=queue)
+    worker.process(message(), runtime, check)
+    assert check.dispatched == []
+    sent, _ = queue.sent[0]
+
+    # The click-time gate is not durable: the original requester may have lost
+    # write access before reconciliation dispatches under their name.
+    check.permission = 'read'
+    worker.process(sent, runtime, check)
+    assert check.dispatched == []
+    assert check.restored and check.restored[0][1] == 'Import permission changed'
+    assert last_status(store.imports) == 'failed'
+
+
+def test_worker_queues_recovery_for_a_fresh_click_after_an_unconfirmed_claim(monkeypatch):
     check = Check()
     check.fail_get_after_patch = True
     store, queue = Store(), Queue()
@@ -596,14 +669,16 @@ def test_worker_reconciles_a_redelivered_click_after_an_unconfirmed_claim(monkey
     worker.process(message(), runtime, check)
     assert check.dispatched == []
     attempt_id = store.items[import_key()]['attempt_id']
+    queued = len(queue.sent)
 
-    # GitHub redelivers the same click under a fresh delivery ID. The check is
-    # still in_progress, so the worker must not stop at "already importing"; it
-    # queues another reconciliation under the recorded owner.
+    # A fresh click arrives under a new delivery ID. GitHub reuses the original
+    # ID on redelivery, which takes the delivery deduplication path instead.
     worker.process(message(delivery='fresh-delivery'), runtime, check)
     assert check.dispatched == []
     assert last_status(store.delivery) == 'skipped'
+    assert len(queue.sent) == queued + 1
     sent, _ = queue.sent[-1]
+    assert sent['delivery'] == 'fresh-delivery'
     assert sent['mode'] == 'claim' and sent['attempt_id'] == attempt_id
 
 
@@ -807,6 +882,12 @@ class Table:
         if self.error is not None:
             raise self.error
 
+    def get_item(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        return {'Item': {'pk': kwargs['Key']['pk'], 'status': 'dispatched'}}
+
 
 def test_store_claims_are_conditional_and_classified():
     table = Table()
@@ -846,6 +927,15 @@ def test_store_import_key_is_deterministic_and_scoped():
     assert first == DurableStore.import_key(REPOSITORY, 34, HEAD, CHECK_ID)
     assert first.startswith('import#')
     assert first != DurableStore.import_key(REPOSITORY, 35, HEAD, CHECK_ID)
+
+
+def test_store_reads_the_strongly_consistent_item():
+    table = Table()
+    store = DurableStore(table=table)
+    assert store.import_state('import#x')['status'] == 'dispatched'
+    # An eventually consistent read can return a superseded claim and let an
+    # old reconciliation overwrite the current attempt.
+    assert table.calls[0]['ConsistentRead'] is True
 
 
 def test_queue_sends_json_and_clamps_delay():
@@ -988,6 +1078,93 @@ def test_github_api_flattens_paginated_comment_lists():
     assert len(calls) == 2
 
 
+def test_github_api_flattens_paginated_workflow_runs():
+    def transport(method, url, headers, body, timeout=10):
+        return 200, {}, json.dumps({'total_count': 1,
+                                    'workflow_runs': [{'id': 7}]}).encode()
+
+    api = github_app.GitHubApi('token', transport=transport)
+    assert api.request('GET', 'repos/x/y/actions/workflows/a.yml/runs',
+                       paginate=True) == [{'id': 7}]
+
+
+def test_github_api_fails_instead_of_truncating_a_long_listing():
+    def transport(method, url, headers, body, timeout=10):
+        return 200, {'Link': '<https://api.github.com/comments?page=2>; rel="next"'}, b'[]'
+
+    # An incomplete listing is indistinguishable from a missing comment, so the
+    # request must fail rather than be treated as a full result.
+    api = github_app.GitHubApi('token', transport=transport, max_pages=3)
+    with pytest.raises(TransientError):
+        api.request('GET', 'repos/x/y/issues/1/comments', paginate=True)
+
+
+def test_installation_token_rereads_rotated_app_credentials():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode()
+    clock = [1_700_000_000]
+    provider_calls = []
+
+    def transport(method, url, headers, body, timeout=10):
+        if url.endswith(f'repos/{REPOSITORY}/installation'):
+            return 200, {}, json.dumps({'id': 173516576}).encode()
+        return 200, {}, json.dumps({'token': 'ghs_token',
+                                    'expires_at': '2026-12-09T01:00:00Z'}).encode()
+
+    def provider():
+        provider_calls.append(True)
+        return 'client', pem
+
+    tokens = github_app.InstallationTokens('client', pem, REPOSITORY, transport=transport,
+                                           clock=lambda: clock[0], credential_provider=provider)
+    assert tokens.token() == 'ghs_token'
+    assert len(provider_calls) == 1
+    clock[0] += 200_000_000  # comfortably past the cached token expiry
+    assert tokens.token() == 'ghs_token'
+    # A replacement token uses the freshly read key, not the warm-container copy.
+    assert len(provider_calls) == 2
+
+
+def test_unreadable_installation_token_response_is_retried():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode()
+
+    def transport(method, url, headers, body, timeout=10):
+        if url.endswith(f'repos/{REPOSITORY}/installation'):
+            return 200, {}, json.dumps({'id': 173516576}).encode()
+        return 200, {}, b'not-json'
+
+    tokens = github_app.InstallationTokens('client', pem, REPOSITORY, transport=transport,
+                                           clock=lambda: 1_700_000_000)
+    with pytest.raises(TransientError):
+        tokens.token()
+
+
+def test_invalid_json_secret_is_evicted_so_a_correction_is_observed():
+    class Client:
+        def __init__(self):
+            self.values = {'arn': '{not json'}
+
+        def get_secret_value(self, SecretId):
+            return {'SecretString': self.values[SecretId]}
+
+    client = Client()
+    secrets = SecretCache(client=client, clock=lambda: 0)
+    with pytest.raises(TransientError):
+        secrets.json('arn')
+    client.values['arn'] = '{"client_id": "fixed"}'
+    # The rejected value is not cached for the whole TTL after an operator fix.
+    assert secrets.json('arn') == {'client_id': 'fixed'}
+
+
 def test_private_key_secret_accepts_escaped_newlines():
     pem = '-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----'
     assert github_app.private_key_from({'private_key': pem}) == (
@@ -1004,8 +1181,10 @@ def test_settings_reject_missing_or_malformed_values(monkeypatch):
     monkeypatch.setenv('GITHUB_REPOSITORY', 'not a repository')
     with pytest.raises(ValueError):
         ReceiverSettings.from_env()
+    # Keep the repository valid so this case fails only on the queue URL.
+    monkeypatch.setenv('GITHUB_REPOSITORY', REPOSITORY)
     monkeypatch.delenv('QUEUE_URL')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='QUEUE_URL'):
         ReceiverSettings.from_env()
 
 
@@ -1077,16 +1256,22 @@ def test_template_applies_bounded_durable_resources():
 
 def test_template_iam_stays_least_privilege():
     resources = load_template()['Resources']
+
     def actions(role):
-        return [statement['Action'] for statement in
-                role['Properties']['Policies'][0]['PolicyDocument']['Statement']]
+        values = []
+        for statement in role['Properties']['Policies'][0]['PolicyDocument']['Statement']:
+            action = statement['Action']
+            values.extend(action if isinstance(action, list) else [action])
+        return values
+
     receiver_actions = actions(resources['ReceiverRole'])
     assert 'sqs:SendMessage' in receiver_actions
     assert 'secretsmanager:GetSecretValue' in receiver_actions
     worker_actions = actions(resources['WorkerRole'])
     assert 'dynamodb:PutItem' not in worker_actions
     assert 'iam:*' not in worker_actions
-    assert not any('*' in action for action in worker_actions if isinstance(action, str))
+    for action in receiver_actions + worker_actions:
+        assert '*' not in action, action
     alarms = [name for name, resource in resources.items()
               if resource['Type'] == 'AWS::CloudWatch::Alarm']
     assert len(alarms) >= 4
@@ -1106,6 +1291,28 @@ def test_package_build_is_deterministic_and_installs_sources(tmp_path):
             assert 'forge_report_selection.py' in names
             assert not any('__pycache__' in item for item in names)
     assert digests[0] == digests[1]
+
+
+def test_packaged_handlers_import_from_the_flat_archive(tmp_path):
+    import os
+    import zipfile
+    out = tmp_path / 'build'
+    subprocess.run([sys.executable, str(INFRA / 'build.py'), '--sources-only',
+                    '--out', str(out)], check=True, capture_output=True, text=True)
+    extracted = tmp_path / 'lambda'
+    with zipfile.ZipFile(out / 'forge-import-webhook.zip') as archive:
+        archive.extractall(extracted)
+    # The archive root is the Lambda task root. Drop any PYTHONPATH so a module
+    # that only exists in the repository's tools/ directory cannot resolve.
+    env = {key: value for key, value in os.environ.items()
+           if key not in {'PYTHONPATH', 'PYTHONHOME'}}
+    completed = subprocess.run(
+        [sys.executable, '-c',
+         'import forge_import_webhook.receiver as receiver;'
+         'import forge_import_webhook.worker as worker;'
+         'assert callable(receiver.handler) and callable(worker.handler)'],
+        cwd=extracted, env=env, capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_receiver_does_not_repeat_the_payload_in_logs(monkeypatch, caplog):
