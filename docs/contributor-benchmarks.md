@@ -713,9 +713,20 @@ gh workflow run runner-release.yml --repo openshift-psap/inference-playbooks \
 ```
 
 GitHub schedules can be delayed or disabled by GitHub; a cron declaration is not
-proof that a nightly has run. The first scheduled nightly still needs live
-verification after merge. Native Linux ARM64 success does **not** establish
-Apple Silicon macOS/Podman acceptance; that validation remains outstanding below.
+proof that a nightly has run, so read the workflow result rather than assuming
+the channel is live. The first scheduled nightly passed in
+[run 44899278242](https://github.com/openshift-psap/inference-playbooks/actions/runs/44899278242).
+Publication was verified end to end for
+[run 48357025313](https://github.com/openshift-psap/inference-playbooks/actions/runs/48357025313)
+on 2026-12-09: index
+`sha256:551fc33ec36c683c54e7e2d626a2c26bec19801e0538d6441ef15439bbd0b583`
+for source `97fa884f01ecc46b4f876da7c2cb8957ed0afd5c` was promoted to
+`:nightly`, and an anonymous pull of `:nightly` returned that index digest.
+Scheduled attempts on 2026-11-30, 2026-12-01 and 2026-12-03 failed during index
+assembly and published nothing, leaving the alias unmodified.
+
+Native Linux ARM64 success does **not** establish Apple Silicon macOS/Podman
+acceptance; that validation remains outstanding below.
 
 Tags are `nightly-YYYYMMDD-<full-source-sha>-<run-id>-<attempt>` (UTC selection
 date), with `-amd64` and `-arm64` platform tags. All are write-once. Only after

@@ -106,3 +106,6 @@ spec:
       - name: models
         persistentVolumeClaim:
           claimName: glm-5-2-rhoai-pp2-tp8-weights
+  router:
+    route: {}
+    gateway: {}
