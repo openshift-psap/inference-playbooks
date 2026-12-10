@@ -31,7 +31,7 @@ Only these checks gate the queue. Every one of them must run on `merge_group`:
 | Context | Workflow | What it proves |
 | --- | --- | --- |
 | `verify` | `commit-signatures-queue.yml` | every commit about to land is GitHub-verified |
-| `hardware-profiles` | `recipe-evidence.yml` | schema, flags, layout, raw-manifest conversion, generated label index |
+| `hardware-profiles` | `recipe-evidence.yml` | schema validation, schema-change gating for recipe PRs, flags, layout, raw-manifest conversion, generated label index |
 | `build` | `pages.yml` | full test suite, catalog build, no tracked drift |
 
 Deliberately not required, because they are either expensive or cannot report on
