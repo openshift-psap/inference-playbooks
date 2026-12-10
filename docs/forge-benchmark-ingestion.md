@@ -354,8 +354,9 @@ the already-published evidence.
 commit list. That workflow runs tooling from the trusted default branch with a
 read-only token and never checks out or executes PR code. It would have reported
 #99's unsigned commit after the maintainer follow-up. This adds a visible CI
-check for all PRs; it does not change required checks or repository protection
-settings. An outdated event head or a head/base change during verification fails
+check for all PRs; `merge_group` runs report the same `verify` context from
+`commit-signatures-queue.yml`, and [the merge queue](merge-queue.md) requires it
+before anything lands on `main`. An outdated event head or a head/base change during verification fails
 rather than reporting success for a different history.
 
 ### Live acceptance matrix

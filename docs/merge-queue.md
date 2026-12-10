@@ -30,7 +30,7 @@ Only these checks gate the queue. Every one of them must run on `merge_group`:
 
 | Context | Workflow | What it proves |
 | --- | --- | --- |
-| `verify` | `commit-signatures.yml` | every commit about to land is GitHub-verified |
+| `verify` | `commit-signatures-queue.yml` | every commit about to land is GitHub-verified |
 | `hardware-profiles` | `recipe-evidence.yml` | schema, flags, layout, raw-manifest conversion, generated label index |
 | `build` | `pages.yml` | full test suite, catalog build, no tracked drift |
 
@@ -47,6 +47,18 @@ a queue entry:
 Adding a required check means adding `merge_group:` to its workflow **and**
 teaching `tools/ci_baseline.py` about the event. It rejects unknown events on
 purpose.
+
+Two details follow from how GitHub builds a queue entry:
+
+- With `SQUASH` landing, the group head is a single-parent squash commit on the
+  captured base, not a merge commit. The baseline resolver therefore accepts
+  any commit that descends from the group base instead of requiring a second
+  parent.
+- The queue signature check is a separate workflow. Putting `merge_group:` in
+  the same file as the `pull_request_target:` trigger produced a
+  `startup_failure` on the first queue entry, with no jobs created, so the
+  queue trigger stays isolated. The job id is still `verify`, which is what the
+  ruleset requires.
 
 ## Mergeability probe
 

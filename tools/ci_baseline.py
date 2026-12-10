@@ -33,13 +33,15 @@ def is_ancestor(repo, ancestor, descendant):
 def resolve_merge_group(repo, event, sha, ref):
     """Resolve the tested comparison for a merge-queue group.
 
-    The queue builds ``refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`` by
-    merging queued pull requests onto the base branch, so the group head is
-    what will land. The base is the branch tip captured when the group was
-    created, not the pull request's stale event base.
+    The queue builds ``refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`` from
+    the base branch tip captured when the group was created, not from the pull
+    request's stale event base. The group head is what will land: with
+    ``SQUASH`` landing it is a single-parent squash commit on that base, so the
+    head is deliberately not required to be a merge commit. The trailing ref
+    component is not treated as an identity either; only the event SHAs, the
+    local checkout, and ancestry decide.
     """
-    match = MERGE_GROUP_REF.fullmatch(ref)
-    if not match:
+    if not MERGE_GROUP_REF.fullmatch(ref):
         raise ValueError("merge_group validation requires the queue head ref")
     groups = event.get("merge_group") if isinstance(event, dict) else None
     if not isinstance(groups, dict):
@@ -53,11 +55,8 @@ def resolve_merge_group(repo, event, sha, ref):
     head = git(repo, "rev-parse", "--verify", f"{sha}^{{commit}}")
     if git(repo, "rev-parse", "HEAD") != head:
         raise ValueError("checkout HEAD differs from the event commit")
-    parents = git(repo, "rev-list", "--parents", "-n", "1", head).split()[1:]
-    if len(parents) < 2:
-        raise ValueError("merge_group checkout is not the expected queue merge")
-    if parents[1] != match[2]:
-        raise ValueError("merge_group checkout does not contain the queued pull request head")
+    if head == base:
+        raise ValueError("merge_group tested commit adds no commits to its base")
     if not is_ancestor(repo, base, head):
         raise ValueError("merge_group base is not an ancestor of the tested commit")
     return {"base": base, "head": head}
