@@ -63,6 +63,67 @@ def prepare(fixture, output='prepared', comment_id=123):
     return workflow.prepare(repository, 34, comment_id, destination, 'maintainer'), destination
 
 
+def test_prepare_enforces_the_authenticated_selection_tuple(open_intake):
+    state, repository, source, _, revision, *_ = open_intake
+    destination = source / 'prepared'
+    plan = workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                            expected_head_sha=revision, expected_run_id='d' * 32,
+                            expected_workspace='forge-sandbox')
+    assert (plan['head_sha'], plan['run_id'], plan['workspace']) == (
+        revision, 'd' * 32, 'forge-sandbox')
+    assert (destination / 'plan.json').is_file()
+
+
+def test_prepare_requires_all_three_pins_together(open_intake):
+    state, repository, source, _, revision, *_ = open_intake
+    destination = source / 'prepared'
+    with pytest.raises(ValueError, match='must be supplied together'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                         expected_head_sha=revision)
+    assert not destination.exists()
+
+
+def test_prepare_rejects_a_head_changed_after_authorization(open_intake, monkeypatch):
+    state, repository, source, *_ = open_intake
+    destination = source / 'prepared'
+    monkeypatch.setattr(workflow, 'recorded_revision',
+                        lambda *args: pytest.fail('MLflow must not be read before the pins match'))
+    with pytest.raises(ValueError, match='PR head changed'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                         expected_head_sha='e' * 40, expected_run_id='d' * 32,
+                         expected_workspace='forge-sandbox')
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize('override,reason', [
+    ({'expected_run_id': 'a' * 32}, 'run id'),
+    ({'expected_workspace': 'forge-inference-playbooks'}, 'workspace'),
+])
+def test_prepare_rejects_an_edited_selected_report(open_intake, monkeypatch, override, reason):
+    state, repository, source, _, revision, *_ = open_intake
+    destination = source / 'prepared'
+    pins = {'expected_head_sha': revision, 'expected_run_id': 'd' * 32,
+            'expected_workspace': 'forge-sandbox', **override}
+    monkeypatch.setattr(workflow, 'recorded_revision',
+                        lambda *args: pytest.fail('MLflow must not be read before the pins match'))
+    with pytest.raises(ValueError, match=f'selected Forge {reason} changed'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer', **pins)
+    assert not destination.exists()
+
+
+def test_prepare_keeps_the_authorized_report_when_a_newer_comment_arrives(open_intake):
+    state, repository, source, _, revision, *_ = open_intake
+    newer = forge_report(run_id='f' * 32, comment_id=124)
+    newer['created_at'] = '2030-01-01T00:00:00Z'
+    newer['issue_url'] = f'https://api.github.com/repos/{repository}/issues/34'
+    state['comments'][124] = newer
+    plan = workflow.prepare(repository, 34, 123, source / 'prepared', 'maintainer',
+                            expected_head_sha=revision, expected_run_id='d' * 32,
+                            expected_workspace='forge-sandbox')
+    assert plan['run_id'] == 'd' * 32
+    assert not any(endpoint.endswith('/comments') for endpoint in state['api_calls'])
+
+
 def test_explicit_report_import_and_atomic_existing_branch_publication(open_intake):
     state, repository, source, path, revision, *_ = open_intake
     plan, output = prepare(open_intake)

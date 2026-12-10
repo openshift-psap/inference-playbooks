@@ -426,6 +426,20 @@ def test_webhook_signature_is_verified_over_the_raw_body():
         check.verify_webhook(body + b' ', signature, 'webhook-secret')
 
 
+def test_verify_dispatch_exports_the_authenticated_selection(tmp_path, monkeypatch):
+    output = tmp_path / 'github-output'
+    monkeypatch.setenv('FORGE_IMPORT_DISPATCH_SECRET', 'secret')
+    monkeypatch.setattr(check.sys, 'argv', [
+        'forge_import_check.py', 'verify-dispatch',
+        '--attestation', check.attest(claims(), 'secret'),
+        '--repository', REPOSITORY, '--pr-number', '34', '--comment-id', '123',
+        '--check-run-id', str(CHECK_ID), '--dispatcher', f'{SLUG}[bot]',
+        '--github-output', str(output)])
+    assert check.main() == 0
+    assert output.read_text().splitlines() == [
+        'actor=maintainer', f'head_sha={HEAD}', f'run_id={RUN}', f'workspace={WORKSPACE}']
+
+
 def test_attestation_roundtrip_and_binding():
     token = check.attest(claims(), 'secret')
     expected = {'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
@@ -572,8 +586,13 @@ def test_import_workflow_preserves_trust_and_reports_to_the_check():
     authorize = next(step for step in steps if step.get('id') == 'authorize')
     assert requester['if'] == "${{ inputs.import_attestation != '' }}"
     assert steps.index(requester) < steps.index(authorize) < steps.index(prepare)
+    assert '--github-output "$GITHUB_OUTPUT"' in requester['run']
     assert 'collaborators/$ACTOR/permission' in authorize['run']
     assert prepare['env']['ACTOR'] == '${{ steps.requester.outputs.actor || github.triggering_actor }}'
+    for name in ('head_sha', 'run_id', 'workspace'):
+        assert prepare['env']['EXPECTED_' + name.upper()] == f'${{{{ steps.requester.outputs.{name} }}}}'
+    for name in ('head-sha', 'run-id', 'workspace'):
+        assert f'--expected-{name} "$EXPECTED_' in prepare['run']
     publish = next(step for step in steps if step.get('id') == 'publish')
     assert 'open_pr_evidence.py publish' in publish['run']
     assert 'MLFLOW_PASSWORD' not in publish['env'] and 'GH_TOKEN' in publish['env']

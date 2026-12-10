@@ -550,6 +550,7 @@ def main():
     verify.add_argument('--comment-id', required=True, type=int)
     verify.add_argument('--check-run-id', required=True, type=int)
     verify.add_argument('--dispatcher', required=True)
+    verify.add_argument('--github-output', help='append the authenticated selection to this step-output file')
 
     report = commands.add_parser('report', help='report an import outcome on the originating check')
     report.add_argument('--repository', required=True)
@@ -578,6 +579,15 @@ def main():
             'repository': repository_name(args.repository), 'pr_number': args.pr_number,
             'comment_id': args.comment_id, 'check_run_id': args.check_run_id,
             'dispatcher': args.dispatcher})
+        # The attested selection is the only source of the preparation pins.
+        # Raw workflow inputs must never supply the head, run, or workspace.
+        if args.github_output:
+            with open(args.github_output, 'a', encoding='utf-8') as stream:
+                for name, value in (('actor', claims['requester']),
+                                    ('head_sha', claims['head_sha']),
+                                    ('run_id', claims['run_id']),
+                                    ('workspace', claims['workspace'])):
+                    stream.write(f'{name}={value}\n')
         print(claims['requester'])
         return 0
     else:

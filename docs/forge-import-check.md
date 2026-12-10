@@ -41,7 +41,7 @@ until the owner approves that runbook.
 | --- | --- |
 | `publish --repository R --pr-number N` | Resolve live PR state, create/update/supersede the App-owned check run, and attach or omit the action. |
 | `handle-event --payload F --signature S --delivery D` | Verify the webhook HMAC, revalidate the click against live GitHub state, mark the check in progress, then dispatch the import workflow. |
-| `verify-dispatch --attestation T ...` | Required check-side verification of the dispatch attestation; prints the authorized requester login. |
+| `verify-dispatch --attestation T ...` | Required check-side verification of the dispatch attestation; prints the authorized requester login and, with `--github-output`, exports the attested head, run, and workspace as step outputs. |
 | `report --repository R --check-run-id I ...` | Report the import outcome on the check that was clicked. |
 
 `publish` uses only the App token. The handler uses an App token with Checks
@@ -79,16 +79,22 @@ The existing maintainer import workflow now accepts optional `check_run_id` and
 
 The attested path adds three guards before `prepare`:
 
-1. `verify-dispatch` recomputes the HMAC-SHA256 attestation and requires the
-   repository, PR number, report comment ID, run ID, workspace, head SHA, check
-   run ID, requester, dispatcher, and expiry to match the dispatched inputs.
-   The workflow must be dispatched by the App identity (`<slug>[bot]`); a human
-   dispatcher cannot reuse an attestation.
+1. `verify-dispatch` recomputes the HMAC-SHA256 attestation and binds the
+   repository, PR number, report comment ID, check run ID, requester,
+   dispatcher, and expiry to the dispatched inputs. The workflow must be
+   dispatched by the App identity (`<slug>[bot]`); a human dispatcher cannot
+   reuse an attestation. The verified claims are the only source of the
+   selected head SHA, run ID, and workspace; they are exported as step outputs
+   and passed to `prepare` as `--expected-head-sha`, `--expected-run-id`, and
+   `--expected-workspace`, never taken from raw workflow inputs.
 2. The requester's live repository permission is re-read with
    `repos/{repo}/collaborators/{login}/permission` and must still be `write`,
    `maintain`, or `admin`. The webhook service checked the same permission, but
    the workflow does not trust a stale claim.
-3. The existing `prepare --actor` path revalidates maintainership itself, so
+3. `prepare` requires the three pins together and rejects a PR head, selected
+   run, or workspace that no longer matches the attested selection before it
+   performs any MLflow read or writes plan, patch, or summary artifacts. The
+   existing `prepare --actor` path still revalidates maintainership itself, so
    both paths retain the importer's own authorization check.
 
 The job still runs only on `refs/heads/main`, in the protected

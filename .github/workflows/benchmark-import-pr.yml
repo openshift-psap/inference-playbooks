@@ -73,8 +73,9 @@ jobs:
           actor=$(python3 trusted/tools/forge_import_check.py verify-dispatch \
             --attestation "$ATTESTATION" --repository "$REPOSITORY" \
             --pr-number "$PR_NUMBER" --comment-id "$COMMENT_ID" \
-            --check-run-id "$CHECK_RUN_ID" --dispatcher "$DISPATCHER")
-          echo "actor=$actor" >> "$GITHUB_OUTPUT"
+            --check-run-id "$CHECK_RUN_ID" --dispatcher "$DISPATCHER" \
+            --github-output "$GITHUB_OUTPUT")
+          echo "Authenticated import selection for $actor." >&2
       - name: Re-check the requesting maintainer's live permission
         id: authorize
         if: ${{ inputs.import_attestation != '' }}
@@ -94,6 +95,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           ACTOR: ${{ steps.requester.outputs.actor || github.triggering_actor }}
+          EXPECTED_HEAD_SHA: ${{ steps.requester.outputs.head_sha }}
+          EXPECTED_RUN_ID: ${{ steps.requester.outputs.run_id }}
+          EXPECTED_WORKSPACE: ${{ steps.requester.outputs.workspace }}
           PR_NUMBER: ${{ inputs.pr_number }}
           COMMENT_ID: ${{ inputs.report_comment_id }}
           MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
@@ -104,6 +108,10 @@ jobs:
         run: |
           args=()
           if [[ "$INSECURE_TLS" == "true" ]]; then args+=(--insecure); fi
+          if [[ -n "$EXPECTED_HEAD_SHA$EXPECTED_RUN_ID$EXPECTED_WORKSPACE" ]]; then
+            args+=(--expected-head-sha "$EXPECTED_HEAD_SHA" --expected-run-id "$EXPECTED_RUN_ID"
+                   --expected-workspace "$EXPECTED_WORKSPACE")
+          fi
           python3 trusted/tools/open_pr_evidence.py prepare \
             --repository "$REPOSITORY" --pr-number "$PR_NUMBER" \
             --comment-id "$COMMENT_ID" --actor "$ACTOR" \
