@@ -41,8 +41,8 @@ until the owner approves that runbook.
 | --- | --- |
 | `publish --repository R --pr-number N` | Resolve live PR state, create/update/supersede the App-owned check run, and attach or omit the action. |
 | `handle-event --payload F --signature S --delivery D` | Verify the webhook HMAC, revalidate the click against live GitHub state, mark the check in progress, then dispatch the import workflow. |
-| `verify-dispatch --attestation T ...` | Required check-side verification of the dispatch attestation; prints the authorized requester login and, with `--github-output`, exports the attested head, run, and workspace as step outputs. |
-| `report --repository R --check-run-id I ...` | Report the import outcome on the check that was clicked. |
+| `verify-dispatch --attestation T ...` | Required check-side verification of the dispatch attestation; prints the authorized requester login and, with `--github-output`, exports the attested repository, PR, check run, head, run, and workspace as bounded step outputs. |
+| `report --repository R --pr-number N --check-run-id I ...` | Report the import outcome only to the live check whose signed identity matches the attested repository, PR, head, run, and workspace. |
 
 `publish` uses only the App token. The handler uses an App token with Checks
 write, Actions write, and read access to Contents, Issues, and Pull requests.
@@ -75,7 +75,10 @@ tooling. It mints a repository-scoped App token with:
 ### `.github/workflows/benchmark-import-pr.yml`
 
 The existing maintainer import workflow now accepts optional `check_run_id` and
-`import_attestation` inputs. The manual `workflow_dispatch` path is unchanged.
+`import_attestation` inputs. A manual `workflow_dispatch` without an attestation
+still prepares, publishes, and writes the Actions summary, but it mints no
+Checks-write token and writes no check outcome; `inputs.check_run_id` alone is
+never a reporting target.
 
 The attested path adds three guards before `prepare`:
 
@@ -100,9 +103,15 @@ The attested path adds three guards before `prepare`:
 The job still runs only on `refs/heads/main`, in the protected
 `forge-evidence` environment, with the existing concurrency group. The evidence
 App token for publication is minted only after `prepare` succeeds and is
-limited to Contents and Pull requests write. A separate Checks-write token is
-minted to report the outcome even when an earlier step failed, so a failed
-import does not leave the check stuck in progress.
+limited to Contents and Pull requests write. The separate Checks-write token
+and the outcome report are gated on successful attestation verification and use
+only the verified step outputs, never raw inputs. `report` re-reads the live
+check, requires App and name ownership, and matches its external ID to the
+attested repository, PR, head, run, and workspace even when preparation failed
+and no plan exists. It does not compare the current PR head, so a later
+compatible commit does not prevent reporting a failure to the original check. A
+failed import is therefore reported to the check that was clicked, while a
+forged or missing attestation produces zero check writes.
 
 The click is a pin, not a subscription: if a newer successful report arrives
 while the dispatched run is in flight, the run still imports the execution the

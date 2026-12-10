@@ -170,7 +170,7 @@ jobs:
           --repository "$REPOSITORY"
           --pr-number "$PR_NUMBER"
       - name: Mint check-reporting App token
-        if: ${{ always() && inputs.check_run_id != 0 }}
+        if: ${{ always() && steps.requester.outcome == 'success' }}
         id: check-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
@@ -179,19 +179,26 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-checks: write
-      - name: Report the outcome on the originating check
-        if: ${{ always() && inputs.check_run_id != 0 }}
+      - name: Report the outcome on the authenticated check
+        if: ${{ always() && steps.requester.outcome == 'success' && steps.check-token.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.check-token.outputs.token }}
-          REPOSITORY: ${{ github.repository }}
-          CHECK_RUN_ID: ${{ inputs.check_run_id }}
+          REPOSITORY: ${{ steps.requester.outputs.repository }}
+          PR_NUMBER: ${{ steps.requester.outputs.pr_number }}
+          CHECK_RUN_ID: ${{ steps.requester.outputs.check_run_id }}
+          EXPECTED_HEAD_SHA: ${{ steps.requester.outputs.head_sha }}
+          EXPECTED_RUN_ID: ${{ steps.requester.outputs.run_id }}
+          EXPECTED_WORKSPACE: ${{ steps.requester.outputs.workspace }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
           SIGNATURE_OUTCOME: ${{ steps.signatures.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 trusted/tools/forge_import_check.py report \
-            --repository "$REPOSITORY" --check-run-id "$CHECK_RUN_ID" \
+            --repository "$REPOSITORY" --pr-number "$PR_NUMBER" --check-run-id "$CHECK_RUN_ID" \
+            --expected-head-sha "$EXPECTED_HEAD_SHA" \
+            --expected-run-id "$EXPECTED_RUN_ID" \
+            --expected-workspace "$EXPECTED_WORKSPACE" \
             --plan "$RUNNER_TEMP/forge-open-pr/plan.json" \
             --summary "$RUNNER_TEMP/forge-open-pr/summary.md" \
             --run-url "$RUN_URL" \

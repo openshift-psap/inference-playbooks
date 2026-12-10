@@ -571,8 +571,13 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     assert 'permission-checks' not in app['with']
     assert steps.index(app) > steps.index(prepare_step)
     check_token = next(step for step in steps if step.get('id') == 'check-token')
-    assert check_token['if'] == '${{ always() && inputs.check_run_id != 0 }}'
+    assert check_token['if'] == "${{ always() && steps.requester.outcome == 'success' }}"
     assert check_token['with']['permission-checks'] == 'write'
+    report = next(step for step in steps if step.get('name', '').startswith('Report the outcome'))
+    assert report['if'] == ("${{ always() && steps.requester.outcome == 'success' "
+                            "&& steps.check-token.outcome == 'success' }}")
+    assert report['env']['CHECK_RUN_ID'] == '${{ steps.requester.outputs.check_run_id }}'
+    assert 'inputs.check_run_id' not in check_token['if'] + report['if']
     publisher = next(step for step in steps if step.get('name', '').startswith('Publish'))
     assert publisher['id'] == 'publish'
     assert 'MLFLOW_PASSWORD' not in publisher['env']

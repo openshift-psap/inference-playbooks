@@ -437,7 +437,25 @@ def test_verify_dispatch_exports_the_authenticated_selection(tmp_path, monkeypat
         '--github-output', str(output)])
     assert check.main() == 0
     assert output.read_text().splitlines() == [
-        'actor=maintainer', f'head_sha={HEAD}', f'run_id={RUN}', f'workspace={WORKSPACE}']
+        'actor=maintainer', f'repository={REPOSITORY}', 'pr_number=34',
+        f'check_run_id={CHECK_ID}', f'head_sha={HEAD}', f'run_id={RUN}',
+        f'workspace={WORKSPACE}']
+
+
+def test_verify_dispatch_never_exports_an_unbounded_claim(tmp_path, monkeypatch):
+    output = tmp_path / 'github-output'
+    value = claims()
+    value['workspace'] = 'forge-sandbox\nactor=attacker'
+    monkeypatch.setenv('FORGE_IMPORT_DISPATCH_SECRET', 'secret')
+    monkeypatch.setattr(check.sys, 'argv', [
+        'forge_import_check.py', 'verify-dispatch',
+        '--attestation', check.attest(value, 'secret'),
+        '--repository', REPOSITORY, '--pr-number', '34', '--comment-id', '123',
+        '--check-run-id', str(CHECK_ID), '--dispatcher', f'{SLUG}[bot]',
+        '--github-output', str(output)])
+    with pytest.raises(ValueError, match='workspace claim'):
+        check.main()
+    assert not output.exists()
 
 
 def test_attestation_roundtrip_and_binding():
@@ -448,7 +466,8 @@ def test_attestation_roundtrip_and_binding():
 
 
 @pytest.mark.parametrize('change', ['secret', 'tamper', 'expired', 'future', 'long',
-                                    'dispatcher', 'check', 'repository', 'extra'])
+                                    'dispatcher', 'check', 'repository', 'extra', 'head',
+                                    'run', 'workspace', 'number'])
 def test_attestation_rejects_invalid_claims(change):
     value = claims()
     secret = 'secret'
@@ -469,6 +488,14 @@ def test_attestation_rejects_invalid_claims(change):
         value['repository'] = 'other/repository'
     elif change == 'extra':
         value['unexpected'] = True
+    elif change == 'head':
+        value['head_sha'] = 'not-a-sha'
+    elif change == 'run':
+        value['run_id'] = 'z' * 32
+    elif change == 'workspace':
+        value['workspace'] = 'forge-sandbox\nactor=attacker'
+    elif change == 'number':
+        value['pr_number'] = 0
     token = check.attest(value, 'secret')
     if change == 'tamper':
         body, signature = token.split('.')
@@ -480,8 +507,14 @@ def test_attestation_rejects_invalid_claims(change):
 
 
 def plan(mode='publish', head=HEAD, run=RUN):
-    return {'version': 1, 'mode': mode, 'run_id': run, 'tested_revision': 'c' * 40,
-            'head_sha': head, 'pr_number': 34}
+    return {'version': 1, 'mode': mode, 'repository': REPOSITORY, 'pr_number': 34,
+            'run_id': run, 'tested_revision': 'c' * 40,
+            'head_sha': head, 'workspace': WORKSPACE}
+
+
+def target(**changes):
+    return {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': CHECK_ID,
+            'head_sha': HEAD, 'run_id': RUN, 'workspace': WORKSPACE, **changes}
 
 
 @pytest.fixture
@@ -492,7 +525,7 @@ def reporting(api):
 
 def test_successful_publication_reports_commit_and_workflow(reporting):
     summary = '## Forge evidence\n\nPublished evidence commit: https://github.com/example/commit/abc\n'
-    result = check.report_outcome(REPOSITORY, CHECK_ID, plan(), summary,
+    result = check.report_outcome(target(), plan(), summary,
                                   'https://github.com/example/actions/runs/1', 'success', 'success', 'success')
     assert result['conclusion'] == 'success'
     body = reporting.by_id[CHECK_ID]
@@ -511,13 +544,13 @@ def test_successful_publication_reports_commit_and_workflow(reporting):
     ('publish', 'success', 'failure', 'failure'),
 ])
 def test_outcome_mapping(reporting, mode, publish, signature, expected):
-    result = check.report_outcome(REPOSITORY, CHECK_ID, plan(mode), 'summary',
+    result = check.report_outcome(target(), plan(mode), 'summary',
                                   'https://github.com/example/actions/runs/1', 'success', publish, signature)
     assert result['conclusion'] == expected
 
 
 def test_prepare_failure_reports_failure_with_diagnostics(reporting):
-    result = check.report_outcome(REPOSITORY, CHECK_ID, None,
+    result = check.report_outcome(target(), None,
                                   'Evidence prepare failed: ValueError: tested recipe SHA is not in this PR head history',
                                   'https://github.com/example/actions/runs/1', 'failure', 'skipped', 'skipped')
     assert result['conclusion'] == 'failure'
@@ -526,16 +559,58 @@ def test_prepare_failure_reports_failure_with_diagnostics(reporting):
     assert 'actionable cause' in body['output']['summary']
 
 
+def test_report_uses_the_original_check_not_the_live_pr_head(reporting):
+    reporting.pr['head']['sha'] = 'e' * 40
+    result = check.report_outcome(target(), None, 'Evidence prepare failed: denied',
+                                  'url', 'failure', 'skipped', 'skipped')
+    assert result['conclusion'] == 'failure'
+    assert not any(endpoint.endswith('/pulls/34') for _, endpoint, _ in reporting.calls)
+
+
 def test_report_refuses_a_check_on_another_head(reporting):
     with pytest.raises(ValueError, match='different PR head'):
-        check.report_outcome(REPOSITORY, CHECK_ID, plan(head='b' * 40), '', 'url',
+        check.report_outcome(target(), plan(head='b' * 40), '', 'url',
                              'success', 'publish', 'success')
 
 
 def test_report_refuses_another_apps_check(reporting):
     reporting.by_id[CHECK_ID]['app'] = {'slug': 'impostor'}
     with pytest.raises(ValueError, match='another app'):
-        check.report_outcome(REPOSITORY, CHECK_ID, plan(), '', 'url', 'success', 'publish', 'success')
+        check.report_outcome(target(), plan(), '', 'url', 'success', 'publish', 'success')
+
+
+@pytest.mark.parametrize('value', [None, {}, {'repository': REPOSITORY}])
+def test_report_requires_a_complete_authenticated_target(reporting, value):
+    with pytest.raises(ValueError, match='authenticated outcome target'):
+        check.report_outcome(value, None, '', 'url', 'failure', 'skipped', 'skipped')
+    assert reporting.mutations() == []
+
+
+@pytest.mark.parametrize('change', ['repository', 'number', 'head', 'run', 'workspace', 'external'])
+def test_report_refuses_a_target_that_does_not_match_the_live_check(reporting, change):
+    live = reporting.by_id[CHECK_ID]
+    if change == 'external':
+        live['external_id'] = None
+    elif change == 'repository':
+        live['external_id'] = check.external_id('other/repository', 34, HEAD, f'{RUN}.{WORKSPACE}')
+    elif change == 'number':
+        live['external_id'] = check.external_id(REPOSITORY, 35, HEAD, f'{RUN}.{WORKSPACE}')
+    elif change == 'head':
+        live['external_id'] = pinned_external_id(head='b' * 40)
+    elif change == 'run':
+        live['external_id'] = pinned_external_id(tag=f'{OTHER_RUN}.{WORKSPACE}')
+    elif change == 'workspace':
+        live['external_id'] = pinned_external_id(tag=f'{RUN}.forge-inference-playbooks')
+    with pytest.raises(ValueError):
+        check.report_outcome(target(), None, '', 'url', 'failure', 'skipped', 'skipped')
+    assert reporting.mutations() == []
+
+
+def test_report_refuses_a_plan_for_another_selection(reporting):
+    with pytest.raises(ValueError, match='authenticated import target'):
+        check.report_outcome(target(), plan(run=OTHER_RUN), '', 'url',
+                             'success', 'success', 'success')
+    assert reporting.mutations() == []
 
 
 def test_paginated_check_run_listing_flattens_pages(monkeypatch):
@@ -599,15 +674,41 @@ def test_import_workflow_preserves_trust_and_reports_to_the_check():
     signatures = next(step for step in steps if step.get('id') == 'signatures')
     report = next(step for step in steps if step.get('name', '').startswith('Report the outcome'))
     assert steps.index(report) > steps.index(signatures)
-    assert report['if'] == '${{ always() && inputs.check_run_id != 0 }}'
+    assert report['if'] == ("${{ always() && steps.requester.outcome == 'success' "
+                            "&& steps.check-token.outcome == 'success' }}")
     check_token = next(step for step in steps if step.get('id') == 'check-token')
-    assert check_token['if'] == '${{ always() && inputs.check_run_id != 0 }}'
+    assert check_token['if'] == "${{ always() && steps.requester.outcome == 'success' }}"
     assert check_token['with']['permission-checks'] == 'write'
     assert 'forge_import_check.py report' in report['run']
+    assert report['env']['REPOSITORY'] == '${{ steps.requester.outputs.repository }}'
+    assert report['env']['PR_NUMBER'] == '${{ steps.requester.outputs.pr_number }}'
+    assert report['env']['CHECK_RUN_ID'] == '${{ steps.requester.outputs.check_run_id }}'
+    for name in ('head_sha', 'run_id', 'workspace'):
+        assert report['env']['EXPECTED_' + name.upper()] == f'${{{{ steps.requester.outputs.{name} }}}}'
+    for name in ('head-sha', 'run-id', 'workspace'):
+        assert f'--expected-{name} "$EXPECTED_' in report['run']
+    assert 'inputs.check_run_id' not in check_token['if'] + report['if']
+    assert all('inputs.check_run_id' not in value for value in report['env'].values())
+    summary = next(step for step in steps if step.get('name') == 'Report import outcome')
+    assert summary['if'] == '${{ always() }}'
     upload = next(step for step in steps if 'upload-artifact@' in step.get('uses', ''))
     assert steps.index(upload) < steps.index(publish)
     assert 'checkout' not in upload['with']['path']
     assert document['concurrency']['cancel-in-progress'] is False
+
+
+def test_manual_import_cannot_target_a_check_from_a_raw_input():
+    import yaml
+    document = yaml.safe_load((ROOT / '.github/workflows/benchmark-import-pr.yml').read_text())
+    steps = document['jobs']['import']['steps']
+    requester = next(step for step in steps if step.get('id') == 'requester')
+    check_token = next(step for step in steps if step.get('id') == 'check-token')
+    report = next(step for step in steps if step.get('name', '').startswith('Report the outcome'))
+    assert requester['if'] == "${{ inputs.import_attestation != '' }}"
+    assert steps.index(requester) < steps.index(check_token) < steps.index(report)
+    for step in (check_token, report):
+        assert "steps.requester.outcome == 'success'" in step['if']
+        assert 'inputs.check_run_id' not in step['if']
 
 
 def test_check_publisher_workflow_uses_default_branch_tooling_only():

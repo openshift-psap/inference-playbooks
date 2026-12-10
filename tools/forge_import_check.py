@@ -35,8 +35,11 @@ REPOSITORY = r'[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*'
 EXTERNAL_ID = re.compile(
     rf'forge-import/v1:(?P<repository>{REPOSITORY}):(?P<number>[1-9][0-9]*):'
     rf'(?P<tag>[a-z0-9.-]+):(?P<head>{SHA})')
-RUN = re.compile(r'(?P<run_id>[a-f0-9]{32})\.(?P<workspace>[a-z0-9][a-z0-9-]*)')
+RUN_ID = r'[a-f0-9]{32}'
+WORKSPACE_ID = r'[a-z0-9][a-z0-9-]*'
+RUN = re.compile(rf'(?P<run_id>{RUN_ID})\.(?P<workspace>{WORKSPACE_ID})')
 MAINTAINERS = {'admin', 'maintain', 'write'}
+TARGET_IDENTITY = frozenset({'repository', 'pr_number', 'check_run_id', 'head_sha', 'run_id', 'workspace'})
 
 
 class InputFile:
@@ -331,7 +334,19 @@ def verify_attestation(token, secret, expected):
         raise ValueError('invalid import attestation lifetime')
     if not re.fullmatch(LOGIN, str(claims['requester'])):
         raise ValueError('invalid requester identity')
-    if not isinstance(claims['workspace'], str) or not claims['workspace']:
+    # Every exported claim is bounded so a signed value cannot inject additional
+    # workflow step outputs or an unintended target.
+    if not isinstance(claims['repository'], str) or not re.fullmatch(REPOSITORY, claims['repository']):
+        raise ValueError('invalid repository claim')
+    for name in ('pr_number', 'comment_id', 'check_run_id'):
+        value = claims[name]
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise ValueError(f'invalid {name.replace("_", " ")} claim')
+    if not isinstance(claims['head_sha'], str) or not re.fullmatch(SHA, claims['head_sha']):
+        raise ValueError('invalid head SHA claim')
+    if not isinstance(claims['run_id'], str) or not re.fullmatch(RUN_ID, claims['run_id']):
+        raise ValueError('invalid run ID claim')
+    if not isinstance(claims['workspace'], str) or not re.fullmatch(WORKSPACE_ID, claims['workspace']):
         raise ValueError('invalid workspace claim')
     for name, value in expected.items():
         if claims.get(name) != value:
@@ -477,14 +492,53 @@ def handle_event(payload, delivery=None):
             'workspace': claims['workspace']}
 
 
-def report_outcome(repository, check_run_id, plan, summary, run_url,
+def outcome_target(expected):
+    """Validate the authenticated identity of the check that must receive the outcome."""
+    if not isinstance(expected, dict) or set(expected) != TARGET_IDENTITY:
+        raise ValueError('a complete authenticated outcome target is required')
+    repository = repository_name(expected['repository'])
+    for name in ('pr_number', 'check_run_id'):
+        value = expected[name]
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise ValueError(f'invalid authenticated {name.replace("_", " ")}')
+    if not isinstance(expected['head_sha'], str) or not re.fullmatch(SHA, expected['head_sha']):
+        raise ValueError('invalid authenticated head SHA')
+    if not isinstance(expected['run_id'], str) or not re.fullmatch(RUN_ID, expected['run_id']):
+        raise ValueError('invalid authenticated Forge run')
+    if not isinstance(expected['workspace'], str) or not re.fullmatch(WORKSPACE_ID, expected['workspace']):
+        raise ValueError('invalid authenticated workspace')
+    return repository
+
+
+def report_outcome(expected, plan, summary, run_url,
                    prepare_outcome, publish_outcome, signature_outcome):
-    """Replace the button with the import outcome on the check that was clicked."""
+    """Replace the button with the import outcome on the authenticated originating check."""
+    repository = outcome_target(expected)
+    check_run_id = expected['check_run_id']
     check = github('GET', f'repos/{repository}/check-runs/{check_run_id}')
+    if check.get('id') != check_run_id:
+        raise ValueError('the requested check run ID does not identify that check')
     if check.get('name') != CHECK_NAME or (check.get('app') or {}).get('slug') != app_slug():
         raise ValueError('refusing to update a check run owned by another app')
-    if plan and plan.get('head_sha') != check.get('head_sha'):
+    # The live check must still carry the signed repo, PR, head, run, and
+    # workspace selection. This runs even when preparation failed and no plan
+    # exists, so a failure is never reported to an arbitrary cross-PR check.
+    pinned = parse_external_id(check.get('external_id'))
+    if pinned is None or pinned['run_id'] is None:
+        raise ValueError('originating check has no pinned Forge execution')
+    if (pinned['repository'], pinned['number'], pinned['head'], pinned['run_id'],
+            pinned['workspace']) != (repository, expected['pr_number'], expected['head_sha'],
+                                     expected['run_id'], expected['workspace']):
+        raise ValueError('authenticated import target does not match the originating check')
+    if check.get('head_sha') != expected['head_sha']:
         raise ValueError('refusing to report an outcome on a different PR head')
+    if plan:
+        if plan.get('head_sha') != expected['head_sha']:
+            raise ValueError('refusing to report an outcome on a different PR head')
+        if (plan.get('repository'), plan.get('pr_number'), plan.get('run_id'),
+                plan.get('workspace')) != (repository, expected['pr_number'],
+                                           expected['run_id'], expected['workspace']):
+            raise ValueError('prepared plan does not match the authenticated import target')
     body = f'Workflow run: {run_url}\n\n'
     if plan:
         body += (f"Selected run: `{plan['run_id']}`  \nTested recipe: `{plan['tested_revision']}`  \n"
@@ -554,7 +608,11 @@ def main():
 
     report = commands.add_parser('report', help='report an import outcome on the originating check')
     report.add_argument('--repository', required=True)
+    report.add_argument('--pr-number', required=True, type=int)
     report.add_argument('--check-run-id', required=True, type=int)
+    report.add_argument('--expected-head-sha', required=True)
+    report.add_argument('--expected-run-id', required=True)
+    report.add_argument('--expected-workspace', required=True)
     report.add_argument('--plan', type=InputFile)
     report.add_argument('--summary', type=InputFile)
     report.add_argument('--run-url', required=True)
@@ -584,6 +642,9 @@ def main():
         if args.github_output:
             with open(args.github_output, 'a', encoding='utf-8') as stream:
                 for name, value in (('actor', claims['requester']),
+                                    ('repository', claims['repository']),
+                                    ('pr_number', str(claims['pr_number'])),
+                                    ('check_run_id', str(claims['check_run_id'])),
                                     ('head_sha', claims['head_sha']),
                                     ('run_id', claims['run_id']),
                                     ('workspace', claims['workspace'])):
@@ -593,8 +654,11 @@ def main():
     else:
         plan = json.loads(args.plan.read()) if args.plan and args.plan.exists() else None
         summary = args.summary.read() if args.summary and args.summary.exists() else ''
-        result = report_outcome(repository_name(args.repository), args.check_run_id, plan, summary,
-                                args.run_url, args.prepare_outcome, args.publish_outcome,
+        expected = {'repository': repository_name(args.repository), 'pr_number': args.pr_number,
+                    'check_run_id': args.check_run_id, 'head_sha': args.expected_head_sha,
+                    'run_id': args.expected_run_id, 'workspace': args.expected_workspace}
+        result = report_outcome(expected, plan, summary, args.run_url,
+                                args.prepare_outcome, args.publish_outcome,
                                 args.signature_outcome)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
