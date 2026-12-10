@@ -8,7 +8,7 @@ REPO = Path(__file__).resolve().parents[1]
 # The ruleset requires these job names in branch protection. A required check
 # must be reported on merge_group runs too, or the queue waits forever.
 REQUIRED_CHECKS = {
-    'verify': 'commit-signatures.yml',
+    'verify': 'commit-signatures-queue.yml',
     'hardware-profiles': 'recipe-evidence.yml',
     'build': 'pages.yml',
 }
@@ -22,6 +22,15 @@ def events(filename):
 def test_required_checks_run_on_merge_group():
     for job, filename in REQUIRED_CHECKS.items():
         assert 'merge_group' in events(filename), f'{job} would never report in the queue'
+
+
+def test_queue_signature_check_is_isolated_from_pull_request_target():
+    """Mixing pull_request_target with merge_group failed to start on a queue entry."""
+    queue = yaml.safe_load((REPO / '.github/workflows/commit-signatures-queue.yml').read_text())
+    assert list(events('commit-signatures-queue.yml')) == ['merge_group']
+    assert 'verify' in queue['jobs']
+    pull_request = events('commit-signatures.yml')
+    assert 'pull_request_target' in pull_request and 'merge_group' not in pull_request
 
 
 def test_queue_build_does_not_publish_and_keeps_main_deploy():

@@ -155,9 +155,10 @@ def verify(repository, number, api=None, expected_head=None):
 def verify_merge_group(repository, base, head, api=None):
     """Verify every commit a merge queue is about to add to the default branch.
 
-    The queue's group head is a merge of one or more pull requests onto the
-    captured base. Verifying the whole ``base...head`` range covers grouped
-    entries without depending on which pull request the ref happens to name.
+    The queue's group head is built from the captured base: a merge commit when
+    landing with a merge, a single-parent squash commit when landing with
+    ``SQUASH``. Verifying the whole ``base...head`` range covers grouped entries
+    without depending on which pull request the ref happens to name.
     """
     api = api or gh_json
     if not isinstance(repository, str) or not REPOSITORY.fullmatch(repository):
