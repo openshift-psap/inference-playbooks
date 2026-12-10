@@ -59,6 +59,8 @@ def write(repo, path, text):
 def pull_request_repo(tmp_path, base_files, pr_changes):
     """Build a two-parent synthetic PR merge like the CI checkout."""
     git(tmp_path, 'init', '-q', '-b', 'main')
+    git(tmp_path, 'config', 'user.name', 'Test')
+    git(tmp_path, 'config', 'user.email', 'test@example.org')
     for path, text in base_files.items():
         write(tmp_path, path, text)
     commit(tmp_path, 'base')
@@ -106,10 +108,17 @@ def test_deletion_outside_plans_keeps_full_validation(tmp_path):
     assert select_pr(repo, event, merge)[0] is False
 
 
-@pytest.mark.parametrize('event', ['push', 'schedule', 'workflow_dispatch', 'workflow_run'])
+@pytest.mark.parametrize('event', [
+    'push', 'schedule', 'workflow_dispatch', 'workflow_run', 'merge_group',
+])
 def test_non_pull_request_events_always_take_full_path(tmp_path, event):
     assert scope.select(tmp_path, event, {}, '', '') == (
         False, 'Full CI: plans-only selection applies to pull-request diffs only.')
+
+
+def test_merge_queue_triggers_are_preserved():
+    for name in ('recipe-evidence.yml', 'pages.yml'):
+        assert 'merge_group' in plans_workflow(name)
 
 
 def test_pr_workflows_do_not_use_path_filters():
@@ -122,7 +131,10 @@ def test_pr_workflows_do_not_use_path_filters():
 def test_required_contexts_are_not_gated_at_job_level():
     evidence = yaml.safe_load((WORKFLOW / 'recipe-evidence.yml').read_text())
     pages = yaml.safe_load((WORKFLOW / 'pages.yml').read_text())
-    assert 'if' not in evidence['jobs']['hardware-profiles']
+    hardware = evidence['jobs']['hardware-profiles']
+    # The required check must not depend on another job: a failed classifier
+    # there would skip it and leave the queue without a result.
+    assert 'if' not in hardware and 'needs' not in hardware
     assert 'plans_only' not in pages['jobs']['build']['if']
     assert evidence['jobs']['change-scope']['outputs']['plans_only'] == (
         '${{ steps.scope.outputs.plans_only }}')
@@ -131,15 +143,17 @@ def test_required_contexts_are_not_gated_at_job_level():
 def test_expensive_steps_are_gated_only_after_classification():
     evidence = yaml.safe_load((WORKFLOW / 'recipe-evidence.yml').read_text())
     pages = yaml.safe_load((WORKFLOW / 'pages.yml').read_text())
-    hardware_gate = "needs.change-scope.outputs.plans_only != 'true'"
-    build_gate = "steps.scope.outputs.plans_only != 'true'"
+    gate = "steps.scope.outputs.plans_only != 'true'"
     hardware = {step.get('name'): step for step in evidence['jobs']['hardware-profiles']['steps']}
-    assert hardware['Validate profiles, recipes, and raw-manifest conversion']['if'] == hardware_gate
-    assert hardware['Test native AIPerf normalization and offline replay']['if'] == hardware_gate
+    assert hardware['Validate profiles, recipes, and raw-manifest conversion']['if'] == gate
+    assert hardware['Test native AIPerf normalization and offline replay']['if'] == gate
+    assert 'always()' in hardware['Recipe schema changes']['if']
     build = {step.get('name'): step for step in pages['jobs']['build']['steps']}
-    assert build['Build exact checkout bundle']['if'] == build_gate
-    assert build['Contract, source, security, and browser tests']['if'] == build_gate
-    assert evidence['jobs']['contributor-bundles']['if'] == hardware_gate
+    assert build['Build exact checkout bundle']['if'] == gate
+    assert build['Contract, source, security, and browser tests']['if'] == gate
+    assert evidence['jobs']['contributor-bundles']['if'] == (
+        "${{ github.event_name != 'merge_group' && "
+        "needs.change-scope.outputs.plans_only != 'true' }}")
 
 
 def test_secret_scan_always_runs_with_a_pinned_scanner():

@@ -5,14 +5,15 @@ permissions:
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
 jobs:
   change-scope:
-    # Classifies the tested diff before any expensive job starts. A failure is
-    # not fatal: empty outputs make every downstream `!= 'true'` condition take
-    # the full validation path instead of silently skipping coverage.
+    # Advisory classification for the non-required jobs below. A failure is not
+    # fatal: empty outputs make every `!= 'true'` condition take the full path.
+    # Required checks classify in their own job so they never depend on this.
     runs-on: ubuntu-latest
     outputs:
       plans_only: ${{ steps.scope.outputs.plans_only }}
@@ -58,9 +59,10 @@ jobs:
 
   contributor-bundles:
     # Native per-architecture proof: the GitHub-hosted ARM64 runner builds,
-    # scans, and runs the image without AMD64 emulation.
+    # scans, and runs the image without AMD64 emulation. Queue entries reuse
+    # the pull request runs; only the required checks repeat there.
     needs: change-scope
-    if: needs.change-scope.outputs.plans_only != 'true'
+    if: ${{ github.event_name != 'merge_group' && needs.change-scope.outputs.plans_only != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -119,8 +121,8 @@ jobs:
 
   hardware-profiles:
     # Required check context. The job always runs so the required result exists;
-    # only its validation steps are skipped for a plans-only diff.
-    needs: change-scope
+    # it classifies its own diff instead of depending on another job. Only the
+    # validation steps are skipped for a plans-only diff.
     runs-on: ubuntu-latest
     outputs:
       base: ${{ steps.comparison.outputs.base }}
@@ -132,8 +134,12 @@ jobs:
       - id: comparison
         name: Resolve comparison against the tested merge parent
         run: python3 tools/ci_baseline.py
+      - id: scope
+        name: Classify plans-only changes
+        continue-on-error: true
+        run: python3 tools/plans_ci_scope.py
       - name: Validate profiles, recipes, and raw-manifest conversion
-        if: needs.change-scope.outputs.plans_only != 'true'
+        if: steps.scope.outputs.plans_only != 'true'
         env:
           BASE: ${{ steps.comparison.outputs.base }}
           HEAD: ${{ steps.comparison.outputs.head }}
@@ -144,23 +150,36 @@ jobs:
           --base "$BASE"
           --head "$HEAD"
       - name: Present contributor labels for PR review
-        if: needs.change-scope.outputs.plans_only != 'true'
+        if: steps.scope.outputs.plans_only != 'true'
         env:
           BASE: ${{ steps.comparison.outputs.base }}
           HEAD: ${{ steps.comparison.outputs.head }}
         run: python3 tools/custom_labels.py --base "$BASE" --head "$HEAD"
       - name: Check generated contributor label index
-        if: needs.change-scope.outputs.plans_only != 'true'
+        if: steps.scope.outputs.plans_only != 'true'
         run: python3 tools/custom_labels.py --check
       - name: Test native AIPerf normalization and offline replay
-        if: needs.change-scope.outputs.plans_only != 'true'
+        if: steps.scope.outputs.plans_only != 'true'
         run: |
           python3 -m pip install pytest==8.3.4
           python3 -m pytest tests/test_local_aiperf.py -q
+      - name: Recipe schema changes
+        # Run even after an earlier validation failure so schema diagnostics are
+        # never hidden by an unrelated error.
+        if: ${{ always() && steps.comparison.outcome == 'success' && steps.scope.outputs.plans_only != 'true' }}
+        env:
+          BASE: ${{ steps.comparison.outputs.base }}
+          HEAD: ${{ steps.comparison.outputs.head }}
+        run: |
+          python3 -m pip install --disable-pip-version-check -r tools/requirements.txt
+          python3 tools/schema_changes.py \
+            --base "$BASE" \
+            --head "$HEAD" \
+            --repository "$GITHUB_REPOSITORY"
 
   affected-recipes:
     needs: [change-scope, hardware-profiles]
-    if: needs.change-scope.outputs.plans_only != 'true'
+    if: ${{ needs.change-scope.outputs.plans_only != 'true' }}
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.affected.outputs.matrix }}
