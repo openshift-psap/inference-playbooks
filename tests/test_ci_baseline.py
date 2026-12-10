@@ -63,6 +63,70 @@ class CiBaselineTests(unittest.TestCase):
         self.assertEqual(self.resolve(event_name="push", event={"before": self.stale}, ref="refs/heads/main"),
                          {"base": self.stale, "head": self.head})
 
+    def merge_group(self, base=None, head=None, ref=None, **kwargs):
+        event = {"merge_group": {"base_sha": self.main if base is None else base,
+                                 "head_sha": self.head if head is None else head}}
+        args = dict(event_name="merge_group", event=event,
+                    sha=self.head if head is None else head,
+                    ref=ref or f"refs/heads/gh-readonly-queue/main/pr-17-{self.main}")
+        args.update(kwargs)
+        return resolve_baseline(self.repo, **args)
+
+    def test_merge_group_uses_the_queue_merge(self):
+        self.assertEqual(self.merge_group(), {"base": self.main, "head": self.head})
+        self.assertEqual(changed_paths(self.repo, self.main, self.head, False),
+                         [("A", ["models/demo/recipes/new/recipe.yaml"])])
+
+    def test_merge_group_accepts_a_squash_entry(self):
+        """SQUASH landing builds a single-parent commit on the base, not a merge."""
+        git(self.repo, "checkout", "-q", "-b", "queue", self.main)
+        git(self.repo, "merge", "-q", "--squash", "pr")
+        git(self.repo, "commit", "-qm", "queued pull request")
+        squash = git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(self.merge_group(head=squash), {"base": self.main, "head": squash})
+        self.assertEqual(changed_paths(self.repo, self.main, squash, False),
+                         [("A", ["models/demo/recipes/new/recipe.yaml"])])
+
+    def test_merge_group_rejects_an_empty_entry(self):
+        git(self.repo, "checkout", "-q", "--detach", self.main)
+        with self.assertRaisesRegex(ValueError, "adds no commits"):
+            self.merge_group(head=self.main)
+
+    def test_merge_group_rejects_a_branch_ref(self):
+        for ref in ["refs/heads/main", "refs/pull/17/merge", "refs/heads/gh-readonly-queue/main/pr-17"]:
+            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "queue head ref"):
+                self.merge_group(ref=ref)
+
+    def test_merge_group_rejects_event_head_mismatch(self):
+        with self.assertRaisesRegex(ValueError, "event head differs"):
+            self.merge_group(head=self.head, sha=self.head,
+                             event={"merge_group": {"base_sha": self.main, "head_sha": self.pr}})
+
+    def test_merge_group_rejects_missing_or_malformed_group(self):
+        with self.assertRaisesRegex(ValueError, "missing its merge group"):
+            self.merge_group(event={})
+        for base in ["", "abc", "0" * 41]:
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, "base is missing or malformed"):
+                self.merge_group(base=base)
+
+    def test_merge_group_rejects_a_head_without_the_base(self):
+        git(self.repo, "checkout", "-q", "pr")
+        with self.assertRaisesRegex(ValueError, "not an ancestor"):
+            self.merge_group(head=self.pr, sha=self.pr)
+
+    def test_merge_group_rejects_base_outside_the_queue_history(self):
+        git(self.repo, "checkout", "-q", "--detach", self.stale)
+        self.commit("unrelated.txt", "unrelated\n")
+        other = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "checkout", "-q", "main")
+        with self.assertRaisesRegex(ValueError, "not an ancestor"):
+            self.merge_group(base=other)
+
+    def test_merge_group_rejects_checkout_mismatch(self):
+        git(self.repo, "checkout", "-q", "pr")
+        with self.assertRaisesRegex(ValueError, "HEAD differs"):
+            self.merge_group()
+
     def test_rejects_branch_checkout(self):
         with self.assertRaisesRegex(ValueError, "synthetic merge"):
             self.resolve(ref="refs/heads/pr")

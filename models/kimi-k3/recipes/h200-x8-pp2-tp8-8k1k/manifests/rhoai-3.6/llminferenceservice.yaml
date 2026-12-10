@@ -10,6 +10,9 @@ spec:
     pipeline: 2
     tensor: 8
   replicas: 1
+  router:
+    gateway: {}
+    route: {}
   template:
     containers:
     - env:
