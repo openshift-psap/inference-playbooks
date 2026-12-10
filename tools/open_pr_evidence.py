@@ -264,14 +264,18 @@ def prepare(repository, number, comment_id, output, actor, insecure=False,
     maintainer(repository, actor)
     snapshot = pr_snapshot(repository, number)
     pins = (expected_head_sha, expected_run_id, expected_workspace)
-    if any(pins) and not all(pins):
-        raise ValueError('expected head, run and workspace pins must be supplied together')
-    if expected_head_sha and snapshot['head_sha'] != expected_head_sha:
+    if any(pin is not None for pin in pins):
+        # A supplied pin must never silently degrade into the unpinned manual
+        # path. Omitted arguments are None; an empty string is a caller error.
+        if not all(isinstance(pin, str) and pin for pin in pins):
+            raise ValueError('expected head, run and workspace pins must be supplied together '
+                             'and must not be empty')
+    if expected_head_sha is not None and snapshot['head_sha'] != expected_head_sha:
         raise ValueError('PR head changed after the import was authorized; click the refreshed check again')
     uri = os.environ['MLFLOW_TRACKING_URI']
     selected = report(repository, number, comment_id, uri, os.environ.get('MLFLOW_WORKSPACE', 'forge-sandbox'))
     for name, expected in (('run_id', expected_run_id), ('workspace', expected_workspace)):
-        if expected and selected[name] != expected:
+        if expected is not None and selected[name] != expected:
             raise ValueError(f'selected Forge {name.replace("_", " ")} changed after the import was authorized; '
                              'click the refreshed check again')
     if output.exists() and any(output.iterdir()):

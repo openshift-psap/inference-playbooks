@@ -157,7 +157,7 @@ def _dispatch(message, runtime, check, delivery_key):
         runtime.metrics.emit('ImportSkipped', outcome='stale_head')
         return
     state = check.discover(repository, number)
-    if (state['state'] != 'available' or state['run_id'] != identity['run_id'] or
+    if (state['state'] not in {'available', 'imported'} or state['run_id'] != identity['run_id'] or
             state['workspace'] != identity['workspace']):
         _refresh(runtime, check, repository, number)
         _finish(runtime, delivery_key, 'skipped', 'stale selection', now)
@@ -421,7 +421,7 @@ def _reconcile(message, runtime, check, delivery_key, mode, attempt_id):
             runtime.metrics.emit('ReconcileExhausted', outcome='stale')
             return
         state = check.discover(repository, number)
-        if (state['state'] != 'available' or state['run_id'] != identity['run_id'] or
+        if (state['state'] not in {'available', 'imported'} or state['run_id'] != identity['run_id'] or
                 state['workspace'] != identity['workspace']):
             _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
                            'Import selection changed',

@@ -124,12 +124,19 @@ availability, not recipe validity.
 
 | State | Conclusion | Action | Meaning |
 | --- | --- | --- | --- |
-| `available` | `action_required` | **Import latest data** | The latest trusted success is importable and not yet in this head. |
-| `imported` | `neutral` | none | This head already contains result directories for the selected run. |
+| `available` | `action_required` | **Import latest data** | The latest trusted success is importable. Importing it revalidates the source and makes no commit when the evidence already matches. |
+| `imported` | `action_required` | **Import latest data** | This head already contains normalized results for the selected run. The action stays available so an intentional reimport (for example a metadata update) is possible; preparation still proves a no-op before any commit. |
 | `unavailable` | `neutral` | none | No trusted successful Forge report exists on the PR. |
 | `invalid` | `neutral` | none | The latest successful report is malformed, untrusted, or has an unapproved workspace. There is no older fallback. |
 | `in_progress` | in progress | none | An import was claimed and dispatched. |
 | outcome | `success`, `failure`, or `neutral` | none | Publication, no-op, patch delivery, or failure result. |
+
+The action is opt-in. `forge-import-check.yml` publishes it only when the
+repository variable `FORGE_IMPORT_BUTTON_ENABLED` is `true`; otherwise the check
+still reports the selected execution but directs maintainers to the manual
+dispatch. Enable the variable only after the webhook service is deployed and its
+secrets are configured. A check published before the variable was enabled can
+retain a visible button because GitHub does not document how to remove one.
 
 Check identity is
 `forge-import/v1:<repo>:<pr>:<tag>:<head>`, where `<tag>` is
@@ -264,7 +271,7 @@ protected `forge-evidence` environment. `FORGE_INGEST_APP_SLUG` is
 A custom host may instead wrap the CLI handler:
 
 ```sh
-GH_TOKEN=<installation token> \
+GH_TOKEN="***REDACTED_SECRET_ASSIGNMENT***" \
 FORGE_INGEST_APP_SLUG=psap-playbooks-evidence \
 FORGE_IMPORT_WEBHOOK_SECRET=... \
 FORGE_IMPORT_DISPATCH_SECRET=... \
@@ -272,6 +279,10 @@ MLFLOW_TRACKING_URI=... MLFLOW_WORKSPACE=... \
 python3 tools/forge_import_check.py handle-event \
   --payload - --signature "$X_HUB_SIGNATURE_256" --delivery "$X_GITHUB_DELIVERY"
 ```
+
+The wrapper must pass the exact raw request body on stdin for `--payload -`;
+do not re-serialize or reformat the JSON, because the signature covers the
+original bytes.
 
 A custom host must set `GH_TOKEN`, reject any event other than `check_run`,
 return the tool's `http_status`, avoid logging webhook bodies, and verify the

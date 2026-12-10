@@ -17,7 +17,7 @@ import re
 import secrets
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from urllib.parse import quote
 
 from forge_report_selection import selected_run
@@ -43,7 +43,7 @@ RUN = re.compile(rf'(?P<run_id>{RUN_ID})\.(?P<workspace>{WORKSPACE_ID})')
 MAINTAINERS = {'admin', 'maintain', 'write'}
 TARGET_IDENTITY = frozenset({'repository', 'pr_number', 'check_run_id', 'head_sha', 'run_id',
                              'workspace', 'attempt_id'})
-SELECTION_KEYS = ('repository', 'number', 'tag', 'head', 'run_id', 'workspace')
+SELECTION_KEYS = ('repository', 'number', 'head', 'run_id', 'workspace')
 
 
 class InputFile:
@@ -142,7 +142,7 @@ def parse_external_id(value):
     parsed = {**match.groupdict(), 'number': int(match['number'])}
     if match['tag'] == 'none':
         return {**parsed, 'run_id': None, 'workspace': None}
-    run = RUN.fullmatch(match['tag'])
+    run = RUN.fullmatch(match['tag'].removeprefix('imported.'))
     if run is None:
         return None
     return {**parsed, 'run_id': run['run_id'], 'workspace': run['workspace']}
@@ -169,12 +169,18 @@ def pr_snapshot(repository, number):
 
 
 def evidence_present(repository, head_sha, run_id):
-    """True when this head already carries result directories for the execution."""
+    """True when this head already carries normalized results for the execution.
+
+    A bare directory or a stray note is not evidence: the selected run must
+    have at least one parser-generated ``result.json`` for a harness. Coverage
+    may still be partial; that is a valid import, not a missing one.
+    """
     tree = github('GET', f'repos/{repository}/git/trees/{head_sha}?recursive=1')
     if tree.get('truncated'):
         return False
-    pattern = re.compile(rf'models/[^/]+/recipes/[^/]+/results/forge-{run_id}-(?:guidellm|aiperf)(?:/|$)')
-    return any(pattern.match(entry.get('path', '')) for entry in tree.get('tree', []))
+    pattern = re.compile(
+        rf'models/[^/]+/recipes/[^/]+/results/forge-{run_id}-(?:guidellm|aiperf)/result\.json$')
+    return any(pattern.fullmatch(entry.get('path', '')) for entry in tree.get('tree', []))
 
 
 def discover(repository, number):
@@ -216,29 +222,36 @@ def check_external_id(state):
     return external_id(state['repository'], state['number'], state['head_sha'], tag)
 
 
-def check_payload(state):
+def check_payload(state, action_enabled=True):
     """Build the completed check-run payload for a resolved discovery state."""
     head, kind = state['head_sha'], state['state']
     summary = f'PR head: `{head}`\n\n'
-    if kind == 'available':
-        title = 'Latest trusted Forge run available'
-        summary += (f"**Selected Forge run:** `{state['run_id']}`  \n"
-                    f"**MLflow workspace:** `{state['workspace']}`  \n"
-                    f"**Successful report:** [issue comment #{state['comment_id']}]({state['report_url']})\n\n"
-                    'Click **Import latest data** to import exactly this pinned execution. The action '
-                    'imports committed evidence for the recipes in this PR. It does not rerun benchmarks, '
-                    'deploy anything, or promote maturity.\n\n'
-                    'Repository write, maintain, or admin permission is required. If the PR head or the '
-                    'latest trusted run changes, this check is refreshed and the action moves to the '
-                    'newest check; an outdated check cannot import a different execution.\n')
-        conclusion = 'action_required'
-    elif kind == 'imported':
-        title = 'Latest Forge run already imported'
-        summary += (f"Committed evidence at this head already contains Forge run `{state['run_id']}` "
-                    f"(workspace `{state['workspace']}`), selected from [issue comment #{state['comment_id']}]"
-                    f"({state['report_url']}). No import is needed. Re-selecting it revalidates the source "
-                    'and makes no commit when the evidence matches.\n')
-        conclusion = 'neutral'
+    if kind in {'available', 'imported'}:
+        title = ('Latest trusted Forge run available' if kind == 'available'
+                 else 'Latest Forge run already imported')
+        if kind == 'imported':
+            summary += (f"This head already contains committed results for Forge run `{state['run_id']}` "
+                        f"(workspace `{state['workspace']}`), selected from "
+                        f"[issue comment #{state['comment_id']}]({state['report_url']}).\n\n")
+        else:
+            summary += (f"**Selected Forge run:** `{state['run_id']}`  \n"
+                        f"**MLflow workspace:** `{state['workspace']}`  \n"
+                        f"**Successful report:** [issue comment #{state['comment_id']}]({state['report_url']})\n\n")
+        if action_enabled:
+            summary += ('Click **Import latest data** to import exactly this pinned execution. The action '
+                        'imports committed evidence for the recipes in this PR. It does not rerun benchmarks, '
+                        'deploy anything, or promote maturity.\n\n'
+                        'Repository write, maintain, or admin permission is required. If the PR head or the '
+                        'latest trusted run changes, this check is refreshed and the action moves to the '
+                        'newest check; an outdated check cannot import a different execution. Re-importing '
+                        'an execution that is already present revalidates it and makes no commit when the '
+                        'evidence matches, so an intentional metadata update is allowed.\n')
+            conclusion = 'action_required'
+        else:
+            summary += ('The import button is not enabled for this installation yet. Use the manual '
+                        '`Import Forge evidence into open PR` workflow with this PR number and the report '
+                        'comment ID above; it performs the same pinned import.\n')
+            conclusion = 'neutral'
     elif kind == 'unavailable':
         title = 'No trusted successful Forge run yet'
         summary += ('No successful report from the trusted Forge bot exists on this PR. Run `/test forge` '
@@ -258,7 +271,7 @@ def check_payload(state):
                'output': {'title': title, 'summary': summary}}
     if state.get('report_url'):
         payload['details_url'] = state['report_url']
-    if kind == 'available':
+    if kind in {'available', 'imported'} and action_enabled:
         payload['actions'] = [{'label': ACTION_LABEL, 'identifier': ACTION_IDENTIFIER,
                                'description': ACTION_DESCRIPTION}]
     return payload
@@ -278,7 +291,7 @@ def superseded_payload():
                        'summary': 'A newer Forge evidence check replaced this one. Use the latest check.'}}
 
 
-def publish_check(repository, number):
+def publish_check(repository, number, action_enabled=True):
     """Create, update, or supersede the check run for the PR's current head."""
     state = discover(repository, number)
     if state['state'] in {'closed', 'fork'}:
@@ -292,13 +305,17 @@ def publish_check(repository, number):
     if current is not None and current.get('status') in {'in_progress', 'queued'}:
         # The import workflow owns this check until it reports an outcome.
         return {'published': False, 'state': 'importing', 'check_run_id': current['id']}
-    content = check_payload(state)
+    content = check_payload(state, action_enabled)
     if current is not None:
         check = github('PATCH', f"repos/{repository}/check-runs/{current['id']}", content)
     else:
         check = github('POST', f'repos/{repository}/check-runs', content)
     for stale in checks:
         if stale.get('id') == check.get('id') or stale.get('status') != 'completed':
+            continue
+        # Two open PRs can share a commit. Never supersede another PR's check.
+        pinned = parse_external_id(stale.get('external_id'))
+        if pinned is None or (pinned['repository'], pinned['number']) != (repository, number):
             continue
         github('PATCH', f'repos/{repository}/check-runs/{stale["id"]}', superseded_payload())
     return {'published': True, 'state': state['state'], 'check_run_id': check['id'], 'head_sha': head}
@@ -430,14 +447,15 @@ def importing_payload(identity, state, attempt_id=None):
 def dispatch_import(repository, identity, requester, comment_id, delivery, secret=None,
                     attempt_id=None):
     attempt_id = attempt_id or secrets.token_hex(8)
+    issued_at = int(utcnow().timestamp())
     claims = {'version': 1, 'repository': repository, 'pr_number': identity['number'],
               'comment_id': comment_id, 'run_id': identity['run_id'],
               'workspace': identity['workspace'], 'head_sha': identity['head_sha'],
               'check_run_id': identity['check_run_id'], 'attempt_id': attempt_id,
               'requester': requester,
               'dispatcher': f'{app_slug()}[bot]', 'delivery': delivery or '',
-              'issued_at': int(utcnow().timestamp()),
-              'expires_at': int((utcnow() + timedelta(seconds=MAX_ATTESTATION_AGE)).timestamp())}
+              'issued_at': issued_at,
+              'expires_at': issued_at + MAX_ATTESTATION_AGE}
     secret = secret or os.environ.get('FORGE_IMPORT_DISPATCH_SECRET', '')
     if not secret:
         raise ValueError('FORGE_IMPORT_DISPATCH_SECRET is not configured')
@@ -475,7 +493,8 @@ def handle_event(payload, delivery=None):
         return {'status': 'stale_head', 'http_status': 409, 'refreshed': publish_check(repository, number),
                 'reason': 'the PR head advanced; refresh the check and click the new action'}
     state = discover(repository, number)
-    if state['state'] != 'available' or state['run_id'] != identity['run_id']:
+    if (state['state'] not in {'available', 'imported'}
+            or (state['run_id'], state['workspace']) != (identity['run_id'], identity['workspace'])):
         return {'status': 'stale_selection', 'http_status': 409,
                 'refreshed': publish_check(repository, number),
                 'reason': 'the pinned execution is no longer the latest importable selection'}
@@ -539,7 +558,8 @@ def outcome_target(expected):
 
 
 def report_outcome(expected, plan, summary, run_url,
-                   prepare_outcome, publish_outcome, signature_outcome):
+                   prepare_outcome, publish_outcome, signature_outcome,
+                   upload_outcome='success'):
     """Replace the button with the import outcome on the authenticated originating check."""
     repository = outcome_target(expected)
     check_run_id = expected['check_run_id']
@@ -602,9 +622,14 @@ def report_outcome(expected, plan, summary, run_url,
         conclusion, title = 'neutral', 'Evidence already current'
         body += 'The selected execution already matches the committed evidence; no commit was made.\n'
     else:
-        conclusion, title = 'neutral', 'Patch ready'
-        body += ('This import needs patch delivery (fork branch or oversized evidence). Download the '
-                 f'artifact from the workflow run and apply it to head `{plan["head_sha"]}`.\n')
+        if upload_outcome == 'success':
+            conclusion, title = 'neutral', 'Patch ready'
+            body += ('This import needs patch delivery (fork branch or oversized evidence). Download the '
+                     f'artifact from the workflow run and apply it to head `{plan["head_sha"]}`.\n')
+        else:
+            conclusion, title = 'failure', 'Patch delivery failed'
+            body += ('This import needs patch delivery, but the workflow could not upload the patch '
+                     'artifact. See the workflow run for the actionable cause, then retry the import.\n')
     tail = (summary or '').strip()
     if conclusion == 'failure' and tail:
         body += '\n' + tail[-2000:]
@@ -621,6 +646,8 @@ def main():
     publish = commands.add_parser('publish', help='publish or refresh the PR check')
     publish.add_argument('--repository', required=True)
     publish.add_argument('--pr-number', required=True, type=int)
+    publish.add_argument('--enable-action', action='store_true',
+                         help='attach the import action (requires the deployed webhook service)')
 
     handle = commands.add_parser('handle-event', help='handle a check_run.requested_action delivery')
     handle.add_argument('--payload', type=InputFile, required=True, help='webhook payload JSON file or -')
@@ -650,11 +677,13 @@ def main():
     report.add_argument('--run-url', required=True)
     report.add_argument('--prepare-outcome', default='success')
     report.add_argument('--publish-outcome', default='skipped')
+    report.add_argument('--upload-outcome', default='skipped')
     report.add_argument('--signature-outcome', default='skipped')
 
     args = parser.parse_args()
     if args.command == 'publish':
-        result = publish_check(repository_name(args.repository), args.pr_number)
+        result = publish_check(repository_name(args.repository), args.pr_number,
+                               action_enabled=args.enable_action)
     elif args.command == 'handle-event':
         body = args.payload.read_bytes()
         verify_webhook(body, args.signature, os.environ.get('FORGE_IMPORT_WEBHOOK_SECRET', ''))
@@ -693,7 +722,7 @@ def main():
                     'attempt_id': args.expected_attempt_id}
         result = report_outcome(expected, plan, summary, args.run_url,
                                 args.prepare_outcome, args.publish_outcome,
-                                args.signature_outcome)
+                                args.signature_outcome, args.upload_outcome)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

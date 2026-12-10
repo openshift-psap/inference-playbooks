@@ -100,6 +100,9 @@ class Api:
                 return copy.deepcopy(value)
             assert method == 'PATCH'
             value.update(copy.deepcopy(payload))
+            # GitHub completes a check when a PATCH supplies a conclusion.
+            if payload.get('conclusion'):
+                value['status'] = 'completed'
             return copy.deepcopy(value)
         if endpoint.endswith('/dispatches'):
             if self.dispatch_error is not None:
@@ -162,7 +165,7 @@ def payload_for(external_id=None, head=HEAD, check_id=CHECK_ID, sender='maintain
 
 
 def test_available_check_pins_execution_and_offers_the_action(api):
-    result = check.publish_check(REPOSITORY, 34)
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
     assert result['state'] == 'available'
     body = published(api)[0]
     assert body['name'] == check.CHECK_NAME
@@ -202,18 +205,35 @@ def test_malformed_latest_report_never_falls_back(api):
     assert 'does not fall back to an older execution' in body['output']['summary']
 
 
-def test_already_imported_evidence_publishes_a_non_actionable_check(api):
-    api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
-        {'type': 'tree', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf'},
-        {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/run.yaml'}]}
-    result = check.publish_check(REPOSITORY, 34)
-    assert result['state'] == 'imported'
+def test_the_action_is_opt_in_and_defaults_off(api):
+    result = check.publish_check(REPOSITORY, 34, action_enabled=False)
+    assert result['state'] == 'available'
     body = published(api)[0]
     assert body['conclusion'] == 'neutral'
     assert 'actions' not in body
+    assert 'not enabled' in body['output']['summary']
+    assert 'Import Forge evidence into open PR' in body['output']['summary']
+
+
+def test_already_imported_evidence_keeps_the_action_for_a_deliberate_reimport(api):
+    api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
+        {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/result.json'}]}
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
+    assert result['state'] == 'imported'
+    body = published(api)[0]
+    assert body['conclusion'] == 'action_required'
+    assert body['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
     assert body['external_id'] == check.external_id(
         REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
-    assert 'already contains Forge run' in body['output']['summary']
+    assert 'already contains' in body['output']['summary']
+    assert 'makes no commit when the evidence matches' in body['output']['summary']
+
+
+def test_a_bare_result_directory_is_not_treated_as_imported(api):
+    api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
+        {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/notes.txt'},
+        {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/run.yaml'}]}
+    assert check.publish_check(REPOSITORY, 34)['state'] == 'available'
 
 
 def test_truncated_tree_stays_available(api):
@@ -221,16 +241,16 @@ def test_truncated_tree_stays_available(api):
     assert check.publish_check(REPOSITORY, 34)['state'] == 'available'
 
 
-def test_import_transition_publishes_a_new_non_actionable_check(api):
+def test_import_transition_reuses_the_existing_check(api):
     api.checks[HEAD] = [existing_check(pinned_external_id())]
     api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
-        {'type': 'tree', 'path': f'models/test/recipes/test/results/forge-{RUN}-guidellm'}]}
-    result = check.publish_check(REPOSITORY, 34)
+        {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-guidellm/result.json'}]}
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
     assert result['state'] == 'imported'
-    created = published(api)[0]
-    assert 'actions' not in created
-    superseded = patched(api)
-    assert len(superseded) == 1 and 'actions' not in superseded[0]
+    assert not published(api)
+    body = patched(api)[0]
+    assert body['external_id'] == check.external_id(
+        REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
 
 
 def test_repeat_publish_updates_the_same_check(api):
@@ -310,6 +330,36 @@ def test_dispatch_failure_restores_a_retryable_check(api):
     assert body['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
     assert body['external_id'] == pinned_external_id()
     assert 'could not be dispatched' in body['output']['summary']
+
+
+def test_a_retry_click_dispatches_after_a_failed_dispatch(api):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.dispatch_error = subprocess.CalledProcessError(1, ['gh', 'api'])
+    assert check.handle_event(payload_for(), delivery='delivery-failed')['status'] == 'dispatch_failed'
+    # The restore PATCH completes the check; GitHub would allow the next click.
+    assert api.by_id[CHECK_ID]['status'] == 'completed'
+    api.dispatch_error = None
+    result = check.handle_event(payload_for(), delivery='delivery-retry')
+    assert result['status'] == 'dispatched'
+    assert len(api.dispatches) == 1
+
+
+def test_a_click_for_the_other_workspace_is_rejected_as_stale(api):
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    result = check.handle_event(payload_for(external_id=check.external_id(
+        REPOSITORY, 34, HEAD, f'{RUN}.other-workspace')))
+    assert result['status'] == 'stale_selection'
+    assert api.dispatches == []
+
+
+def test_refresh_never_supersedes_another_prs_check(api):
+    other = check.external_id(REPOSITORY, 35, HEAD, f'{OTHER_RUN}.{WORKSPACE}')
+    api.checks[HEAD] = [existing_check(pinned_external_id()),
+                        existing_check(other, check_id=CHECK_ID + 5)]
+    check.publish_check(REPOSITORY, 34)
+    superseded = [payload for method, endpoint, payload in api.calls
+                  if method == 'PATCH' and endpoint.endswith(f'/check-runs/{CHECK_ID + 5}')]
+    assert superseded == []
 
 
 @pytest.mark.parametrize('change', ['action', 'identifier', 'name', 'slug', 'status', 'repo',
@@ -756,7 +806,7 @@ def test_check_publisher_workflow_uses_default_branch_tooling_only():
     events = document.get('on', document.get(True))
     assert set(events) == {'pull_request_target', 'issue_comment', 'workflow_dispatch'}
     assert set(events['pull_request_target']['types']) == {
-        'opened', 'reopened', 'synchronize', 'ready_for_review'}
+        'opened', 'reopened', 'synchronize', 'ready_for_review', 'edited'}
     assert document['concurrency']['cancel-in-progress'] is True
     job = document['jobs']['publish']
     assert 'psap-forge-bot[bot]' in job['if']
@@ -771,3 +821,8 @@ def test_check_publisher_workflow_uses_default_branch_tooling_only():
     run = steps[-1]
     assert 'forge_import_check.py publish' in run['run']
     assert run['env']['GH_TOKEN'] == '${{ steps.app-token.outputs.token }}'
+    # The action is opt-in and defaults off until the webhook service is ready.
+    assert run['env']['IMPORT_BUTTON_ENABLED'] == '${{ vars.FORGE_IMPORT_BUTTON_ENABLED }}'
+    assert '--enable-action' in run['run']
+    assert '"$IMPORT_BUTTON_ENABLED" == "true"' in run['run']
+    assert "github.event.action != 'edited'" in job['if']

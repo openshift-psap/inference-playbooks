@@ -7,7 +7,7 @@ name: Forge evidence check
 # suites. See docs/forge-import-check.md.
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
   issue_comment:
     types: [created, edited, deleted]
   workflow_dispatch:
@@ -28,7 +28,8 @@ jobs:
   publish:
     if: >-
       ${{
-        github.event_name == 'pull_request_target' ||
+        (github.event_name == 'pull_request_target' &&
+         (github.event.action != 'edited' || github.event.changes.base != null)) ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request &&
          github.event.comment.user.login == 'psap-forge-bot[bot]') ||
@@ -69,6 +70,13 @@ jobs:
           FORGE_INGEST_APP_SLUG: ${{ vars.FORGE_INGEST_APP_SLUG }}
           MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
           MLFLOW_WORKSPACE: ${{ vars.MLFLOW_WORKSPACE || 'forge-sandbox' }}
-        run: >-
-          python3 trusted/tools/forge_import_check.py publish
-          --repository "$REPOSITORY" --pr-number "$PR_NUMBER"
+          IMPORT_BUTTON_ENABLED: ${{ vars.FORGE_IMPORT_BUTTON_ENABLED }}
+        run: |
+          args=()
+          # The action is opt-in and defaults off: publishing a button before
+          # the App webhook service is deployed would show an unusable action.
+          if [[ "$IMPORT_BUTTON_ENABLED" == "true" ]]; then
+            args+=(--enable-action)
+          fi
+          python3 trusted/tools/forge_import_check.py publish \
+            --repository "$REPOSITORY" --pr-number "$PR_NUMBER" "${args[@]}"

@@ -63,7 +63,7 @@ jobs:
         id: requester
         if: ${{ inputs.import_attestation != '' }}
         env:
-          DISPATCH_SECRET: ${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}
+          FORGE_IMPORT_DISPATCH_SECRET: ${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}
           ATTESTATION: ${{ inputs.import_attestation }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
@@ -72,7 +72,7 @@ jobs:
           ATTEMPT_ID: ${{ inputs.attempt_id }}
           DISPATCHER: ${{ github.triggering_actor }}
         run: |
-          if [[ "$CHECK_RUN_ID" == "0" || -z "$DISPATCH_SECRET" || -z "$ATTEMPT_ID" ]]; then
+          if [[ "$CHECK_RUN_ID" == "0" || -z "$FORGE_IMPORT_DISPATCH_SECRET" || -z "$ATTEMPT_ID" ]]; then
             echo "A check-action import needs --check-run-id, --attempt-id, and the dispatch secret." >&2
             exit 1
           fi
@@ -124,6 +124,8 @@ jobs:
             --comment-id "$COMMENT_ID" --actor "$ACTOR" \
             --output "$RUNNER_TEMP/forge-open-pr" "${args[@]}"
       - name: Retain evidence patch and prepared-head metadata
+        id: artifacts
+        if: ${{ steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: forge-evidence-pr-${{ inputs.pr_number }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -197,8 +199,10 @@ jobs:
           EXPECTED_RUN_ID: ${{ steps.requester.outputs.run_id }}
           EXPECTED_WORKSPACE: ${{ steps.requester.outputs.workspace }}
           EXPECTED_ATTEMPT_ID: ${{ steps.requester.outputs.attempt_id }}
+          FORGE_INGEST_APP_SLUG: ${{ vars.FORGE_INGEST_APP_SLUG }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.artifacts.outcome }}
           SIGNATURE_OUTCOME: ${{ steps.signatures.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -213,6 +217,7 @@ jobs:
             --run-url "$RUN_URL" \
             --prepare-outcome "$PREPARE_OUTCOME" \
             --publish-outcome "$PUBLISH_OUTCOME" \
+            --upload-outcome "$UPLOAD_OUTCOME" \
             --signature-outcome "$SIGNATURE_OUTCOME"
       - name: Report import outcome
         if: ${{ always() }}

@@ -256,7 +256,9 @@ Create protected environment `forge-evidence`, with:
   [AWS webhook service](forge-import-webhook-aws.md) with matching webhook and
   dispatch secrets. The App slug is `psap-playbooks-evidence`; the report author
   is the separate `psap-forge-bot[bot]` identity. Without that service the
-  repository uses the manual dispatch path and publishes no action button.
+  repository uses the manual dispatch path; the publisher adds the action only
+  when `FORGE_IMPORT_BUTTON_ENABLED` is `true`, and a check published while it
+  was enabled can keep a visible button that GitHub cannot remove.
   Restrict the `forge-evidence` environment deployment branch policy to `main`
   before storing the App private key.
   The workflow mints a repository-scoped installation token only for publication

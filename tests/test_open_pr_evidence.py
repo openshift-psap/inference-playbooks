@@ -83,6 +83,17 @@ def test_prepare_requires_all_three_pins_together(open_intake):
     assert not destination.exists()
 
 
+def test_prepare_rejects_explicitly_empty_pins(open_intake, monkeypatch):
+    state, repository, source, *_ = open_intake
+    destination = source / 'prepared'
+    monkeypatch.setattr(workflow, 'recorded_revision',
+                        lambda *args: pytest.fail('an empty pin must not reach selection'))
+    with pytest.raises(ValueError, match='must not be empty'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                         expected_head_sha='', expected_run_id='', expected_workspace='')
+    assert not destination.exists()
+
+
 def test_prepare_rejects_a_head_changed_after_authorization(open_intake, monkeypatch):
     state, repository, source, *_ = open_intake
     destination = source / 'prepared'
@@ -563,6 +574,8 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     assert steps.index(requester) < steps.index(authorize) < steps.index(prepare_step)
     assert requester['if'] == "${{ inputs.import_attestation != '' }}"
     assert 'forge_import_check.py verify-dispatch' in requester['run']
+    assert requester['env']['FORGE_IMPORT_DISPATCH_SECRET'] == '${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}'
+    assert 'DISPATCH_SECRET' not in requester['env']
     assert 'collaborators/$ACTOR/permission' in authorize['run']
     assert prepare_step['env']['ACTOR'] == '${{ steps.requester.outputs.actor || github.triggering_actor }}'
     app = next(step for step in steps if step.get('id') == 'app-token')
@@ -578,6 +591,9 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
                             "&& steps.check-token.outcome == 'success' }}")
     assert report['env']['CHECK_RUN_ID'] == '${{ steps.requester.outputs.check_run_id }}'
     assert report['env']['EXPECTED_ATTEMPT_ID'] == '${{ steps.requester.outputs.attempt_id }}'
+    assert report['env']['FORGE_INGEST_APP_SLUG'] == '${{ vars.FORGE_INGEST_APP_SLUG }}'
+    assert report['env']['UPLOAD_OUTCOME'] == '${{ steps.artifacts.outcome }}'
+    assert '--upload-outcome "$UPLOAD_OUTCOME"' in report['run']
     assert '--expected-attempt-id "$EXPECTED_ATTEMPT_ID"' in report['run']
     assert 'inputs.check_run_id' not in check_token['if'] + report['if']
     publisher = next(step for step in steps if step.get('name', '').startswith('Publish'))
@@ -585,6 +601,7 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     assert 'MLFLOW_PASSWORD' not in publisher['env']
     assert 'trusted/tools/open_pr_evidence.py publish' in publisher['run']
     upload = next(step for step in steps if 'upload-artifact@' in step.get('uses', ''))
+    assert upload['id'] == 'artifacts'
     assert steps.index(upload) < steps.index(publisher)
     assert 'checkout' not in upload['with']['path']
     assert workflow_yaml['concurrency']['cancel-in-progress'] is False

@@ -69,9 +69,11 @@ GPU rerun. A receipt alone does not establish the selected experiment's results.
 Evidence-only commits or unrelated tooling merges
 do not require another GPU run. The original tested SHA is preserved. Failures
 and delivery details appear in the Actions run summary. When the click path is
-used, the same outcome also replaces the button on the originating check run;
-the check reports publication, no-op, patch-ready, or failure without blocking
-merge.
+used, the same outcome also updates the originating check run's conclusion and
+summary; the check reports publication, no-op, patch-ready, or failure without
+blocking merge. GitHub does not document a way to remove an action button from a
+completed check, so an old button can remain visible; clicking it revalidates
+live state before doing anything.
 
 This is an explicit maintainer action, not an automatic reaction to a Forge
 comment. Required pre-merge evidence coverage policy is a separate gate.
