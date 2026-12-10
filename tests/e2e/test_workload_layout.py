@@ -14,7 +14,7 @@ def test_workload_page_cards_and_navigation_fit(page, served, width):
     expect(page.locator('.workload-note')).to_be_visible()
     expect(page.get_by_role('link', name='Model catalog', exact=True)).to_be_visible()
     expect(page.get_by_role('link', name='Workloads', exact=True)).to_have_attribute('aria-current', 'page')
-    expect(page.get_by_role('textbox')).to_be_disabled()
+    expect(page.get_by_role('searchbox')).to_have_count(0)
     page.evaluate('document.fonts.ready')
     boxes = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().toJSON())')
     if width == 390:

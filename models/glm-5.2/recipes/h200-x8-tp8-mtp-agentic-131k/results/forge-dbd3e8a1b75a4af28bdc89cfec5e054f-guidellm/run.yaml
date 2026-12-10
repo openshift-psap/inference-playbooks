@@ -60,3 +60,33 @@ artifacts:
 - type: raw-output
   path: kpis.json
   checksum: sha256:0b12890d63b0c8ee81f8189e6dbd0112f656ec750d0072c481b8e645a68ed8b9
+- type: other
+  path: configuration-evidence/recipe.yaml
+  checksum: sha256:79efe45668ecd72937c6657efa5cfbac29fcbaa2ff878ed2b1e72b33974724cb
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/platform.yaml
+  checksum: sha256:af22b5ab8112c188db655532f853ae9bbcd1496616d8e910a38c47b337cad975
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+- type: other
+  path: configuration-evidence/deployment.yaml
+  checksum: sha256:9710986b1cab5dbeb089dadb1fa3836118ae028ae7f9ee66b4e7efa4c72acc05
+  description: Byte-faithful public tested configuration; not runtime allocation telemetry.
+gpu_allocation:
+  total_gpus: 8
+  scope: deployment
+  source:
+    kind: tested-configuration
+    tested_revision: 5dd89405f1a5603c9bf4804d30fc5062eb79870e
+    platform:
+      stack: vllm
+      version: v0.24.0
+    recipe:
+      artifact: configuration-evidence/recipe.yaml
+      git_path: models/glm-5.2/recipes/h200-x8-tp8-mtp-agentic-131k/recipe.yaml
+    platform_override:
+      artifact: configuration-evidence/platform.yaml
+      git_path: models/glm-5.2/recipes/h200-x8-tp8-mtp-agentic-131k/platforms/vllm-v0.24.0.yaml
+    manifest:
+      artifact: configuration-evidence/deployment.yaml
+      git_path: models/glm-5.2/recipes/h200-x8-tp8-mtp-agentic-131k/manifests/vllm-v0.24.0/deployment.yaml

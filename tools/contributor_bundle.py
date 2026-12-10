@@ -133,7 +133,7 @@ def read_archive(path: Path, expected_checksum: str) -> tuple[dict, dict[str, by
         if name.startswith('inputs/'):
             for document in load_unique_yaml_all(data.decode()):
                 shareable(document)
-        elif name in {'kpis.json', 'runtime.json', 'result.json'} or re.fullmatch(r'raw/harness-[0-9]+\.json', name):
+        elif name in {'kpis.json', 'runtime.json', 'result.json', 'allocation.json'} or re.fullmatch(r'raw/harness-[0-9]+\.json', name):
             shareable(json_load(data))
         else:
             raise ValueError('bundle contains unsupported evidence file')
@@ -214,7 +214,15 @@ def validate_request(request: dict, files: dict[str, bytes]):
     profile = load_unique_yaml(files['inputs/' + recipe['hardware_profile']].decode())
     model = load_unique_yaml(files[f'inputs/models/{recipe["model_id"]}/model.yaml'].decode())
     if request['forge_revision'] in NAMESPACE_ONLY_FORGE_REVISIONS:
-        portable_manifest(request, files)
+        manifest = portable_manifest(request, files)
+        from gpu_topology import validate_declaration
+        selected = next(entry for entry in recipe['platforms']
+                        if all(entry.get(k) == v for k, v in platform.items()))
+        override_path = str(PurePosixPath(recipe_path).parent / selected['overrides'])
+        if 'inputs/' + override_path not in files:
+            raise ValueError('input closure omits selected platform override')
+        overrides = load_unique_yaml(files['inputs/' + override_path].decode()) or {}
+        validate_declaration(recipe, overrides, [manifest])
     return recipe, model, profile
 
 

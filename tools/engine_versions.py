@@ -44,6 +44,11 @@ def resolve_engine(serving: dict, overrides: dict, platform: dict, index: dict) 
     """
     image, usage, declaration = effective_image_metadata(serving, overrides)
     selected = binding(serving, overrides)
+    if selected.get('image_selection') == 'controller':
+        return dict(state="unknown" if platform.get("stack") == "rhoai" else "error",
+                    image=None, version=None, source=None,
+                    reason=("Controller-selected runtime; engine is determined at execution"
+                            if platform.get("stack") == "rhoai" else "Controller image selection requires RHOAI"))
     private = selected.get('image_visibility') == 'private'
     mapped = None
     if not private and usage.get("kind") == "default" and platform.get("stack") == "rhoai" and usage.get("variant") in index["variants"]:
@@ -78,6 +83,8 @@ def engine_errors(serving: dict, overrides: dict, platform: dict, index: dict, r
     resolution = resolve_engine(serving, overrides, platform, index)
     if resolution["state"] == "error":
         return [resolution["reason"]]
+    if binding(serving, overrides).get('image_selection') == 'controller':
+        return []
     if resolution["state"] == "unknown" and (require_metadata or usage):
         return [resolution["reason"]]
     return []

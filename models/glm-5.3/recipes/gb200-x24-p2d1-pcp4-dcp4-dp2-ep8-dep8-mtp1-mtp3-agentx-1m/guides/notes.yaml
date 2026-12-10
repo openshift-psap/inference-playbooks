@@ -1,0 +1,63 @@
+---
+schema_version: 1
+profile:
+  label: GLM-5.3 GB200 p2d1-pcp4-dcp4-dp2-ep8-dep8-mtp1-mtp3-agentx-1m
+  headline: 'Disaggregated GLM-5.3: two PCP4/DCP4 + DP2/EP8 prefill replicas and DEP8
+    decode with MTP1/MTP3.'
+  specs:
+  - label: Checkpoint
+    source: recipe.yaml#/serving/model
+  - label: Topology
+    source: recipe.yaml#/deployment_mode
+  - label: Runtime image
+    source: recipe.yaml#/serving/image
+  - label: Workload
+    source: recipe.yaml#/workload_profile
+decisions:
+- subjects:
+  - measured topology
+  - pinned manifest
+  why: P2D1 has sixteen prefill GPUs (two DP2×TP4 replicas) and eight decode GPUs
+    (DEP8); PCP/DCP4 are settings within each prefill instance. The pinned manifest
+    is sanitized from the observed AgentX source manifest; Service objects are omitted
+    per repository policy.
+- subjects:
+  - benchmark evidence
+  - tested runtime image
+  why: The attached selected AIPerf points were measured using vllm/vllm-openai:nightly-c2cc003c5b644095cabcd5212d2967546ce344f8
+    (vLLM 0.34.1rc1.dev100+gc2cc003c5); the recipe now points to the official vLLM
+    v0.34.0 release image. Treat the results as historical topology evidence, not
+    measurements or validation of v0.34.0.
+  evidence:
+  - results/agentx-20261128-p2d1-pcp4-dcp4-dep8-mtp-aiperf/run.yaml
+- subjects:
+  - benchmark range
+  why: Only the requested concurrency points 112, 128, 144, 160 are included. The
+    result is marked partial because it is a subset of the source sweep.
+  evidence:
+  - results/agentx-20261128-p2d1-pcp4-dcp4-dep8-mtp-aiperf/run.yaml
+quickstart:
+- step: Prepare model storage
+  detail: Make RedHatAI/GLM-5.3-NVFP4 weights and the required Hugging Face access
+    secret available to the vLLM pods; mount lustre-pvc-vllm.
+- step: Provide platform routing
+  detail: Install the required LeaderWorkerSet, Gateway API/Inference Gateway components,
+    and EPP/tokenizer Services through the cluster platform; this pinned bundle intentionally
+    contains no Service objects. VLLM_SERVER_DEV_MODE is explicitly set to 0; the
+    Gateway continues to route inference, health-check and metrics paths.
+- step: Apply the pinned deployment
+  detail: These manifests are fixed to namespace vllm because pod discovery, tokenizer
+    URLs, and EPP RBAC subjects use that name. Ensure vllm exists, then apply
+    manifests/vllm-v0.34.0/deployment.yaml there and validate readiness/routing. The
+    attached historical benchmark was run on a development image, so the v0.34.0 release
+    image still needs runtime validation.
+known_issues:
+- issue: The v0.34.0 release image has not been measured with this exact topology
+    in the attached evidence.
+  impact: Historical AIPerf values must not be interpreted as v0.34.0 performance.
+  mitigation: Run this exact pinned manifest on v0.34.0 before upgrading the recipe
+    status.
+- issue: Service objects are omitted from the pinned manifest per repository policy.
+  impact: Gateway/EPP/tokenizer endpoints need platform-provided Services.
+  mitigation: Use the cluster-managed routing and tokenizer Services expected by the
+    pinned resources.

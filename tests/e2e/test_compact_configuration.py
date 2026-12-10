@@ -1,4 +1,6 @@
 """Viewport acceptance and singleton version metadata for compact configuration."""
+import copy
+
 import pytest
 from playwright.sync_api import expect
 
@@ -6,6 +8,22 @@ from playwright.sync_api import expect
 @pytest.mark.parametrize('model,count', [('kimi-k3', 1), ('gemma-4', 3)])
 @pytest.mark.parametrize('width,height', [(1678, 909), (839, 909), (390, 844)])
 def test_configuration_geometry(page, served, model, count, width, height):
+    # The above-the-fold budget assumes one row of five model cards. Keep that
+    # fixture stable as the catalog grows; test_model_card_layout separately
+    # exercises larger catalogs and verifies that all choices wrap visibly.
+    payload = copy.deepcopy(served[1])
+    model_ids = {'gemma-4', 'glm-5.2', 'glm-5.3', 'kimi-k3', 'qwen3-235b-a22b'}
+    payload['models'] = [item for item in payload['models'] if item['id'] in model_ids]
+    payload['entries'] = [entry for entry in payload['entries'] if entry['model_id'] in model_ids]
+    assert len(payload['models']) == 5
+    # Keep the single- and multi-option geometry cases stable when a model
+    # gains recipes or platforms. Other tests exercise the full catalog.
+    model_entries = [entry for entry in payload['entries'] if entry['model_id'] == model]
+    assert len(model_entries) >= count
+    payload['entries'] = [
+        entry for entry in payload['entries'] if entry['model_id'] != model
+    ] + model_entries[:count]
+    page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.set_viewport_size({'width': width, 'height': height})
     page.goto(f'{served[0]}?model={model}')
     expect(page.locator('.recipe-option')).to_have_count(count)
@@ -44,12 +62,13 @@ def test_single_version_metadata_preserves_selection_and_navigation(page, served
     expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()
     expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(selected)
     scope = page.get_by_role('radiogroup', name='Scope', exact=True)
-    scope.get_by_role('radio', name='Single-node', exact=True).check()
-    expect(page.locator('.recipe-option')).to_have_count(0)
+    expect(scope.get_by_role('radio', name='Single-node', exact=True)).to_be_disabled()
+    scope.get_by_role('radio', name='Multi-node', exact=True).check()
+    expect(page.locator('.recipe-option')).to_have_count(1)
     expect(page.locator('.version-metadata')).to_contain_text(entry['platform']['version'])
     platform.get_by_role('radio', name='All', exact=True).check()
     expect(page.get_by_role('radiogroup', name='Version', exact=True).get_by_role('radio')).to_be_disabled()
-    expect(scope.get_by_role('radio', name='Single-node', exact=True)).to_be_checked()
+    expect(scope.get_by_role('radio', name='Multi-node', exact=True)).to_be_checked()
     page.goto(f'{served[0]}?model=gemma-4')
     page.go_back()
     expect(page.locator('input[name="catalog-model"]:checked')).to_have_value('kimi-k3')

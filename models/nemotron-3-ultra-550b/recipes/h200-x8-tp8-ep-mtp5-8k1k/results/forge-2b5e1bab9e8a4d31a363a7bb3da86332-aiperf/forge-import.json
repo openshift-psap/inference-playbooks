@@ -1,0 +1,32 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "2b5e1bab9e8a4d31a363a7bb3da86332",
+      "files": {
+        "kpis.json": "cb27ecd2667c310f8e41c92e2af6bad0af381aba",
+        "result.json": "29db63b773e3e52e23c351d0d8bf8ac5f395980d",
+        "run.yaml": "f7593e8a1dec150c9dbcc6c0a867d4eb8407f25d"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/recipe.yaml",
+      "run_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/results/forge-2b5e1bab9e8a4d31a363a7bb3da86332-aiperf/run.yaml"
+    },
+    {
+      "benchmark_run_id": "2b5e1bab9e8a4d31a363a7bb3da86332",
+      "files": {
+        "kpis.json": "cb27ecd2667c310f8e41c92e2af6bad0af381aba",
+        "result.json": "7f3f089691cf87760e7ba1cc8dfbf65eaa674f64",
+        "run.yaml": "f997021735c46668dfae1da2adfee829cf0fabfc"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/recipe.yaml",
+      "run_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/results/forge-2b5e1bab9e8a4d31a363a7bb3da86332-guidellm/run.yaml"
+    }
+  ],
+  "parent_run_id": "2b5e1bab9e8a4d31a363a7bb3da86332",
+  "pr_number": 199,
+  "tested_revision": "f055b4498dafa7dcf361ded86812cef0a4ceb084",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 1,
+  "workspace": "forge-inference-playbooks"
+}

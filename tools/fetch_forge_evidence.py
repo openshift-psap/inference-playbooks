@@ -19,8 +19,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, HTTPSHand
 import yaml
 
 from normalize_kpis import normalize
-from forge_model_identity import validate_model_identity
-from forge_serving_contract import model_mount_matches, validate_launch
+from forge_model_identity import checkpoint_identity, compatible_model_declarations, validate_model_identity
+from forge_serving_contract import cached_model_uri, hf_model_reference, model_mount_matches, validate_launch
 from recipe_evidence import load_unique_yaml
 
 
@@ -179,9 +179,16 @@ def serving_arguments(container):
     """Read vLLM argv, including the shell/eval form used by LWS and KServe."""
     command, args = container.get('command', []), container.get('args', [])
     try:
+        parts = [*command, *args]
+        script_index = None
+        if command and command[0].rsplit('/', 1)[-1] in ('sh', 'bash', 'dash'):
+            script_index = next((i + 1 for i, part in enumerate(parts[1:], 1)
+                                 if re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', part)), None)
         tokens = []
-        for part in [*command, *args]:
-            tokens.extend(shlex.split(part))
+        for i, part in enumerate(parts):
+            # Controller shell comments can contain unmatched quotes. Only the
+            # shell script has comments; literal argv/env values may contain #.
+            tokens.extend(shlex.split(part, comments=i == script_index))
         # KServe wraps the final invocation in eval "exec vllm serve ...".
         expanded = []
         for token in tokens:
@@ -204,6 +211,19 @@ def serving_arguments(container):
         raise ValueError('unsupported or unresolved serving arguments') from None
     positional = forwarded or start is not None or not command
     model = tokens[0] if positional and tokens and not tokens[0].startswith('-') else None
+    if script_index is not None and start is not None and model == '${KSERVE_MODEL_ARGS:-/mnt/models}':
+        # Resolve only this controller-owned expression from captured pod data;
+        # never evaluate shell code or read the importer's own environment.
+        entries = [entry for entry in container.get('env', []) if entry.get('name') == 'KSERVE_MODEL_ARGS']
+        if (len(entries) > 1 or any('value' not in entry for entry in entries)
+                or (not entries and container.get('envFrom'))):
+            raise ValueError('unresolved KServe model arguments')
+        value = entries[0]['value'] if entries else ''
+        if not isinstance(value, str):
+            raise ValueError('unsupported KServe model arguments')
+        model = value or '/mnt/models'
+        if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', model):
+            raise ValueError('unsupported KServe model arguments')
     revisions = []
     for i, token in enumerate(tokens):
         if token in ('--revision', '--model'):
@@ -225,7 +245,7 @@ def serving_arguments(container):
     return model, revisions[0] if revisions else None
 
 
-def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
+def distributed_serving_values(manifest, pods, checkpoint, *, private=False, captured_service=None):
     """Use the producer's scoped pod capture, not sidecar/init images or aliases."""
     kind, spec = manifest['kind'], manifest['spec']
     if kind == 'Deployment':
@@ -250,10 +270,17 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
         servers.append(selected[0])
 
     uri = spec.get('model', {}).get('uri', '') if kind == 'LLMInferenceService' else ''
+    hf_revision, storage_uri = None, uri
     if kind == 'LLMInferenceService':
         # PVC contents are not inspected or independently attributed. The recipe
         # and ordinary run model labels supply identity (checked by PR54).
-        if not uri.startswith('pvc://') and uri != 'hf://' + checkpoint:
+        if uri.startswith('hf://'):
+            hf_checkpoint, hf_revision = hf_model_reference(uri)
+            if hf_checkpoint != checkpoint:
+                raise ValueError('LLMInferenceService HF checkpoint disagrees with recipe')
+            if captured_service is not None:
+                storage_uri = cached_model_uri(manifest, captured_service)
+        elif not uri.startswith('pvc://'):
             raise ValueError('unsupported LLMInferenceService model URI or checkpoint')
 
     if pods.get('kind') not in ('List', 'PodList') or not isinstance(pods.get('items'), list):
@@ -278,8 +305,12 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             # invocation is a serving container for LLMInferenceService.
             if kind == 'LLMInferenceService' and model is None:
                 continue
-            if kind == 'LLMInferenceService' and not model_mount_matches(pod, container, uri, model):
+            if kind == 'LLMInferenceService' and not model_mount_matches(pod, container, storage_uri, model):
                 raise ValueError('runtime model path disagrees with declared model storage')
+            if hf_revision is not None:
+                if ((revision is not None and revision != hf_revision) or
+                        (storage_uri == uri and revision != hf_revision)):
+                    raise ValueError('runtime model revision disagrees with declared HF URI')
             for i in matches:
                 declared_model, declared_revision = serving_arguments(servers[i])
                 if declared_model is not None and model != declared_model:
@@ -294,7 +325,7 @@ def distributed_serving_values(manifest, pods, checkpoint, *, private=False):
             digests.add(observed_digest(status[0], private))
             # A model-less LWS worker participates in the leader's model load.
             if model is not None or revision is not None:
-                revisions.add(revision or 'main')
+                revisions.add(hf_revision or revision or 'main')
             observed.update(matches)
             matched = True
         serving_pods += matched
@@ -364,12 +395,23 @@ def execution_values(client, parent_id, repo, expected_revision, pr_number, cont
         relative = str(path.relative_to(repo))
         profile = load_unique_yaml(checked_path(repo, recipe['hardware_profile']).read_text())
         workload_context = {'playbooks.forge_revision': bundle['forge_revision'],
-                            'playbooks.workload_selection': json.dumps(config.get('workload'))}
+                             'playbooks.workload_selection': json.dumps(config.get('workload'))}
+        from forge_gpu_allocation import read_allocation
+        allocation = read_allocation(artifact, bundle, recipe, platform, revision)
+        if allocation is not None:
+            workload_context['_gpu_allocation_export'] = allocation
     else:
         path, recipe, platform, deployment, relative, profile = legacy_execution_launch(
             client, parent_id, repo, expected_revision, config, document)
+    checkpoint = recipe['serving']['model']
+    if (deployment['kind'] == 'LLMInferenceService' and
+            deployment['spec'].get('model', {}).get('uri', '').startswith('hf://')):
+        model = load_unique_yaml((path.parent.parent.parent / 'model.yaml').read_text())
+        checkpoint = checkpoint_identity(recipe, model)
     return {**execution_runtime_values(client, parent_id, recipe, platform, deployment, relative,
-                                      profile, revision, pr_number, artifact, document, private=private), **workload_context}
+                                      profile, revision, pr_number, artifact, document,
+                                      checkpoint=checkpoint,
+                                      private=private), **workload_context}
 
 
 def legacy_execution_launch(client, parent_id, repo, expected_revision, config, document):
@@ -414,12 +456,12 @@ def legacy_execution_launch(client, parent_id, repo, expected_revision, config, 
 
 
 def execution_runtime_values(client, parent_id, recipe, platform, deployment, relative,
-                             profile, revision, pr_number, artifact, document, *, private=False):
+                             profile, revision, pr_number, artifact, document, *, checkpoint, private=False):
     kind = deployment['kind']
     log = artifact('01__test/run.log')
     if private and kind == 'Deployment':
         pods = document('01__test/001__inference_playbooks_test_dir/artifacts/deployment.pods.yaml')
-        model_revision, _ = distributed_serving_values(deployment, pods, recipe['serving']['model'], private=True)
+        model_revision, _ = distributed_serving_values(deployment, pods, checkpoint, private=True)
         values = {'recipe_path': relative, 'tested_revision': revision, 'pr_number': str(pr_number),
                   'hardware_profile': recipe['hardware_profile'], 'hardware_profile_revision': str(profile['profile_revision']),
                   'platform_stack': platform['stack'], 'platform_version': platform['version'],
@@ -434,7 +476,17 @@ def execution_runtime_values(client, parent_id, recipe, platform, deployment, re
             raise ValueError('execution serving state capture is missing or ambiguous')
         basename = 'leaderworkerset' if kind == 'LeaderWorkerSet' else 'llminferenceservice'
         pods = document(captures[0] + '/artifacts/' + basename + '.pods.yaml')
-        model_revision, image_digest = distributed_serving_values(deployment, pods, recipe['serving']['model'], private=private)
+        captured_service = None
+        if (kind == 'LLMInferenceService' and
+                deployment['spec'].get('model', {}).get('uri', '').startswith('hf://') and
+                any(container.get('name') == 'main' and
+                    (serving_arguments(container)[0] or '').startswith('/')
+                    for pod in pods.get('items', [])
+                    for container in pod.get('spec', {}).get('containers', []))):
+            captured_service = document(captures[0] + '/artifacts/llminferenceservice.yaml')
+        model_revision, image_digest = distributed_serving_values(
+            deployment, pods, checkpoint, private=private,
+            captured_service=captured_service)
         values = {'recipe_path': relative, 'tested_revision': revision, 'pr_number': str(pr_number),
                   'hardware_profile': recipe['hardware_profile'], 'hardware_profile_revision': str(profile['profile_revision']),
                   'platform_stack': platform['stack'], 'platform_version': platform['version'],
@@ -484,7 +536,7 @@ def deployment_serving_values(deployment, log):
     return {'model_revision': revision or 'main', 'image_digest': digests.pop()}
 
 
-def tested_inputs(repo, relative, expected_revision, require_clean=None):
+def tested_inputs(repo, relative, expected_revision, require_clean=None, *, platform=None):
     """Compare deployment inputs with the tested snapshot, also for local admission hits."""
     path = checked_path(repo, relative)
     if require_clean is not None:
@@ -493,26 +545,26 @@ def tested_inputs(repo, relative, expected_revision, require_clean=None):
     # Compare all deployment inputs with the exact tested Git snapshot.
     tested = load_unique_yaml(subprocess.run(['git', '-C', str(repo), 'show', f'{expected_revision}:{relative}'],
                               check=True, capture_output=True, text=True).stdout)
-    current = dict(recipe)
     # Evidence references are outputs, not deployment inputs. Replacement can
     # remove earlier runs that were still indexed when this execution was tested.
-    for data in (tested, current):
-        data.pop('benchmark_runs', None)
+    from recipe_inputs import deployment_recipe
+    tested, current = deployment_recipe(tested, platform), deployment_recipe(recipe, platform)
     if tested != current:
         raise ValueError('merged recipe differs from tested revision')
     model_relative = str(path.parent.parent.parent.relative_to(repo) / 'model.yaml')
     inputs = [recipe['hardware_profile'], model_relative]
     inputs.extend(str((path.parent / manifest['path']).relative_to(repo))
                   for manifest in recipe.get('deployment', {}).get('manifests', []))
-    inputs.extend(str((path.parent / p['overrides']).relative_to(repo)) for p in recipe['platforms'])
+    platforms = current['platforms']
+    inputs.extend(str((path.parent / p['overrides']).relative_to(repo)) for p in platforms)
     inputs.extend(str((path.parent / p['pinned_manifest']).relative_to(repo))
-                  for p in recipe['platforms'] if p.get('pinned_manifest'))
+                  for p in platforms if p.get('pinned_manifest'))
     # Forge bundle v1 launches the entire immediate platform directory. Check
     # inventory additions/removals too, including on metadata-only receipt hits.
     inputs.extend(str((path.parent / 'manifests' / f'{p["stack"]}-{p["version"]}').relative_to(repo))
-                  for p in recipe['platforms'])
+                  for p in platforms)
     inputs.extend(str(checked_path(repo, str(path.parent.relative_to(repo) / p['config'])).relative_to(repo))
-                  for p in recipe['platforms'] if p.get('config'))
+                  for p in platforms if p.get('config'))
     if require_clean is not None:
         for input_path in [*inputs, str(path.parent.relative_to(repo) / 'config')]:
             require_clean(input_path)
@@ -529,11 +581,7 @@ def tested_inputs(repo, relative, expected_revision, require_clean=None):
         tested_model = load_unique_yaml(subprocess.run(
             ['git', '-C', str(repo), 'show', f'{expected_revision}:{model_relative}'],
             check=True, capture_output=True, text=True).stdout)
-        # Retired catalog-only metadata may occur in tested historical snapshots.
-        # All remaining model fields, including unknown future fields, must agree.
-        for model in (tested_model, current_model):
-            model.pop('presentation', None)
-        if tested_model != current_model:
+        if not compatible_model_declarations(tested_model, current_model, recipe['serving']['model']):
             raise ValueError('merged deployment inputs differ from tested revision')
     untracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--others', '--', *inputs,
                                 str(path.parent.relative_to(repo) / 'config')],
@@ -606,6 +654,7 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
                               for run in candidates):
         raise ValueError('selected execution has nonterminal direct children')
     prepared = []
+    configuration_bound = True
     artifact_count = 0
     for child in candidates:
         if child['info']['status'] != 'FINISHED':
@@ -618,10 +667,12 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
         values = {**tags(parent), **tags(child)}
         manifest_bound = False
         verified_private = False
+        allocation_export = None
         # Current executions have recorded launch evidence. Even complete tags
         # must agree with it; tags cannot bypass the versioned bundle contract.
         if current_parent:
             recorded = execution_values(client, parent_id, repo, expected_revision, pr_number, context)
+            allocation_export = recorded.pop('_gpu_allocation_export', None)
             # Only execution_values' checked v3 bundle can establish this state;
             # user-controlled attribution tags never participate in authorization.
             verified_private = recorded.get('playbooks.image_visibility') == 'private'
@@ -631,6 +682,7 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
             manifest_bound = True
         path, recipe, profile, platform = attribution(repo, values, expected_revision, pr_number,
                                                      verified_private=verified_private)
+        configuration_bound = configuration_bound and manifest_bound
         artifact_path, raw = artifact
         document = json.loads(raw)
         safe_artifact(document)
@@ -690,9 +742,17 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
             if expectation_snapshot is not None:
                 run['workload']['expectations'] = expectation_snapshot
                 run['artifacts'].append({'type': 'profile-snapshot', **expectation_snapshot['profile_source']})
+            if allocation_export is not None:
+                run['gpu_allocation'] = {
+                    'total_gpus': allocation_export['total_gpus'], 'scope': 'deployment',
+                    'source': {'artifact': 'allocation.json', 'pointer': '/deployment/total_gpus'}}
+                run['artifacts'].append({'type': 'other', 'path': 'allocation.json',
+                                         'checksum': allocation_export['checksum']})
             directory = checked_path(repo, str(path.parent.relative_to(repo) / 'results' / result['run_id']))
             files = {'result.json': json.dumps(result, indent=2, allow_nan=False) + '\n',
                      'run.yaml': yaml.safe_dump(run, sort_keys=False), 'kpis.json': raw.decode()}
+            if allocation_export is not None:
+                files['allocation.json'] = allocation_export['raw']
             if require_parent and (directory / 'run.yaml').is_file():
                 # A newer duplicate report must not change immutable comment provenance.
                 existing_text = (directory / 'run.yaml').read_text()
@@ -724,7 +784,8 @@ def import_parent(client, repo, parent_id, expected_revision, pr_number, comment
         updated_recipes[path] = append_reference(text, reference)
     if require_parent:
         from forge_admission import admission_key, prepare_admission
-        receipt_path, receipt_text, admission = prepare_admission(repo, prepared)
+        receipt_path, receipt_text, admission = prepare_admission(
+            repo, prepared, bind_configuration=configuration_bound)
         key = admission_key(admission['receipt'])
         previous = getattr(admissions, 'positive_outputs', {}).get(key, set())
         if previous - set(admission['records']):

@@ -1,5 +1,11 @@
 # V4 catalog and publication contract (JSON version 2)
 
+Reviewed recipes with `authorship` use the
+[per-platform benchmark validation policy](recipe-maturity.md), including
+independent contribution-origin labels. Its additive `maturity_labels`,
+`declared_maturity`, and `authorship` fields supersede legacy maturity/badge
+rules below for those entries. Unknown engines do not prevent Forge validation.
+
 Build with `tools/build-site.py`. The catalog at `.build/site/catalog.json` is
 generated, ignored, and never committed. The site and catalog are one artifact
 with `build-provenance.json` containing the source SHA, dirty-preview flag, and
@@ -60,11 +66,13 @@ GPU model (All/B300/B200/H200/H100) are always-visible radio-button options.
 All includes every matching value; it does not select multiple recipe boxes.
 Agentic workload groups both the 128K and unlimited AgentX profiles. GPU
 matching uses the hardware profile's explicit accelerator model, not a path or
-grouping key. GPUs without any recipe for the selected model remain visible but
+grouping key. Scope uses explicit catalog `entry.scope` (recipe
+`deployment.scope`), never GPU counts, parallelism, model names or paths.
+GPUs and scopes without any recipe for the selected model remain visible but
 disabled, with an associated “No recipe available” explanation. Availability
 includes blocked entries and is independent of the selected recipe and all other
 filters; All stays enabled even for models without recipes. This describes recipe
-existence, not hardware compatibility or deployability. An enabled GPU can still
+existence, not hardware compatibility or deployability. An enabled GPU or scope can still
 produce an empty state when combined with other strict filters.
 
 Platform is a separate always-visible family selector: All, vLLM,
@@ -210,12 +218,40 @@ Same engine produces `Validated`; a strictly newer comparable release produces
 The UI always qualifies that the selected platform was not necessarily directly
 benchmarked. Existing runs are not backfilled with invented matching snapshots.
 
-The current six entries have **no published benchmark evidence or badges**.
-The contributor's two original configurations are retained as contributed,
+At the initial catalog release, six entries had no published benchmark evidence
+or badges. Current evidence availability comes from recipe references and the
+generated comparison inventory, not that historical count.
+The contributor's two original configurations were retained as contributed,
 pinned v4 recipes. Original v3 recipes/manifests and the unsupported run/result
 remain byte-preserved under each recipe's `raw-manifest/`. They are intake
 provenance, not current measurements. Only the operational Docker Hub image
 references were fully qualified; runtime configuration remains unchanged.
+
+## Dashboard-wide search
+
+Search mounts only after the full catalog loads and contains at least 10 distinct
+model IDs. Below that threshold (or on load failure), it occupies no layout space
+and contributes no focus target or accessibility-tree entry. Model-local filters
+and repeated recipe/platform projections do not change this gate.
+
+Matching is case-insensitive substring matching across model names/IDs, recipe
+IDs and source-authored profile labels/headlines, GPU models, platform stacks and
+versions, workload IDs/display labels, and deployment scope. Search uses catalog
+metadata, independently of configuration filters. Empty/whitespace queries show
+no list; Clear and Escape reset the query and return focus to the input.
+
+Results count models and unique `(model_id, recipe_id)` recipes separately.
+Each recipe groups its matching actual platform entries; a platform query only
+offers matching entries. Blocked entries remain inspectable and are labelled.
+Model-only entries remain discoverable. Results use native links and Tab/Enter,
+visible focus, and live result-count updates. Normal selection reuses
+`chooseModel`, resets configuration filters and opens Configuration, takes
+precedence over featured defaults, pushes a history entry and focuses the selected
+recipe/model control. Modified link clicks retain native browser behavior.
+Refresh and back/forward use the existing exact-entry URL resolver.
+
+The Workloads reference page has no inert search placeholder; discovery is on
+the model catalog. Contributor-label discovery semantics remain owned by #173.
 
 ## Local preview
 
@@ -293,3 +329,10 @@ Operator setup: enable GitHub Pages deployment from Actions and protect the
 change through a reviewed PR and rebuilding main, or dispatching the main-only
 workflow at the restored main revision. Never promote a PR preview artifact.
 No publication is performed by local build/test commands.
+# Cross-run comparisons
+
+The standalone [comparison page](../site/compare.html) consumes a versioned unique
+run inventory and graph-only concurrency sweeps. See [the comparison contract](comparison-contract.md) for exact
+workload identity, qualified manual-profile overlays, selection state, metric provenance and downstream
+API ownership. Current recipe configuration and recorded tested configuration
+remain distinct.

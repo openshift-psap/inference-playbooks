@@ -1,0 +1,24 @@
+- op: add
+  path: /spec/parallelism/expert
+  value: true
+- op: add
+  path: /spec/template/containers/0/image
+  value: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
+- op: replace
+  path: /spec/storageInitializer/enabled
+  value: true
+- op: add
+  path: /spec/template/containers/0/resources/limits/cpu
+  value: '128'
+- op: replace
+  path: /spec/template/containers/0/startupProbe
+  value: {failureThreshold: 120, periodSeconds: 30}
+- op: add
+  path: /spec/template/containers/0/volumeMounts
+  value:
+    - {name: dshm, mountPath: /dev/shm}
+- op: add
+  path: /spec/template/volumes
+  value:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 192Gi}

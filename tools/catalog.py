@@ -18,8 +18,10 @@ from urllib.parse import quote
 import yaml
 
 from constraints import load_constraints, validate_recipe_against_constraints
+from comparison import comparison_run, metric_definitions
 from engine_versions import compare_versions, engine_errors, load_engine_index, resolve_engine
 from recipe_evidence import load_unique_yaml_all
+from recipe_maturity import apply_maturity
 from render import COMPONENT_KIND, build_template_context, merge_overrides
 from validate import (contained_path, load_schema, load_schema_registry, load_yaml,
                       validate_benchmark_run, validate_document, validate_recipe_notes,
@@ -287,6 +289,7 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
         models[model["model_id"]] = {"id": model["model_id"], "name": model["name"], "metadata": model,
                                    "source": source_link(repo, path, build), "entry_ids": []}
     entries = []
+    comparison_runs = {}
     identities, run_ids = set(), set()
     for path in sorted(repo.glob("models/*/recipes/*/recipe.yaml")):
         recipe = load_yaml(path)
@@ -338,6 +341,23 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
             evidence.append({"run": run, "result": result, "source": source_link(repo, run_path, build),
                              "result_source": source_link(repo, result_path, build),
                              "run_body": run_path.read_text(), "result_body": result_path.read_text()})
+            artifact_sources = []
+            if run.get("gpu_allocation", {}).get("source", {}).get("kind") == "reviewed-recipe":
+                from recipe_allocation import derive_recipe_allocation
+                evidence[-1]["allocation_derivation"] = derive_recipe_allocation(run_path.parent, run)
+                evidence[-1]["allocation_sources"] = {
+                    key: {**source_link(repo, repo / run["gpu_allocation"]["source"][key]["path"], build),
+                          "checksum": run["gpu_allocation"]["source"][key]["checksum"]}
+                    for key in ("recipe", "manifest")
+                }
+            if run.get("gpu_allocation", {}).get("source", {}).get("kind") == "tested-configuration":
+                from configuration_allocation import derive_configuration_allocation
+                evidence[-1]["allocation_derivation"] = derive_configuration_allocation(run_path.parent, run)
+            for artifact in run["artifacts"]:
+                source = (source_link(repo, required_path(run_path.parent, artifact["path"]), build)
+                          if artifact.get("path") else {"url": artifact.get("uri")})
+                artifact_sources.append({**artifact, "source": source})
+            comparison_runs[run["run_id"]] = comparison_run(recipe["model_id"], evidence[-1], artifact_sources)
         for platform in recipe["platforms"]:
             identity = [recipe["model_id"], recipe["recipe_id"], platform["stack"], platform["version"]]
             entry_id = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
@@ -385,12 +405,25 @@ def build_catalog(repo: Path, build: dict | None = None) -> dict:
                      "command_note": "Use the exact deployment artifacts; standalone equivalence has not been established."}
             entry["compatibility_signature"] = compatibility_signature(repo, path.parent, recipe, serving, roles, profile, artifacts)
             entry["validation"] = validation_badge(entry, evidence)
+            apply_maturity(repo, path, recipe, entry, evidence)
             entries.append(entry)
             models[recipe["model_id"]]["entry_ids"].append(entry_id)
     for entry in entries:
         entry["evidence"] = [{**item, "attribution": evidence_attribution(entry, item, identities)}
                              for item in entry["evidence"]]
+        for item in entry["evidence"]:
+            comparison = comparison_runs[item["run"]["run_id"]]
+            comparison["entry_ids"].append(entry["id"])
+            if comparison["evidence_ref"] is None:
+                comparison["evidence_ref"] = {"entry_id": entry["id"], "run_id": comparison["id"]}
+                attribution = item["attribution"]
+                # Only entry-independent recorded facts belong in canonical attribution.
+                comparison["tested"].update(platform=attribution["tested_platform"],
+                                            engine=attribution["tested_engine"])
+                comparison["sources"]["tested_revision"] = attribution["tested_revision_source"]
     catalog = {"schema_version": SCHEMA_VERSION, "build": build, "models": list(models.values()), "entries": entries}
+    catalog["comparison"] = {"version": 1, "metrics": metric_definitions(),
+                             "runs": [comparison_runs[key] for key in sorted(comparison_runs)]}
     if "featured" in settings:
         featured = settings["featured"]
         catalog["featured"] = featured

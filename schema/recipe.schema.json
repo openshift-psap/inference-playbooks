@@ -10,9 +10,13 @@
   ],
   "$defs": {
     "image_binding": {
-      "if": {"properties": {"image_visibility": {"const": "private"}}, "required": ["image_visibility"]},
-      "then": {"required": ["image_env"], "properties": {"image": false}},
-      "else": {"required": ["image"], "properties": {"image_env": false}}
+      "if": {"required": ["image_selection"], "properties": {"image_selection": {"const": "controller"}}},
+      "then": {"properties": {"image": false, "image_env": false, "image_visibility": false, "engine": false, "image_usage": false}},
+      "else": {
+        "if": {"properties": {"image_visibility": {"const": "private"}}, "required": ["image_visibility"]},
+        "then": {"required": ["image_env"], "properties": {"image": false}},
+        "else": {"required": ["image"], "properties": {"image_env": false}}
+      }
     },
     "status": {
       "type": "object",
@@ -146,6 +150,7 @@
       "required": ["model", "parallelism", "args"],
       "allOf": [{"$ref": "#/$defs/image_binding"}],
       "properties": {
+        "image_selection": {"const": "controller"},
         "image_visibility": {"enum": ["public", "private"]},
         "image_env": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$(?![\\s\\S])"},
         "image": {
@@ -318,7 +323,7 @@
       "pattern": "^hardware-profiles/[a-z0-9][a-z0-9._-]+\\.yaml$"
     },
     "workload_profile": {
-      "enum": ["guidellm-8k1k", "aiperf-agentx-128k", "aiperf-agentx-unlimited-context"]
+      "enum": ["guidellm-8k1k", "aiperf-agentx-128k", "aiperf-agentx-1m", "aiperf-agentx-unlimited-context"]
     },
     "deployment_mode": {
       "type": "string",
@@ -343,6 +348,16 @@
       }
     },
     "maturity": {"enum": ["day-zero", "contributed", "validated", "production"]},
+    "authorship": {
+      "type": "object",
+      "description": "Reviewed original recipe attribution. Enables per-platform benchmark validation; omit on historical recipes pending migration review.",
+      "required": ["author", "pr"],
+      "properties": {
+        "author": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$"},
+        "pr": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
     "quantization": {
       "type": "string",
       "minLength": 1,
@@ -354,7 +369,7 @@
       "description": "Structured feature claims for catalog filtering. Validator cross-checks against serving.args.",
       "properties": {
         "tool_calling": {"type": "boolean"},
-        "speculative_decoding": {"enum": [false, "mtp", "eagle", "draft-model", "ngram"]},
+        "speculative_decoding": {"enum": [false, "mtp", "eagle", "draft-model", "ngram", "dspark"]},
         "structured_output": {"type": "boolean"},
         "reasoning_parser": {"type": ["string", "boolean"]},
         "prefix_caching": {"type": "boolean"},
@@ -368,6 +383,13 @@
       "required": ["scope"],
       "properties": {
         "scope": {"enum": ["single-node", "multi-node"]},
+        "gpu_allocation": {
+          "type": "object",
+          "description": "Complete configured serving deployment GPU total across all replicas and roles. Omission means unknown, not hardware inventory.",
+          "required": ["total_gpus"],
+          "properties": {"total_gpus": {"type": "integer", "minimum": 1}},
+          "additionalProperties": false
+        },
         "status": {"$ref": "#/$defs/status"},
         "storage": {
           "type": "object",

@@ -1,5 +1,52 @@
 # Schema changelog
 
+## DSpark speculation
+
+- Recipe v4 accepts `dspark` in `features.speculative_decoding`.
+
+## Controller-selected RHOAI runtime
+
+- Recipe v4 and platform overrides accept `image_selection: controller`.
+  This binding omits image/tag/digest and environment-variable requirements;
+  it prohibits `image`, `image_env`, `image_visibility`, `image_usage`, and
+  image-bound `engine` declarations.
+- Only template-rendered RHOAI deployments support this selection. Final serving
+  containers must omit `image`, allowing the installed controller to select it.
+  Engine metadata remains unknown; this does not grant compatibility or evidence
+  badges. Runtime attribution in benchmark evidence remains a separate contract.
+
+## Optional recorded deployment GPU allocation
+
+- Benchmark runs may declare `gpu_allocation` with a positive integer total,
+  explicit `deployment` scope and a JSON pointer into a checksummed local artifact.
+  Validation replays source integrity and value equality, not execution attestation
+  or independent verification of the declared deployment-total semantics.
+- Undeclared allocations remain unknown. No hardware inventory or topology-text
+  backfill is inferred; the four-run reviewed recipe exception is explicit.
+  See "Optional tested GPU allocation" in `docs/comparison-contract.md`
+  for review and provenance requirements.
+
+### Configuration-derived tested GPU counts
+
+- Permit `reviewed-recipe` solely for four explicitly allowlisted historical
+  manual runs, with maintainer-accepted association, checksummed recipe/manifest
+  sources and replayed resource arithmetic. This one-time backfill supplies no
+  tested SHA and creates no recipe fallback for future CI/contributor runs.
+- Add the optional `gpu_allocation.source.kind: tested-configuration` variant,
+  distinct from recorded JSON integer evidence. It binds checksummed historical
+  configuration snapshots to the run's tested revision/platform and replays
+  bounded replica/role arithmetic. Composite GPU/NIC semantics require an
+  explicit maintainer-reviewed declaration and immutable supporting overlay.
+- Missing Git history permits declared-provenance snapshot replay; available
+  history must match exactly. Counts are not runtime-observed allocation.
+- Producer-side capture for future runs is not implemented by this backfill.
+
+## Capped manual AgentX evidence
+
+- Recipes may declare `aiperf-agentx-1m` for the 1,048,576-token capped workload
+  recorded in manual AIPerf exports. This names the measured workload accurately;
+  it does not add contributor-runner support or grant validation qualification.
+
 ## Contributor custom labels
 
 - Recipe v4 adds optional `custom_labels`: up to 12 unique lowercase ASCII
@@ -252,3 +299,21 @@
 - Benchmark environments can explicitly withhold image identity using
   `image_visibility: private` plus a qualification; `image` and `image_digest`
   are prohibited in that case. Existing public evidence still requires its digest.
+## Optional deployment GPU allocation
+
+- Recipe v4 accepts `deployment.gpu_allocation.total_gpus`; platform overrides
+  replace it through top-level `gpu_allocation.total_gpus`. Both are positive
+  deployment-wide integers. Missing allocation remains unknown.
+- Benchmark runs accept reviewed, checksummed JSON provenance for
+  producer-recorded `gpu_allocation`, alongside the historical source variants
+  above. Optional producer capture does not enforce allocation for every new
+  run; see [the allocation contract](../docs/gpu-allocation.md).
+# Reviewed authorship and per-platform benchmark validation
+
+- Optional recipe `authorship` records the original GitHub author and originating
+  PR, enabling the reviewed migration to derived validation.
+- Forge admission receipts v2 bind each output to a serving configuration digest.
+  Existing v1 receipts remain accepted and are upgraded only in reviewed migrations.
+- Catalog maturity is derived per exact platform from qualifying Forge success;
+  contribution origin is an independent additive label.
+- See [recipe maturity](../docs/recipe-maturity.md).

@@ -120,3 +120,16 @@ validation has no historical baseline and warns for unclassified images.
 Malformed/conflicting declarations always fail. Blocked platforms are checked
 when enabled. Contributors need not modify existing legacy recipes unrelated
 to their submission.
+## Controller-selected RHOAI runtimes
+
+Set `serving.image_selection: controller` (or the same field in a platform
+override) to use the installed RHOAI LLMInferenceService runtime without supplying
+an image tag, digest, or environment binding. Remove explicit image, visibility,
+usage, and engine declarations from that binding. A platform override replaces
+the entire inherited binding and its engine/usage metadata.
+
+This mode requires template-rendered RHOAI manifests whose serving containers
+omit `image`. The catalog leaves the engine unresolved rather than inferring it
+from the targeted RHOAI version. Benchmark evidence must still record the actual
+runtime under its applicable provenance and privacy contract; selecting a
+controller runtime does not make a private image's identifiers public.

@@ -556,6 +556,11 @@ def validate_benchmark_run(repo: Path, path: Path, run: dict) -> tuple[list[str]
         elif artifact_uri:
             if not artifact.get("checksum"):
                 errors.append(f"{path}: artifact[{i}] external URI requires a checksum: {artifact_uri}")
+    from gpu_allocation import validate_gpu_allocation
+    try:
+        validate_gpu_allocation(path.parent, run)
+    except (OSError, ValueError) as error:
+        errors.append(f'{path}: {error}')
     if run.get('evidence_source') == 'local-aiperf' and result_path and result_path.is_file():
         from local_aiperf import replay_run
         try:
@@ -588,6 +593,23 @@ def validate_benchmark_run(repo: Path, path: Path, run: dict) -> tuple[list[str]
             recipe_path = path.parent.parent.parent / 'recipe.yaml'
             recipe = load_yaml(recipe_path)
             model = load_yaml(recipe_path.parent.parent.parent / 'model.yaml')
+            if recipe.get('authorship'):
+                # Replay old measurements against their admitted tested identity.
+                # Applicability to today's configuration is a separate catalog gate.
+                from forge_admission import admission_key, load_admissions, source
+                import subprocess
+                try:
+                    admissions = load_admissions(
+                        repo, recipe_paths={recipe_path.relative_to(repo).as_posix()}, allow_recipe_edits=True)
+                except (OSError, ValueError, subprocess.CalledProcessError):
+                    admissions = {}
+                admission = admissions.get(admission_key(source(run)))
+                if admission and admission['records'].get(path.relative_to(repo).as_posix()) == run:
+                    output = next(item for item in admission['receipt']['outputs']
+                                  if item['run_path'] == path.relative_to(repo).as_posix())
+                    if identity := output.get('tested_model'):
+                        recipe = {'serving': {'model': identity['serving_model']}}
+                        model = identity['declaration']
             validate_model_identity(document, recipe, model)
             snapshot = run.get('workload', {}).get('expectations')
             if snapshot is not None:
@@ -728,6 +750,7 @@ def main() -> int:
         errors.extend(validate_recipe_layout(repo, path, recipe, runs_by_path))
         errors.extend(validate_recipe_notes(repo, path, recipe, schemas["recipe-notes"], registry))
         previous_images = None if arguments.current else baseline_images(repo, path, arguments.base or "HEAD")
+        check_allocation = 'gpu_allocation' in recipe.get('deployment', {})
         for platform in recipe["platforms"]:
             if platform.get("blocked"):
                 continue
@@ -739,6 +762,7 @@ def main() -> int:
                 override_errors = validate_document(override_path, overrides, schemas["platform-overrides"], registry)
                 if override_errors:
                     continue
+                check_allocation |= 'gpu_allocation' in overrides
                 resolution = resolve_engine(recipe["serving"], overrides, platform, engine_index)
                 require_metadata = previous_images is not None and previous_images.get((platform["stack"], platform["version"])) != resolution["image"]
                 engine_violations = engine_errors(recipe["serving"], overrides, platform, engine_index, require_metadata)
@@ -748,6 +772,13 @@ def main() -> int:
                     print(f"Warning: {message}; legacy engine remains unknown", file=sys.stderr)
             except (OSError, ValueError, yaml.YAMLError) as error:
                 errors.append(f"{path}: cannot resolve engine: {error}")
+        if check_allocation:
+            from render import render_recipe
+            try:
+                _, allocation_errors = render_recipe(repo, path, dry_run=True)
+                errors.extend(allocation_errors)
+            except (OSError, ValueError, yaml.YAMLError) as error:
+                errors.append(f'{path}: cannot validate final GPU allocation: {error}')
         if flag_constraints is not None:
             model_data = models_by_id.get(recipe.get("model_id", ""), {})
             platforms = recipe.get("platforms", [])
