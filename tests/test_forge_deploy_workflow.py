@@ -618,13 +618,166 @@ def test_bootstrap_outputs_parse_without_the_jq_binary(tmp_path):
     assert result.returncode != 0
 
 
-def test_workflow_refuses_to_redeploy_an_older_main_revision():
-    document = workflow()
-    scripts = '\n'.join(step.get('run', '') for step in steps(document))
-    # A rerun keeps the original SHA; deploying after main advanced would roll
-    # production back without a reviewed change.
-    assert 'commits/main' in scripts
-    assert '$head" != "$GITHUB_SHA' in scripts
+FRESHNESS_STEP = 'Verify the approved importer revision is current'
+FRESHNESS_SCRIPT = 'infra/forge-import-webhook/check-deploy-freshness.py'
+
+
+def git_at(repo, *args):
+    return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
+
+
+def commit_at(repo, message):
+    git_at(repo, 'add', '-A')
+    git_at(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'commit', '-qm', message)
+    return git_at(repo, 'rev-parse', 'HEAD')
+
+
+def put_file(repo, path, content):
+    destination = repo / path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(content)
+
+
+@pytest.fixture
+def importer_history(tmp_path):
+    origin = tmp_path / 'origin'
+    origin.mkdir()
+    git_at(origin, 'init', '-q', '-b', 'main')
+    put_file(origin, 'base.txt', 'main before the approved deployment\n')
+    commit_at(origin, 'Base before importer deployment')
+    for path in DEPLOY_PATHS:
+        path = path.replace('/**', '/input with space\nand newline.txt')
+        put_file(origin, path, 'original input\n')
+    for path in (WORKFLOW.relative_to(ROOT).as_posix(), FRESHNESS_SCRIPT):
+        put_file(origin, path, (ROOT / path).read_text())
+    approved = commit_at(origin, 'Approved importer deployment')
+    checkout = tmp_path / 'runner'
+    git_at(tmp_path, 'clone', '-q', origin.as_uri(), str(checkout))
+    git_at(checkout, 'checkout', '--detach', approved)
+    return origin, checkout, approved
+
+
+def freshness(checkout, approved):
+    return run_deploy_step(FRESHNESS_STEP, cwd=checkout, env={'GITHUB_SHA': approved}, harness='')
+
+
+def test_freshness_is_checked_before_oidc_with_a_pinned_full_checkout():
+    steps = workflow()['jobs']['deploy']['steps']
+    names = [step['name'] for step in steps]
+    checkout = next(step for step in steps if 'actions/checkout@' in step.get('uses', ''))
+    assert checkout['with']['ref'] == '${{ github.sha }}'
+    assert checkout['with']['fetch-depth'] == 0
+    assert names.index(FRESHNESS_STEP) < names.index('Assume the GitHub OIDC deployment role')
+
+
+def test_freshness_allows_same_head_and_multiple_unrelated_main_merges(importer_history):
+    origin, checkout, approved = importer_history
+    assert freshness(checkout, approved).returncode == 0
+    git_at(origin, 'branch', 'docs-topic', f'{approved}^')
+    put_file(origin, '.coderabbit.yaml', 'unrelated policy change\n')
+    commit_at(origin, 'Unrelated merge queue change')
+    put_file(origin, 'other.txt', 'unrelated source change\n')
+    put_file(origin, 'tools/forge_import_check.py.notes', 'not the exact watched file\n')
+    put_file(origin, 'infra/forge-import-webhook-notes/overview.md', 'not the watched directory\n')
+    commit_at(origin, 'Another unrelated merge queue change')
+    git_at(origin, 'switch', 'docs-topic')
+    put_file(origin, 'docs/importer operations\nnotes.md', 'unrelated documentation\n')
+    commit_at(origin, 'Documentation on a branch behind main')
+    git_at(origin, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'merge', '--no-ff', '-qm', 'Sync the topic with the already approved importer', approved)
+    git_at(origin, 'switch', 'main')
+    git_at(origin, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'merge', '--no-ff', '-qm', 'Unrelated documentation merge', 'docs-topic')
+    fresh = freshness(checkout, approved)
+    assert fresh.returncode == 0, fresh.stderr
+    assert git_at(checkout, 'rev-parse', 'HEAD') == approved
+    assert git_at(checkout, 'rev-parse', 'refs/remotes/origin/main') == approved
+    assert git_at(checkout, 'rev-parse', 'refs/importer-deploy/main') == git_at(origin, 'rev-parse', 'HEAD')
+
+
+@pytest.mark.parametrize('pattern', sorted(DEPLOY_PATHS))
+def test_freshness_refuses_changes_in_every_watched_category(importer_history, pattern):
+    origin, checkout, approved = importer_history
+    path = pattern.replace('/**', '/input with space\nand newline.txt')
+    put_file(origin, path, 'changed\n')
+    commit_at(origin, 'Change deployment input')
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'deployment inputs changed' in result.stderr
+    assert git_at(checkout, 'rev-parse', 'HEAD') == approved
+
+
+@pytest.mark.parametrize('edit', ['rename', 'deletion', 'revert'])
+def test_freshness_checks_removed_moved_and_reverted_deploy_inputs(importer_history, edit):
+    origin, checkout, approved = importer_history
+    path = 'tools/forge_import_check.py'
+    if edit == 'rename':
+        git_at(origin, 'mv', path, 'formerly watched.py')
+    elif edit == 'deletion':
+        (origin / path).unlink()
+    else:
+        put_file(origin, path, 'temporarily changed input\n')
+        commit_at(origin, 'Change deployment input')
+        put_file(origin, path, (checkout / path).read_text())
+    commit_at(origin, edit)
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'deployment inputs changed' in result.stderr
+
+
+def test_freshness_fails_closed_with_nonancestor_or_unavailable_main(importer_history):
+    origin, checkout, approved = importer_history
+    git_at(origin, 'switch', '--orphan', 'unrelated')
+    put_file(origin, 'another-root', 'new history\n')
+    unrelated = commit_at(origin, 'Main was replaced')
+    git_at(origin, 'update-ref', 'refs/heads/main', unrelated)
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'not verify that the approved commit is an ancestor' in result.stderr
+
+    git_at(origin, 'update-ref', '-d', 'refs/heads/main')
+    deleted = freshness(checkout, approved)
+    assert deleted.returncode != 0
+    assert 'refs/heads/main' in deleted.stderr
+    git_at(checkout, 'remote', 'set-url', 'origin', str(origin / 'missing'))
+    assert freshness(checkout, approved).returncode != 0
+
+
+def test_freshness_rejects_main_that_merges_the_approved_commit_without_its_inputs(importer_history):
+    origin, checkout, approved = importer_history
+    git_at(origin, 'switch', '-c', 'other-main', f'{approved}^')
+    put_file(origin, 'unrelated.txt', 'other mainline\n')
+    commit_at(origin, 'Advance alternative main')
+    git_at(origin, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'merge', '-s', 'ours', '-qm', 'Keep alternative main inputs', 'main')
+    git_at(origin, 'update-ref', 'refs/heads/main', git_at(origin, 'rev-parse', 'HEAD'))
+
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'deployment inputs changed' in result.stderr
+
+
+def test_freshness_fails_closed_with_shallow_history(importer_history, tmp_path):
+    origin, _, approved = importer_history
+    shallow = tmp_path / 'shallow'
+    git_at(tmp_path, 'clone', '-q', '--depth=1', origin.as_uri(), str(shallow))
+    result = freshness(shallow, approved)
+    assert result.returncode != 0
+    assert 'complete Git history is required' in result.stderr
+
+
+@pytest.mark.parametrize('bad_path', ["'!tools/**'", 'tools/*/runtime.py', '{}'])
+def test_freshness_fails_closed_with_invalid_watched_paths(importer_history, bad_path):
+    origin, checkout, _ = importer_history
+    path = WORKFLOW.relative_to(ROOT).as_posix()
+    put_file(origin, path, f'on:\n  push:\n    paths: [{path}, {bad_path}]\n')
+    approved = commit_at(origin, 'Invalid deployment path filter')
+    git_at(checkout, 'fetch', '-q', 'origin', 'main')
+    git_at(checkout, 'checkout', '--detach', approved)
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'unsupported importer deployment path pattern' in result.stderr
 
 
 def test_workflow_clears_a_removed_alarm_topic():

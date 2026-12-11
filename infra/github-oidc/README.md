@@ -3,6 +3,8 @@
 This directory defines the account identity prerequisite for the importer
 webhook. A change to `forge-import-webhook-deploy-role.yaml` on `main` triggers
 the protected deployment workflow; the workflow does not apply IAM changes.
+Such a change also supersedes any older pending importer deployment. An
+unrelated merge leaves the approved, pinned deployment revision eligible.
 
 - `forge-import-webhook-deploy-role.yaml` creates the GitHub OIDC deploy role
   and its CloudFormation execution role.
