@@ -469,6 +469,7 @@ def test_bootstrap_step_retries_only_a_stalled_failed_stack(tmp_path):
     (API_ID, API_ID, 'extra_broad_sid', None),
     (API_ID, API_ID, 'bootstrap_create', None),
     (API_ID, API_ID, 'legacy_tag_path', None),
+    (API_ID, API_ID, 'missing_tag_patch', None),
     (API_ID, API_ID, 'broad_actions', None),
     (API_ID, API_ID, 'not_action', None),
     (API_ID, API_ID, 'bad_region_condition', None),
@@ -493,6 +494,8 @@ def test_workflow_binding_checks_the_stack_output_and_live_policy(tmp_path, revi
         tags = applied['ApiGatewayTagEndpoints']
         tags['Resource'] = [arn.replace('%2Fv2%2Fapis%2F', '%2Fapis%2F')
                             for arn in tags['Resource']]
+    elif grant == 'missing_tag_patch':
+        applied['ApiGatewayTagEndpoints']['Action'].remove('apigateway:PATCH')
     elif grant == 'broad_actions':
         applied['LegacyAdministrator'] = {'Sid': 'LegacyAdministrator', 'Effect': 'Allow',
                                           'Action': ['*'], 'Resource': '*'}
@@ -973,7 +976,7 @@ def test_execution_role_resources_are_named_or_explicitly_broad_for_aws_limits()
         resources = value if isinstance(value, list) else [value]
         if '*' in resources:
             broad.append(statement)
-    assert len(broad) == 3
+    assert len(broad) == 4
     assert any(actions(item) == {'logs:DescribeLogGroups'} for item in broad)
     assert any(actions(item) == {'secretsmanager:GetRandomPassword'}
                for item in broad)
@@ -982,6 +985,28 @@ def test_execution_role_resources_are_named_or_explicitly_broad_for_aws_limits()
     assert len(mappings) == 1
     assert mappings[0]['Condition']['ArnLike']['lambda:FunctionArn'] == (
         'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker')
+
+
+def test_missing_mapping_read_exception_does_not_broaden_mapping_writes():
+    execution = load_yaml(IDENTITY)['Resources']['CloudFormationExecutionRole']
+    policy = list(statements(execution))
+    reads = [item for item in policy
+             if 'lambda:GetEventSourceMapping' in actions(item) and item['Resource'] == '*']
+    assert len(reads) == 1
+    assert actions(reads[0]) == {'lambda:GetEventSourceMapping'}
+    assert reads[0]['Condition'] == {
+        'StringEquals': {'aws:RequestedRegion': 'AWS::Region'}}
+    worker = ('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:'
+              'function:${ServiceStackName}-worker')
+    for action in ('Create', 'Update', 'Delete'):
+        grants = [item for item in policy
+                  if f'lambda:{action}EventSourceMapping' in actions(item)]
+        assert len(grants) == 1
+        grant = grants[0]
+        assert grant['Condition'] == {'ArnLike': {'lambda:FunctionArn': worker}}
+        assert grant['Resource'] == (
+            '*' if action == 'Create' else
+            'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*')
 
 
 def test_execution_role_uses_exact_service_resource_names():
@@ -1070,6 +1095,9 @@ def test_bound_identity_has_only_exact_api_stage_and_tag_targets():
                                      '/deployments', '/deployments/*')}
     assert set(policy['ApiGatewayTagEndpoints']['Resource']) == {
         tag, tag + '%2Fstages', tag + '%2Fstages%2F%24default'}
+    assert actions(policy['ApiGatewayTagEndpoints']) == {
+        'apigateway:GET', 'apigateway:POST', 'apigateway:PUT',
+        'apigateway:PATCH', 'apigateway:DELETE'}
     for statement in policy.values():
         assert actions(statement) <= {
             'apigateway:GET', 'apigateway:POST', 'apigateway:PUT',

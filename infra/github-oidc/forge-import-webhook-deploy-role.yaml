@@ -195,6 +195,17 @@ Resources:
                 Condition:
                   ArnLike:
                     lambda:FunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker'
+              - Sid: ReadMissingEventSourceMapping
+                Effect: Allow
+                Action: lambda:GetEventSourceMapping
+                # Rollback reads an already absent UUID against resource '*';
+                # no existing mapping remains to supply lambda:FunctionArn.
+                # This exception also permits reads of other mappings in-region.
+                # Mapping creation, update, and deletion retain their scoping.
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
               - Sid: SqsQueues
                 Effect: Allow
                 Action:
@@ -361,10 +372,13 @@ Resources:
                 - HasForgeApiId
                 - Sid: ApiGatewayTagEndpoints
                   Effect: Allow
+                  # V2 IAM maps TagResource to PATCH/POST/PUT. PATCH is a
+                  # source candidate for the stage failure, not live-retry proof.
                   Action:
                     - apigateway:GET
                     - apigateway:POST
                     - apigateway:PUT
+                    - apigateway:PATCH
                     - apigateway:DELETE
                   Resource:
                     - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}'
