@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 import uuid
 from pathlib import Path
@@ -204,7 +205,7 @@ def snapshot_transport(bundle, request, inputs: Path, files: dict, forge: Path):
 def install_chunked_guidellm_result_transfer(benchmark_module):
     """Transfer large GuideLLM exports in verified chunks over ``oc exec``."""
     original_oc = benchmark_module.oc
-    chunk_size = 1024 * 1024
+    chunk_size = 512 * 1024
     compress_code = (
         "import gzip, hashlib, os, shutil, sys\n"
         "source, destination = sys.argv[1:3]\n"
@@ -281,29 +282,50 @@ def install_chunked_guidellm_result_transfer(benchmark_module):
         partial.unlink(missing_ok=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
-        failed_result = None
         try:
             with partial.open('wb') as output_file:
                 for offset in range(0, compressed_size, chunk_size):
                     length = min(chunk_size, compressed_size - offset)
-                    result = remote(
-                        'python3', '-c', read_chunk_code,
-                        remote_archive, str(offset), str(length),
-                    )
-                    if result.returncode != 0:
-                        failed_result = result
-                        break
-                    try:
-                        block = base64.b64decode(result.stdout, validate=True)
-                    except Exception as error:
-                        raise RuntimeError('Could not decode a compressed GuideLLM result chunk') from error
-                    if len(block) != length:
-                        raise RuntimeError('A compressed GuideLLM result chunk was truncated')
+                    block = None
+                    last_error = 'no response'
+                    for attempt in range(4):
+                        try:
+                            result = remote(
+                                'python3', '-c', read_chunk_code,
+                                remote_archive, str(offset), str(length),
+                            )
+                        except subprocess.TimeoutExpired:
+                            last_error = 'oc exec timed out'
+                        else:
+                            if result.returncode != 0:
+                                detail = ' '.join(str(result.stderr or '').split())
+                                detail = re.sub(r'(?i)\bBearer\s+\S+', 'Bearer [redacted]', detail)
+                                detail = re.sub(
+                                    r'(?i)\b(password|token|secret)(\s*[=:]\s*)\S+',
+                                    r'\1\2[redacted]', detail,
+                                )
+                                last_error = f'oc exec exited {result.returncode}'
+                                if detail:
+                                    last_error += f': {detail[:240]}'
+                            else:
+                                try:
+                                    candidate = base64.b64decode(result.stdout, validate=True)
+                                except Exception as error:
+                                    last_error = f'invalid base64 response ({type(error).__name__})'
+                                else:
+                                    if len(candidate) == length:
+                                        block = candidate
+                                        break
+                                    last_error = f'received {len(candidate)} decoded bytes; expected {length}'
+                        if attempt < 3:
+                            time.sleep(1 << attempt)
+                    if block is None:
+                        raise RuntimeError(
+                            f'Could not retrieve compressed GuideLLM result chunk at offset {offset} '
+                            f'after 4 attempts: {last_error}'
+                        )
                     output_file.write(block)
                     digest.update(block)
-            if failed_result is not None:
-                partial.unlink(missing_ok=True)
-                return failed_result
             if partial.stat().st_size != compressed_size or digest.hexdigest() != remote_digest:
                 raise RuntimeError('Compressed GuideLLM result size or SHA-256 did not match')
             partial.replace(target)
