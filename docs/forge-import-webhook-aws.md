@@ -181,7 +181,15 @@ reviewer and allows deployment only from `main`. After approval it:
    settings in `infra/forge-import-webhook/template.yaml`.
 2. Deploys `forge-import-webhook-artifacts` with the CloudFormation execution
    role and reads its `ArtifactBucketName` and `ApiId` outputs. An empty
-   `Metadata.ForgeImportDeployment.ApiId` makes this a successful bootstrap-only run.
+   `Metadata.ForgeImportDeployment.ApiId` makes this a successful bootstrap-only
+   run. The deploy disables rollback and a nonzero deploy exits the run
+   without an in-run retry. A still-failed stack after a successful deploy is
+   the permissions-only case — an unchanged template makes the changeset empty
+   and `--no-fail-on-empty-changeset` exits 0 — so the step retries once with
+   a rollback-disabled `update-stack --use-previous-template` under the same
+   approved execution role, then requires `CREATE_COMPLETE` or
+   `UPDATE_COMPLETE` before any output is resolved. A failed or no-op retry
+   exits nonzero.
 3. For a nonempty reviewed API ID, requires it to match the stack output and
    compares every API Gateway statement in the live `service-stack-resources`
    inline policy with the bound policy in the reviewed identity template. A
@@ -252,7 +260,14 @@ limitation:
   the [CloudFormation API provider schema][provider-schema] declares
   `tagOnCreate: true`, and the [V2 IAM reference][gateway-iam] supports request
   tags on `POST /apis` without a separate tagging grant for `CreateApi`.
-  Regional reads cover CloudFormation readback before the API ID is known.
+  Pre-binding reads cover CloudFormation readback before the API ID is
+  known. The root API read keeps its pre-binding wildcard but requires the
+  `aws:ResourceTag/forge-import-managed=true` condition, which the V2
+  GetApi authorization supports, so only the managed bootstrap API is
+  readable. The encoded tag-endpoint read is a separate temporary read-only
+  exception with the region condition only, pending provider proof for a
+  narrower tag condition; it grants no mutation and expires when the exact
+  API ID is bound.
   After binding, collection creation is removed; API updates, routes,
   integrations, stage, deployments, and tag endpoint operations are scoped
   to the exact `ApiId`. Tags do not need to inherit from the HTTP API.
@@ -389,6 +404,14 @@ command that is logged.
      --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue" --output text
    ```
 
+   If the bootstrap fails, apply the missing IAM permission through the
+   separately approved identity process first, then recover with a future
+   approved run: re-run the failed main-push workflow only while that
+   revision is still the current `main` HEAD (the environment gate is
+   main-only); once `main` has moved on, merge a fix touching a watched path
+   so the workflow runs on the new HEAD. Never dispatch the workflow, deploy
+   the stack locally, or delete or reset the stack to recover.
+
 3. **Bind the identity.** Obtain separate IAM approval for that exact `ApiId`.
    Render the same identity source with `ForgeApiId` set to the output and
    replace `service-stack-resources` on `forge-import-identity-cfn-execution`
@@ -490,27 +513,45 @@ and click the fresh check. The command never approves or renews an old run.
 2. Update the App permissions, event subscription, webhook URL, and secret;
    approve the installation change.
 3. Set the environment dispatch secret and `FORGE_IMPORT_ADMISSION_URL`.
-4. Enable readiness only after the service and admission URL are configured.
-   Changing `FORGE_IMPORT_BUTTON_ENABLED` alone deploys nothing: the
-   deployment workflow has no `workflow_dispatch` and runs only on a `main`
-   push to the watched paths above. The approved enablement is a reviewed
-   change to the stack's `ImportButtonEnabled` default in
-   `infra/forge-import-webhook/template.yaml` (a watched path) from `false`
-   to `true`, merged to `main` like any other change; that merge is the
-   deployment trigger, and the approved main-only deployment applies the
-   enabled value for accepting clicks and publishing successor checks. Every
-   deployment passes `ImportButtonEnabled` explicitly: the variable when it
-   is set and valid, otherwise the reviewed template default read from the
-   watched template itself — CloudFormation keeps the previous stack
-   parameter when one is omitted on an existing stack, so an explicit value
-   is what makes a reviewed default change apply. Setting
-   `FORGE_IMPORT_BUTTON_ENABLED` is an explicit override of that default, and
-   the publisher reads the variable directly to decide whether to show the
-   button: set it to `true` only after the enabled deployment has completed,
-   so the button cannot appear while the worker still rejects clicks, and
-   keep it consistent with the reviewed template value. To test a click,
-   trigger `forge-import-check.yml` on an approved open PR, or wait for a
-   normal PR event.
+4. Enable readiness only after the service and admission URL are configured,
+   and keep the two readers of the setting distinct. Changing
+   `FORGE_IMPORT_BUTTON_ENABLED` alone deploys nothing: the deployment
+   workflow has no `workflow_dispatch` and runs only on a `main` push to the
+   watched paths above. Before merging any readiness change, the deployment
+   job's value is already visible: every deployment passes
+   `ImportButtonEnabled` explicitly — the `FORGE_IMPORT_BUTTON_ENABLED`
+   GitHub configuration variable visible to `forge-import-webhook-production`
+   when it is set and valid (`true` or `false`), otherwise the reviewed `ImportButtonEnabled`
+   default read from the watched template itself. An invalid value fails the
+   deployment, and CloudFormation keeps the previous stack parameter when one
+   is omitted on an existing stack, so the explicit value is what makes a
+   reviewed default change apply. A `false` override wins over the reviewed
+   default: a stale `false` variable keeps deployments disabled even after
+   the default turns `true`. Clear it before merging — remove
+   `FORGE_IMPORT_BUTTON_ENABLED` from the deployment environment and clear any
+   repository or organization value inherited by that job. Removing only the
+   environment override can expose a repository-level `false`. Confirm the
+   effective value is unset so deployment uses the reviewed default. Do not set the
+   variable to `true` before then: the publisher reads the same variable
+   and would show the button while the worker still rejects clicks. Then,
+   in order:
+   1. Merge the reviewed enablement — the stack's `ImportButtonEnabled`
+      default in `infra/forge-import-webhook/template.yaml` (a watched path)
+      from `false` to `true` — to `main` like any other change; that merge is
+      the deployment trigger, and the approved main-only deployment applies
+      the enabled value for accepting clicks and publishing successor
+      checks.
+   2. Verify the applied stack parameter is `true` before turning the button
+      on — for example, `aws cloudformation describe-stacks` for
+      `forge-import-webhook` filtered to the `ImportButtonEnabled` parameter.
+      Until then the worker's disabled gate still rejects clicks.
+   3. Set the repository variable `FORGE_IMPORT_BUTTON_ENABLED=true`. The publisher workflow
+      `forge-import-check.yml` reads the variable directly and publishes the
+      action only when it is exactly `true`; setting it earlier would show a
+      button while the worker still rejects clicks. Keep it consistent with
+      the reviewed template value.
+   To test a click, trigger `forge-import-check.yml` on an approved open PR,
+   or wait for a normal PR event.
 5. Run the live verification below on the explicitly selected test PR.
 
 ## Live verification gates
@@ -552,6 +593,10 @@ credentials or resources.
      maintainer recovery comments, which arrive through that subscription;
      deactivating the webhook entirely would strand them until it is
      re-enabled, so only remove the subscription that carries new clicks.
+     Keep the `issue_comment` subscription and the webhook credentials in
+     place until step 3 has released every execution record — not merely
+     until the queue looks empty — because a closed-but-unreleased owner is
+     settled only through a recovery comment.
 2. Stop queued dispatches. A click accepted before step 1 can still sit in
    the import queue or be retrying, and the worker dispatches queued records
    when it processes them, even when no workflow is currently active. If
@@ -565,18 +610,23 @@ credentials or resources.
    redeploy lands are in-flight work for step 3.
 3. Drain and settle in-flight work. Wait for active and approval-waiting
    `benchmark-import-pr.yml` runs to finish or be cancelled, and for bounded
-   watch handoffs to settle. A zero queue depth alone does not prove no PR
-   remains owned: the owner is the execution record in the DynamoDB
-   idempotency table, which outlives queue consumption. Confirm all three
-   with read-only queries: the import queue depth is zero with no in-flight
+   watch handoffs to settle. Do not treat a zero queue depth as a settled
+   shutdown: the owner is the execution record in the DynamoDB idempotency
+   table, which outlives queue consumption. Confirm all three with
+   read-only queries: the import queue depth is zero with no in-flight
    queued retries, consistent reads of the execution records show no PR row
-   still in `claiming`, `sending`, `dispatched`, or `uncertain`, and every
-   dispatched workflow run is terminal. A run that cannot be settled is
-   closed with the maintainer recovery comment while the webhook is still
-   active from step 1. Draining active workflows alone is not enough, and
-   neither a visibility-timeout wait nor a queue purge unlocks an owned PR.
+   still in `claiming`, `sending`, `dispatched`, `uncertain`, or `closed`,
+   and every dispatched workflow run is terminal. A row still in `closed`
+   is an unsettled owner: a closed execution that published no successor
+   keeps the PR owned until a maintainer recovery comment releases it, so
+   shutdown is not complete while any such row exists. A run that cannot be
+   settled is closed with the maintainer recovery comment while the webhook
+   is still active from step 1. Draining active workflows alone is not
+   enough, and neither a visibility-timeout wait nor a queue purge unlocks
+   an owned PR.
 4. Remove the workflow credentials last. Only after steps 2 and 3 are
-   complete, remove `FORGE_IMPORT_DISPATCH_SECRET` and
+   complete — every execution record `released`, including rows that were
+   `closed` without a successor — remove `FORGE_IMPORT_DISPATCH_SECRET` and
    `FORGE_IMPORT_ADMISSION_URL` from `forge-evidence` and revert the App
    permission, event, and webhook changes. Keep these credentials in place
    until then: an in-flight run needs them to verify its attestation and to
@@ -609,6 +659,13 @@ credentials or resources.
   `cloudformation:GetTemplateSummary` remain account-scoped where AWS provides
   no resource type; the event-source mapping is narrowed by a function ARN
   condition.
+- The bootstrap tag-endpoint read is a known, bounded exception, not a
+  resolved finding: the encoded API tag ARN wildcard and region condition
+  remain in place because provider evidence for a narrower supported tag
+  condition is not yet established. The split root read is tag-conditioned
+  and the tag grant stays read-only and expires at exact-ID binding; keep
+  this investigation open until provider or live evidence justifies
+  removing the exception.
 - The Lambda boundary covers the `forge-import-webhook-` secret prefix because
   the pre-created App credentials secret ARN is not known at identity bootstrap
   time. Name that secret with the prefix.

@@ -274,13 +274,32 @@ Resources:
               - !If
                 - HasForgeApiId
                 - !Ref 'AWS::NoValue'
-                - Sid: ApiGatewayBootstrapRead
+                - Sid: ApiGatewayBootstrapRootRead
                   Effect: Allow
                   Action: apigateway:GET
-                  # CloudFormation may read back its new API before the ID is bound.
-                  Resource:
-                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
-                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F*'
+                  # CloudFormation may read back its new API before the ID is
+                  # bound. The ID is unknown in this phase, so the resource
+                  # keeps its pre-binding wildcard, but the managed tag
+                  # condition (supported by the V2 GetApi authorization)
+                  # limits reads to the bootstrap API, which is created with
+                  # forge-import-managed=true.
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                      'aws:ResourceTag/forge-import-managed': 'true'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapTagRead
+                  Effect: Allow
+                  Action: apigateway:GET
+                  # Temporary read-only bootstrap exception: the encoded API
+                  # tag read keeps its wildcard and the region condition
+                  # only, pending provider proof for a narrower tag-endpoint
+                  # condition. It grants no mutation and expires when the
+                  # exact API ID is bound.
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F*'
                   Condition:
                     StringEquals:
                       aws:RequestedRegion: !Ref 'AWS::Region'

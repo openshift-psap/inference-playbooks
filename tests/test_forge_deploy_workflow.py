@@ -95,6 +95,39 @@ aws() {
 }
 '''
 
+# Simulates the bootstrap stack lifecycle: deploy, status reads (counted via
+# COUNT_FILE because the step captures each call in a command substitution),
+# the previous-template retry, and the completion waiter.
+STUB_BOOTSTRAP = '''#!/usr/bin/env bash
+aws() {
+  printf '%s\\n' "$*" >&2
+  case "$1 $2" in
+    "cloudformation deploy")
+      return "${DEPLOY_RC:-0}"
+      ;;
+    "cloudformation describe-stacks")
+      count=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
+      echo "$count" > "$COUNT_FILE"
+      if [ "$count" -eq 1 ]; then
+        printf '%s\\n' "${FIRST_STATUS:-CREATE_COMPLETE}"
+      else
+        printf '%s\\n' "${FINAL_STATUS:-CREATE_COMPLETE}"
+      fi
+      ;;
+    "cloudformation update-stack")
+      return "${RETRY_RC:-0}"
+      ;;
+    "cloudformation wait")
+      return "${WAIT_RC:-0}"
+      ;;
+    *)
+      echo "::error::unexpected aws call: $*" >&2
+      return 1
+      ;;
+  esac
+}
+'''
+
 DEPLOY_ENV = {
     'GITHUB_REPOSITORY': 'openshift-psap/inference-playbooks',
     'APP_CLIENT_ID': 'Iv1.example0000',
@@ -292,7 +325,9 @@ def test_workflow_deploys_both_stacks_only_through_the_role():
     deploy_steps = document['jobs']['deploy']['steps']
     scripts = '\n'.join(step.get('run', '') for step in deploy_steps)
     assert scripts.count('aws cloudformation deploy') == 2
-    assert scripts.count('--role-arn "$CFN_ROLE_ARN"') == 2
+    # Two deploys plus the bootstrap's previous-template retry: every stack
+    # write passes the same approved CloudFormation execution role.
+    assert scripts.count('--role-arn "$CFN_ROLE_ARN"') == 3
     assert 'bootstrap-template.yaml' in scripts
     assert 'template.yaml' in scripts
     assert '--capabilities CAPABILITY_NAMED_IAM' in scripts
@@ -326,6 +361,89 @@ def test_bootstrap_precedes_and_gates_every_service_step():
         assert step['if'] == gate
     assert by_name['Deploy or update the service stack']['env']['FORGE_API_ID'] == (
         '${{ steps.bootstrap.outputs.api_id }}')
+
+
+def test_bootstrap_step_retries_only_a_stalled_failed_stack(tmp_path):
+    # The permissions-only recovery (review finding 4889104625): a failed
+    # deploy exits without an in-run retry; only a deploy that exits 0 on an
+    # empty changeset while the stack is still failed gets one rollback-
+    # disabled previous-template update, and the final status gates the run.
+    name = 'Deploy the artifact bucket and retained HTTP API'
+    script = next(step['run'] for step in workflow()['jobs']['deploy']['steps']
+                  if step.get('name') == name)
+    assert 'delete-stack' not in script
+    assert 'use-previous-template' in script
+    assert '--disable-rollback' in script
+    # The deploy role keeps no destructive stack permission for the retry.
+    assert 'cloudformation:DeleteStack' not in IDENTITY.read_text()
+
+    counter = tmp_path / 'describe-count'
+
+    def run(**overrides):
+        return run_deploy_step(name, cwd=ROOT, harness=STUB_BOOTSTRAP,
+                               env={'COUNT_FILE': str(counter),
+                                    'AWS_REGION': DEPLOY_ENV['AWS_REGION'],
+                                    'CFN_ROLE_ARN': DEPLOY_ENV['CFN_ROLE_ARN'],
+                                    **overrides})
+
+    def calls(result):
+        return [line for line in result.stderr.splitlines()
+                if line.startswith('cloudformation')]
+
+    # A fresh or unchanged successful stack completes without a retry, and
+    # every call stays on the bootstrap stack: no API or service exec.
+    for status in ('CREATE_COMPLETE', 'UPDATE_COMPLETE'):
+        counter.unlink(missing_ok=True)
+        result = run(FIRST_STATUS=status)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not [line for line in calls(result) if 'update-stack' in line]
+        for line in calls(result):
+            assert '--stack-name forge-import-webhook-artifacts' in line
+        deploy = next(line for line in calls(result) if 'deploy' in line)
+        assert '--disable-rollback' in deploy
+        assert '--no-fail-on-empty-changeset' in deploy
+
+    # The stalled case: the deploy exits 0 on the empty changeset while the
+    # stack is still failed; one previous-template retry runs and the final
+    # status decides.
+    counter.unlink(missing_ok=True)
+    result = run(FIRST_STATUS='CREATE_FAILED', FINAL_STATUS='UPDATE_COMPLETE')
+    assert result.returncode == 0, result.stdout + result.stderr
+    retried = [line for line in calls(result) if 'update-stack' in line]
+    assert len(retried) == 1
+    assert '--use-previous-template' in retried[0]
+    assert '--disable-rollback' in retried[0]
+    assert any('wait stack-update-complete' in line for line in calls(result))
+    for line in calls(result):
+        assert '--stack-name forge-import-webhook-artifacts' in line
+
+    # A failing retry propagates instead of looping or waiting.
+    counter.unlink(missing_ok=True)
+    result = run(FIRST_STATUS='CREATE_FAILED', RETRY_RC='1')
+    assert result.returncode == 1
+    assert not [line for line in calls(result) if 'wait' in line]
+
+    # A retry that leaves the stack failed fails closed.
+    counter.unlink(missing_ok=True)
+    result = run(FIRST_STATUS='CREATE_FAILED', FINAL_STATUS='CREATE_FAILED')
+    assert result.returncode == 1
+    assert '::error::the bootstrap stack did not complete: CREATE_FAILED' in (
+        result.stdout)
+
+    # An unsupported status never retries and fails closed.
+    counter.unlink(missing_ok=True)
+    result = run(FIRST_STATUS='ROLLBACK_COMPLETE')
+    assert result.returncode == 1
+    assert '::error::the bootstrap stack did not complete: ROLLBACK_COMPLETE' in (
+        result.stdout)
+    assert not [line for line in calls(result) if 'update-stack' in line]
+
+    # A real deploy failure exits immediately: no status read, no retry.
+    counter.unlink(missing_ok=True)
+    result = run(DEPLOY_RC='1')
+    assert result.returncode == 1
+    assert len(calls(result)) == 1
+    assert 'deploy' in calls(result)[0]
 
 
 @pytest.mark.parametrize(('reviewed', 'live', 'grant', 'ready'), [
@@ -695,7 +813,8 @@ def test_bootstrap_can_create_only_a_named_tagged_api():
         assert re.fullmatch(parameter['AllowedPattern'], value) is None
 
     policy = api_statements(identity, bound_api=False)
-    assert set(policy) == {'ApiGatewayBootstrapCreate', 'ApiGatewayBootstrapRead'}
+    assert set(policy) == {'ApiGatewayBootstrapCreate', 'ApiGatewayBootstrapRootRead',
+                           'ApiGatewayBootstrapTagRead'}
     create = policy['ApiGatewayBootstrapCreate']
     assert actions(create) == {'apigateway:POST'}
     assert create['Resource'] == API_ARN.rstrip('/')
@@ -704,13 +823,35 @@ def test_bootstrap_can_create_only_a_named_tagged_api():
         'apigateway:Request/ApiName': '${ServiceStackName}-webhook',
         'aws:RequestTag/forge-import-managed': 'true',
     }
-    assert actions(policy['ApiGatewayBootstrapRead']) == {'apigateway:GET'}
+    # The pre-binding API ID is unknown, so the root read keeps its
+    # wildcard, but the managed tag condition — supported by the V2 GetApi
+    # authorization — limits reads to the bootstrap API created with that
+    # tag. No unsupported request condition is added to the read.
+    root_read = policy['ApiGatewayBootstrapRootRead']
+    assert actions(root_read) == {'apigateway:GET'}
+    assert root_read['Resource'] == API_ARN + '*'
+    assert root_read['Condition']['StringEquals'] == {
+        'aws:RequestedRegion': 'AWS::Region',
+        'aws:ResourceTag/forge-import-managed': 'true',
+    }
+    # Separate temporary read-only exception: the encoded tag endpoint keeps
+    # its wildcard and the region condition only, pending provider proof for
+    # a narrower tag condition. It grants no mutation.
+    tag_read = policy['ApiGatewayBootstrapTagRead']
+    assert actions(tag_read) == {'apigateway:GET'}
+    assert tag_read['Resource'] == TAG_ARN + '*'
+    assert tag_read['Condition']['StringEquals'] == {
+        'aws:RequestedRegion': 'AWS::Region'}
 
 
 def test_bound_identity_has_only_exact_api_stage_and_tag_targets():
     policy = api_statements(load_yaml(IDENTITY), bound_api=True)
     assert set(policy) == {'ApiGatewayApiLifecycle', 'ApiGatewayNestedLifecycle',
                           'ApiGatewayTagEndpoints'}
+    # The pre-binding reads, including the temporary tag exception, expire
+    # when the exact API ID is bound.
+    assert 'ApiGatewayBootstrapRootRead' not in policy
+    assert 'ApiGatewayBootstrapTagRead' not in policy
     base = API_ARN + '${ForgeApiId}'
     tag = TAG_ARN + '${ForgeApiId}'
     assert policy['ApiGatewayApiLifecycle']['Resource'] == base
@@ -948,8 +1089,39 @@ def test_service_stack_always_passes_the_reviewed_readiness_explicitly():
                     if 'PyYAML==6.0.2' in step.get('run', '')]
     assert len(parser_steps) == 1
     parameter = load_yaml(SERVICE)['Parameters']['ImportButtonEnabled']
-    assert parameter['Default'] == 'false'
+    # The enablement merge flips the reviewed default to 'true', so the
+    # invariant is membership in the two reviewed strings — equality with
+    # the current value would block that approved change.
+    assert parameter['Default'] in {'true', 'false'}
     assert parameter['AllowedValues'] == ['false', 'true']
+
+
+def test_settings_accept_either_reviewed_default_on_the_real_template(tmp_path):
+    # The enablement merge flips ImportButtonEnabled.Default from 'false'
+    # to 'true' in the watched template. Prove the settings step treats
+    # both reviewed strings as valid on the real template content — only
+    # the default line is substituted, in memory; the file on disk stays
+    # untouched — so the approved enablement cannot be blocked by a test
+    # or step that only accepts the current value.
+    name = 'Read the reviewed deployment settings'
+    real = SERVICE.read_text()
+    default_pattern = r"(  ImportButtonEnabled:\n    Type: String\n    Default: )'(?:false|true)'"
+    assert len(re.findall(default_pattern, real)) == 1
+    reviewed_api = load_yaml(SERVICE)['Metadata']['ForgeImportDeployment']['ApiId']
+
+    template_dir = tmp_path / 'infra' / 'forge-import-webhook'
+    template_dir.mkdir(parents=True)
+    output_file = tmp_path / 'settings'
+    for expected in ('false', 'true'):
+        content = re.sub(default_pattern, lambda match: match[1] + repr(expected), real)
+        (template_dir / 'template.yaml').write_text(content)
+        output_file.write_text('')
+        result = run_deploy_step(name, cwd=tmp_path, harness=STUB_AWS,
+                                 env={'GITHUB_OUTPUT': str(output_file)})
+        assert result.returncode == 0, result.stdout + result.stderr
+        values = dict(line.split('=', 1)
+                      for line in output_file.read_text().splitlines())
+        assert values == {'api_id': reviewed_api, 'button': expected}
 
 
 def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):

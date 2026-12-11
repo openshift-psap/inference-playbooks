@@ -148,12 +148,48 @@ jobs:
           CFN_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_CFN_ROLE_ARN }}
         run: |
           set -euo pipefail
+          # A real failure exits here and is never retried inside this run;
+          # only a future approved workflow run may retry it. The rollback-
+          # disabled update below recovers the one self-healing case: the
+          # template is unchanged, so the deploy's changeset is empty and
+          # --no-fail-on-empty-changeset exits 0 while the stack is still
+          # failed from a predecessor whose permission gap a separately
+          # approved IAM update has since fixed. A failed or no-op retry
+          # exits nonzero and fails the run.
           aws cloudformation deploy \
             --region "$AWS_REGION" \
             --stack-name forge-import-webhook-artifacts \
             --template-file infra/forge-import-webhook/bootstrap-template.yaml \
             --role-arn "$CFN_ROLE_ARN" \
+            --disable-rollback \
             --no-fail-on-empty-changeset
+          stack_status=$(aws cloudformation describe-stacks \
+            --region "$AWS_REGION" \
+            --stack-name forge-import-webhook-artifacts \
+            --query "Stacks[0].StackStatus" --output text)
+          if [ "$stack_status" = "CREATE_FAILED" ] || [ "$stack_status" = "UPDATE_FAILED" ]; then
+            aws cloudformation update-stack \
+              --region "$AWS_REGION" \
+              --stack-name forge-import-webhook-artifacts \
+              --use-previous-template \
+              --disable-rollback \
+              --role-arn "$CFN_ROLE_ARN"
+            aws cloudformation wait stack-update-complete \
+              --region "$AWS_REGION" \
+              --stack-name forge-import-webhook-artifacts
+            stack_status=$(aws cloudformation describe-stacks \
+              --region "$AWS_REGION" \
+              --stack-name forge-import-webhook-artifacts \
+              --query "Stacks[0].StackStatus" --output text)
+          fi
+          # Fail closed before the next step resolves any output.
+          case "$stack_status" in
+            CREATE_COMPLETE|UPDATE_COMPLETE) ;;
+            *)
+              echo "::error::the bootstrap stack did not complete: $stack_status"
+              exit 1
+              ;;
+          esac
       - name: Resolve bootstrap outputs and verify the API binding
         id: bootstrap
         env:
