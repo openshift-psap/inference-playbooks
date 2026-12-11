@@ -152,12 +152,11 @@ def _dispatch(message, runtime, check):
         _handoff(runtime, message, key, current)
         return 'resumed pending watch for the original delivery'
     sender = _require_maintainer(check, repository, payload)
-    if current and current['status'] != 'released':
-        if same_check:
-            if current['status'] == 'closed':
-                return _finish_closed(runtime, check, key, current)
-            if current.get('watch_pending'):
-                _handoff(runtime, message, key, current)
+    if same_check and current['status'] != 'released':
+        if current['status'] == 'closed':
+            return _finish_closed(runtime, check, key, current)
+        if current.get('watch_pending'):
+            _handoff(runtime, message, key, current)
         return 'another click already owns this PR'
     if not runtime.settings.action_enabled:
         return 'the import button is disabled in the webhook deployment'
@@ -172,16 +171,21 @@ def _dispatch(message, runtime, check):
     if (live.get('status') != 'completed' or live.get('conclusion') != 'action_required'
             or pinned['attempt'] is not None):
         return 'the check is not an enabled fresh action'
-    generation = (current or {}).get('attempt_id')
-    checks = [candidate for candidate in published_checks(repository, identity['head_sha'])
-              if (parse_external_id(candidate.get('external_id')) or {}).get('generation')
-              in {None, generation}]
+    checks = published_checks(repository, identity['head_sha'])
     newest = latest_action_check(checks, identity['external_id'])
     if newest is None or newest['id'] != live['id']:
         return 'the check is not the latest published action'
     received_at = message.get('received_at')
     if not envelope.positive_id(received_at):
         raise ValueError('click has no trusted reception timestamp')
+    if current and current['status'] != 'released':
+        if current['status'] == 'closed':
+            return _finish_closed(runtime, check, key, current)
+        # The last scheduled watch can precede a normal report. A fresh,
+        # authorized click may finish that settlement, but never dispatches
+        # in the same delivery. Unreported runs still require recovery.
+        return (_finish_reported(runtime, check, key, current)
+                or 'another click already owns this PR')
     dispatch_secret = runtime.dispatch_secret()
     owner = {'attempt_id': secrets.token_hex(8), 'status': 'claiming',
              'check_id': live['id'], 'selection': identity['external_id']}
@@ -260,12 +264,9 @@ def _watch(message, runtime, check):
         return 'superseded watch'
     if owner['status'] == 'closed':
         return _finish_closed(runtime, check, key, owner)
-    runs = _dispatch_runs(check, runtime, repository, number, owner)
-    if runs and _all_terminal(runs):
-        live, pinned = _owned_check(check, repository, owner)
-        if (pinned['attempt'] == owner['attempt_id'] and live.get('status') == 'completed'
-                and live.get('conclusion') not in {None, 'action_required'}):
-            return _close(runtime, check, key, owner)
+    settled = _finish_reported(runtime, check, key, owner)
+    if settled:
+        return settled
     iteration = message['iteration']
     if iteration < runtime.settings.max_dispatch_attempts:
         current = runtime.store.execution_state(key)
@@ -273,6 +274,20 @@ def _watch(message, runtime, check):
                 and current['status'] in {'sending', 'dispatched', 'uncertain'}):
             _schedule(runtime, message, current, iteration + 1)
     return 'execution remains owned'
+
+
+def _finish_reported(runtime, check, key, owner):
+    if owner['status'] not in {'sending', 'dispatched', 'uncertain'}:
+        return None
+    selection = parse_external_id(owner['selection'])
+    repository, number = selection['repository'], selection['number']
+    runs = _dispatch_runs(check, runtime, repository, number, owner)
+    if runs and _all_terminal(runs):
+        live, pinned = _owned_check(check, repository, owner)
+        if (pinned['attempt'] == owner['attempt_id'] and live.get('status') == 'completed'
+                and live.get('conclusion') not in {None, 'action_required'}):
+            return _close(runtime, check, key, owner)
+    return None
 
 
 def _recover(payload, runtime, check):
@@ -316,8 +331,11 @@ def _finish_closed(runtime, check, key, owner):
     # PATCH with a lost response) can only affect the original check.
     published = check.publish_check(repository, number, action_enabled=runtime.settings.action_enabled,
                                     predecessor=(owner['check_id'], owner['attempt_id']))
+    next_check_id = published.get('check_run_id')
+    if next_check_id is None:
+        return 'no successor can be published yet; execution remains closed'
     if not runtime.store.advance_execution(key, owner, 'released', released_at=int(runtime.clock()),
-                                           next_check_id=published.get('check_run_id', owner['check_id'])):
+                                            next_check_id=next_check_id):
         return 'replacement already settled'
     return 'execution released; original check left intact'
 

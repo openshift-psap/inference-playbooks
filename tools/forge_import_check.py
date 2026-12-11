@@ -303,6 +303,10 @@ def same_publication(check, payload):
     become stale. Disabled checks supply the exact comment ID for manual
     dispatch, so their report link must still match. The conclusion captures
     readiness because GitHub reads do not include the actions field.
+
+    A successor's ready suffix distinguishes retries of its creation. An
+    ordinary refresh and a click both select by check ID, regardless of that
+    suffix: a delayed POST can legitimately receive the newest ID.
     """
     current = parse_external_id(check.get('external_id'))
     desired = parse_external_id(payload['external_id'])
@@ -328,8 +332,9 @@ def latest_action_check(checks, selection_external_id):
 
     Immutable publication can leave older action-bearing checks behind when the
     selection changes and later moves back, or when a run reports. Only the
-    newest non-superseded check for the current selection is authoritative; a
-    click on an older one must not dispatch a second workflow.
+    newest check for the current selection can carry an action, regardless of
+    which attempt prompted its creation. The durable worker additionally
+    enforces the PR's check-ID and reception-time fences.
     """
     current = latest_selection_check(checks, selection_external_id)
     if (current and current.get('status') == 'completed'

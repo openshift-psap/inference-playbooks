@@ -148,8 +148,12 @@ Check identity is
 for already-imported evidence, and `none` when nothing is actionable. A claim
 adds `:<attempt-id>` to the clicked check. A successor adds
 `:ready-<previous-attempt-id>` to its own check, so a retried publication can
-find a creation whose response was lost. The workflow reports only on the
-original clicked check. The successor links to that check.
+find a creation whose response was lost. This suffix identifies the creation,
+not the authority to dispatch. Regular refresh and click validation both pick
+the greatest check ID for the pinned selection, even if a delayed successor
+POST from an earlier settlement created it. The durable ownership and release
+fences still apply. The workflow reports only on the original clicked check,
+which the successor links to.
 
 Selection uses `forge_report_selection.selected_run`: only
 `psap-forge-bot[bot]` reports count, only an explicit success counts, the latest
@@ -164,9 +168,8 @@ selected comment creates a fresh check without changing the execution pin.
 ## Execution ownership and recovery
 
 - The worker revalidates the open PR, current head and selected run, sender
-  permission, and the newest App-owned action. Stale clicks never change the
-  selection or refresh the check. The normal readiness-gated publisher handles
-  PR and Forge report changes.
+  permission, and the newest App-owned action before starting an import. The
+  normal readiness-gated publisher handles PR and Forge report changes.
 - One conditional DynamoDB write consumes the clicked check and reserves the
   entire PR, across check IDs and head changes. A separate conditional write
   authorizes the dispatch POST. No delivery retry repeats that POST for the same
@@ -176,14 +179,21 @@ selected comment creates a fresh check without changing the execution pin.
   it uses the admitted ID, if any, or follows all pages of a listing scoped to
   this workflow and matches the exact attempt title, event, branch and workflow.
   Incomplete reads fail closed. A bounded watch observes terminal reported
-  runs; a lost queue handoff retries only the watch.
+  runs; a lost queue handoff retries only the watch. If a run finishes after the
+  last watch, refresh the check with the **Forge evidence check** workflow. An
+  authorized click on the current action can then settle the old owner once
+  GitHub confirms both its terminal run and the outcome on its original check.
+  This click only settles the old owner; click the new action to import again.
 - Once an attempt is closed, the worker creates or finds a fresh check before
   releasing the PR. It records the successor's ID and release time so older
   checks and clicks already queued before release cannot start an import.
   Publication always uses the current head and latest trusted report. A new
   maintainer click deliberately reimports; identical evidence still makes no
   commit. The original check is never rewritten by recovery or the publisher,
-  including when the workflow report PATCH was accepted but its step failed.
+  including when the workflow report PATCH was accepted but its step failed. If
+  the PR closes before replacement publication, admission remains closed and
+  the owner is retained. After reopening, a fresh recovery comment for the
+  original check can finish publication and release it.
 
 ### Recover an abandoned action
 
@@ -298,8 +308,9 @@ protected `forge-evidence` environment, which also needs the deployed
   deleted before settlement remains locked if the API cannot confirm its
   terminal state. The manual import workflow is available in that case.
 - GitHub does not offer idempotency keys for creating checks. A lost creation
-  response followed by a stale listing can leave duplicate successor checks;
-  only the current action can claim the PR and the claim is atomic.
+  response followed by a stale listing, or overlapping settlements, can leave
+  duplicate successor checks. Only the current action can claim the PR and the
+  claim is atomic.
 - The action is optional and not a required status check. Adding it to branch
   protection would make a neutral evidence state block merges unrelated to
   evidence, which this design intentionally avoids.
@@ -319,7 +330,9 @@ permission checks, stale head and stale selection races, duplicate reports and
 deliveries, conditional DynamoDB claims and expression contracts, attempt-owner
 fencing, durable watch-handoff retry without a second dispatch, active run
 retention, signed recovery, terminal-state and expired-admission recovery,
-recovery racing a stale outcome read, partial SQS batch failures,
+late reports after the final watch, successor creation racing a later
+settlement, closed-PR recovery and reopening, recovery racing a stale
+outcome read, partial SQS batch failures,
 App JWT/token minting, attestation binding and expiry, outcome reporting,
 workflow trust contracts, and the template's no-VPC, no-provisioned-concurrency,
 retention, and least-privilege constraints.

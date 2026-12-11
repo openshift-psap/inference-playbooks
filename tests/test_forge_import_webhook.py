@@ -309,6 +309,7 @@ class ImportService:
         self.check = check
         self.now = 1_700_000_000
         self.head = HEAD
+        self.open = True
         self.checks = {}
         self.action_ids = {}
         self.click_messages = {}
@@ -346,6 +347,8 @@ class ImportService:
         return self.store.execution_state(self.key)
 
     def discover(self, repository, number):
+        if not self.open:
+            return {'repository': repository, 'number': number, 'head_sha': None, 'state': 'closed'}
         return {**identity(head=self.head), 'state': 'imported' if self.imported else 'available',
                 'comment_id': 123, 'report_url': 'https://github.com/report'}
 
@@ -612,6 +615,13 @@ def test_known_active_or_approval_waiting_run_never_expires_the_pr_owner(service
     assert service.owner['status'] == 'dispatched'
     assert len(service.checks) == 1
     assert service.admit() == 409
+    # Even a report that has already landed cannot prove the run is terminal.
+    service.checks[CHECK_ID].update(status='completed', conclusion='success')
+    refreshed = service.publish()
+    service.click('click-while-run-is-owned', refreshed)
+    assert service.owner['status'] == 'dispatched'
+    assert service.owner['check_id'] == CHECK_ID
+    assert len(service.posts) == 1
 
 
 def test_late_approval_expires_without_reauthorization_or_dispatch(service):
@@ -628,6 +638,58 @@ def test_late_approval_expires_without_reauthorization_or_dispatch(service):
     service.recover('post-expiry-terminal')
     assert service.owner['status'] == 'released'
     assert len(service.posts) == 1
+
+
+def test_fresh_click_reconciles_a_report_after_the_last_watch(service):
+    service.click()
+    run = service.new_run('waiting', None)
+    for index in range(service.runtime.settings.max_dispatch_attempts):
+        service.now += service.queue.sent[index][1]
+        service.watch(index)
+    assert len(service.queue.sent) == service.runtime.settings.max_dispatch_attempts
+    service.now += 60
+    assert service.admit() == 204
+    run.update(status='completed', conclusion='success')
+    target = {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': CHECK_ID,
+              'head_sha': HEAD, 'run_id': RUN, 'workspace': WORKSPACE,
+              'attempt_id': service.owner['attempt_id']}
+    plan = {**target, 'mode': 'unchanged', 'tested_revision': HEAD}
+    service.check.report_outcome(target, plan, '', 'https://github.com/example/actions/runs/101',
+                                 'success', 'skipped', 'success')
+    outcome = copy.deepcopy(service.checks[CHECK_ID])
+    assert outcome['output']['title'] == 'Evidence already current'
+
+    refreshed = service.publish()
+    service.permission = 'read'
+    service.click('unauthorized-late-click', refreshed)
+    assert service.owner['status'] == 'dispatched'
+    service.permission = 'write'
+    service.click('settle-late-report', refreshed)
+    assert service.owner['status'] == 'released'
+    successor = service.owner['next_check_id']
+    assert successor > refreshed
+    assert service.checks[CHECK_ID] == outcome
+    assert len(service.posts) == 1
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID]
+
+    service.now += 1
+    service.click('settle-late-report', refreshed)  # A redelivery cannot dispatch.
+    service.click('click-superseded', refreshed)
+    assert len(service.posts) == 1
+    service.click('click-fresh-successor', successor)
+    assert len(service.posts) == 2
+
+
+def test_terminal_run_without_report_still_needs_explicit_recovery(service):
+    service.click()
+    service.new_run()
+    service.head = 'b' * 40
+    refreshed = service.publish()
+    service.click('click-without-report', refreshed)
+    assert service.owner['status'] == 'dispatched'
+    assert len(service.posts) == 1
+    service.recover()
+    assert service.owner['status'] == 'released'
 
 
 def test_ambiguous_dispatch_requires_expiry_and_a_fresh_click(service):
@@ -743,6 +805,11 @@ def test_known_run_404_is_reobserved_but_never_authorizes_recovery(service):
     service.now += 901
     service.recover()
     assert service.owner['status'] == 'dispatched'
+    service.head = 'b' * 40
+    refreshed = service.publish()
+    service.click('click-while-run-is-not-visible', refreshed)
+    assert service.owner['status'] == 'dispatched'
+    assert len(service.posts) == 1
     service.watch(0)
     assert [message['iteration'] for message, _ in service.queue.sent] == [1, 2]
     service.new_run()
@@ -820,6 +887,63 @@ def test_a_late_recovery_creation_cannot_overwrite_or_retire_a_new_owner(service
     assert service.checks[CHECK_ID + 1]['status'] == 'in_progress'
     assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID + 1]
     service.click('late-old-generation', CHECK_ID + 2)
+    assert len(service.posts) == 2
+
+
+def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service):
+    service.click()
+    service.new_run()
+    first_attempt = service.owner['attempt_id']
+
+    def finish_second_owner_before_first_post():
+        service.before_post_check = None
+        service.recover('concurrent-first-recovery')
+        service.now += 1
+        service.click('click-first-replacement', CHECK_ID + 1)
+        service.new_run(run_id=102)
+        service.checks[CHECK_ID + 1].update(status='completed', conclusion='success')
+        service.watch()
+        assert service.owner['status'] == 'released'
+        assert service.owner['next_check_id'] == CHECK_ID + 2
+
+    # Pause the first recovery inside the check creation request, after all
+    # its reads. A second publisher settles A, then B dispatches and settles.
+    service.before_post_check = finish_second_owner_before_first_post
+    service.recover()
+    delayed = CHECK_ID + 3
+    assert service.checks[delayed]['external_id'].endswith(f':ready-{first_attempt}')
+    assert service.publish() == delayed
+    assert len(service.checks) == 4
+    assert service.checks[CHECK_ID]['status'] == 'in_progress'
+    assert service.checks[CHECK_ID + 1]['conclusion'] == 'success'
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID + 1]
+
+    service.now += 1
+    service.click('click-obsolete-second-successor', CHECK_ID + 2)
+    assert len(service.posts) == 2
+    service.click('click-newest-publication', delayed)
+    assert len(service.posts) == 3
+    assert service.posts[-1]['inputs']['check_run_id'] == str(delayed)
+
+
+def test_recovery_waits_for_reopened_pr_to_publish_successor(service):
+    service.click()
+    service.new_run()
+    service.open = False
+    service.recover()
+    assert service.owner['status'] == 'closed'
+    assert len(service.checks) == 1
+    assert service.admit() == 409
+
+    service.open = True
+    assert service.publish() == CHECK_ID  # Ordinary reopen refresh preserves the old check.
+    service.recover('recovery-after-reopen')
+    assert service.owner['status'] == 'released'
+    assert service.owner['next_check_id'] == CHECK_ID + 1
+    assert service.checks[CHECK_ID]['status'] == 'in_progress'
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID]
+    service.now += 1
+    service.click('click-after-reopen', CHECK_ID + 1)
     assert len(service.posts) == 2
 
 
