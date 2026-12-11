@@ -1,6 +1,7 @@
 """GitHub OIDC deployment workflow and identity-role contract."""
 import fnmatch
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -28,6 +29,10 @@ DEPLOY_PATHS = {
     '.github/workflows/deploy-forge-import-webhook.yml',
 }
 ENVIRONMENT = 'forge-import-webhook-production'
+API_ID = 'a1bcdef2gh'
+API_ARN = 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/'
+TAG_ARN = ('arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/'
+           'arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F')
 
 # A complete, legit worker environment with placeholder identifiers only;
 # no secret values. Isolated from the process environment so each settings
@@ -79,6 +84,17 @@ aws() {
 }
 '''
 
+STUB_BINDING = '''#!/usr/bin/env bash
+aws() {
+  printf '%s\\n' "$*" >&2
+  case "$1 $2" in
+    "cloudformation describe-stacks") printf '%s\\n' "$STACK_OUTPUTS" ;;
+    "iam get-role-policy") printf '%s\\n' "$APPLIED_POLICY" ;;
+    *) return 1 ;;
+  esac
+}
+'''
+
 DEPLOY_ENV = {
     'GITHUB_REPOSITORY': 'openshift-psap/inference-playbooks',
     'APP_CLIENT_ID': 'Iv1.example0000',
@@ -88,6 +104,7 @@ DEPLOY_ENV = {
     'MLFLOW_TRACKING_URI': 'https://mlflow.example.com',
     'MLFLOW_WORKSPACE': 'default',
     'ARTIFACT_BUCKET': 'forge-import-webhook-artifacts-123456789012-us-east-1',
+    'FORGE_API_ID': API_ID,
     'CODE_SHA': '0123456789abcdef0123456789abcdef01234567',
     'LAMBDA_BOUNDARY_ARN': ('arn:aws:iam::123456789012:policy/'
                             'forge-import-identity-lambda-boundary'),
@@ -145,9 +162,21 @@ def actions(statement):
     return {value} if isinstance(value, str) else set(value)
 
 
-def statements(role):
+def statements(role, *, bound_api=False):
     for policy in role['Properties']['Policies']:
-        yield from policy['PolicyDocument']['Statement']
+        for statement in policy['PolicyDocument']['Statement']:
+            if isinstance(statement, list):
+                condition, bound, bootstrap = statement
+                assert condition == 'HasForgeApiId'
+                statement = bound if bound_api else bootstrap
+            if statement != 'AWS::NoValue':
+                yield statement
+
+
+def api_statements(identity, *, bound_api):
+    role = identity['Resources']['CloudFormationExecutionRole']
+    return {item['Sid']: item for item in statements(role, bound_api=bound_api)
+            if any(action.startswith('apigateway:') for action in actions(item))}
 
 
 @pytest.fixture
@@ -184,6 +213,7 @@ def test_deploy_paths_cover_every_bundled_first_party_input():
         'infra/forge-import-webhook/requirements.txt',
         'infra/forge-import-webhook/template.yaml',
         'infra/forge-import-webhook/bootstrap-template.yaml',
+        'infra/forge-import-webhook/verify-api-binding.py',
     })
     assert {Path(path).name for path in module.TOOLS} == {
         'forge_import_check.py', 'forge_report_selection.py'}
@@ -276,6 +306,95 @@ def test_workflow_deploys_both_stacks_only_through_the_role():
     assert 's3://$ARTIFACT_BUCKET/forge-import-webhook/$CODE_SHA.zip' in scripts
     assert 'aws s3 cp' in scripts
     assert '"$GITHUB_REPOSITORY"' in scripts
+    assert 'ForgeApiId="$FORGE_API_ID"' in scripts
+
+
+def test_bootstrap_precedes_and_gates_every_service_step():
+    deploy_steps = workflow()['jobs']['deploy']['steps']
+    by_name = {step['name']: step for step in deploy_steps}
+    gate = '${{ steps.bootstrap.outputs.ready == \'true\' }}'
+    bootstrap = by_name['Deploy the artifact bucket and retained HTTP API']
+    binding = by_name['Resolve bootstrap outputs and verify the API binding']
+    assert 'if' not in bootstrap and 'if' not in binding
+    assert not {'APP_SECRET_ARN', 'MLFLOW_TRACKING_URI'} & by_name[
+        'Refuse missing bootstrap settings']['env'].keys()
+    for name in ('Refuse missing service settings', 'Refuse an App secret outside the deployment identity',
+                 'Download the built package', 'Upload the content-addressed Lambda package',
+                 'Deploy or update the service stack', 'Record the public endpoint'):
+        step = by_name[name]
+        assert deploy_steps.index(bootstrap) < deploy_steps.index(binding) < deploy_steps.index(step)
+        assert step['if'] == gate
+    assert by_name['Deploy or update the service stack']['env']['FORGE_API_ID'] == (
+        '${{ steps.bootstrap.outputs.api_id }}')
+
+
+@pytest.mark.parametrize(('reviewed', 'live', 'grant', 'ready'), [
+    ('', API_ID, 'none', False),
+    (API_ID, API_ID, 'exact', True),
+    (API_ID, API_ID, 'none', None),
+    (API_ID, API_ID, 'legacy_wildcard', None),
+    (API_ID, API_ID, 'other_api', None),
+    (API_ID, API_ID, 'extra_broad_sid', None),
+    (API_ID, API_ID, 'bootstrap_create', None),
+    (API_ID, API_ID, 'broad_actions', None),
+    (API_ID, API_ID, 'not_action', None),
+    (API_ID, API_ID, 'bad_region_condition', None),
+    (API_ID, 'different1', 'exact', None),
+    (API_ID, '', 'exact', None),
+    ('', '*/routes', 'none', None),
+])
+def test_workflow_binding_checks_the_stack_output_and_live_policy(tmp_path, reviewed, live, grant, ready):
+    output_file = tmp_path / 'outputs'
+    outputs = [{'OutputKey': 'ArtifactBucketName', 'OutputValue': DEPLOY_ENV['ARTIFACT_BUCKET']}]
+    if live:
+        outputs.append({'OutputKey': 'ApiId', 'OutputValue': live})
+    identity = load_yaml(IDENTITY)
+    applied = api_statements(identity, bound_api=True)
+    if grant == 'extra_broad_sid':
+        applied['LeftoverGatewayPolicy'] = {'Sid': 'LeftoverGatewayPolicy', 'Effect': 'Allow',
+                                           'Action': 'apigateway:PATCH',
+                                           'Resource': API_ARN + '*/routes/*'}
+    elif grant == 'bootstrap_create':
+        applied.update(api_statements(identity, bound_api=False))
+    elif grant == 'broad_actions':
+        applied['LegacyAdministrator'] = {'Sid': 'LegacyAdministrator', 'Effect': 'Allow',
+                                          'Action': ['*'], 'Resource': '*'}
+    elif grant == 'not_action':
+        applied['AlmostAllServices'] = {'Sid': 'AlmostAllServices', 'Effect': 'Allow',
+                                        'NotAction': 'iam:*', 'Resource': '*'}
+    elif grant == 'bad_region_condition':
+        applied['ApiGatewayApiLifecycle'].pop('Condition')
+    elif grant == 'none':
+        applied.clear()
+    api_binding = {'legacy_wildcard': '*', 'other_api': 'different1'}.get(grant, API_ID)
+    policy = json.dumps({'Statement': [
+        {'Effect': 'Allow', 'Action': 'logs:GetLogEvents', 'Resource': '*'}, *applied.values(),
+    ]})
+    policy = (policy.replace('${ForgeApiId}', api_binding)
+              .replace('${AWS::Region}', DEPLOY_ENV['AWS_REGION'])
+              .replace('"AWS::Region"', json.dumps(DEPLOY_ENV['AWS_REGION']))
+              .replace('${AWS::Partition}', 'aws'))
+    result = run_deploy_step('Resolve bootstrap outputs and verify the API binding',
+                             cwd=ROOT, harness=STUB_BINDING, env={
+                                 **DEPLOY_ENV, 'GITHUB_OUTPUT': str(output_file),
+                                 'REVIEWED_API_ID': reviewed, 'STACK_OUTPUTS': json.dumps(outputs),
+                                 'APPLIED_POLICY': policy,
+                             })
+    assert 'cloudformation describe-stacks' in result.stderr
+    if ready is None:
+        assert result.returncode != 0
+        assert not output_file.exists()
+    elif ready:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert output_file.read_text().splitlines() == [
+            f"bucket={DEPLOY_ENV['ARTIFACT_BUCKET']}", f'api_id={API_ID}', 'ready=true']
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert output_file.read_text() == 'ready=false\n'
+        assert 'Bootstrap complete' in result.stdout
+    assert ('iam get-role-policy --role-name forge-import-identity-cfn-execution '
+            '--policy-name service-stack-resources' in result.stderr) == (
+                reviewed == live == API_ID)
 
 
 def test_workflow_refuses_to_redeploy_an_older_main_revision():
@@ -321,9 +440,8 @@ def test_deploy_role_cannot_manage_iam_or_its_own_trust():
     deploy_actions = set()
     for statement in statements(role):
         deploy_actions |= actions(statement)
-    assert 'iam:PassRole' in deploy_actions
-    assert not {action for action in deploy_actions
-                if action.startswith('iam:') and action != 'iam:PassRole'}
+    assert {action for action in deploy_actions if action.startswith('iam:')} == {
+        'iam:PassRole', 'iam:GetRolePolicy'}
     assert 'cloudformation:CreateStack' in deploy_actions
     # GetTemplateSummary has no resource type, so it is a separate
     # account-scoped read rather than a stack-ARN statement.
@@ -340,6 +458,8 @@ def test_deploy_role_cannot_manage_iam_or_its_own_trust():
             assert statement['Resource'] == 'CloudFormationExecutionRole.Arn'
             assert statement['Condition']['StringEquals']['iam:PassedToService'] == (
                 'cloudformation.amazonaws.com')
+        if 'iam:GetRolePolicy' in actions(statement):
+            assert statement['Resource'] == 'CloudFormationExecutionRole.Arn'
         if 'cloudformation:CreateStack' in actions(statement):
             assert statement['Resource'] == [
                 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ArtifactStackName}/*',
@@ -480,13 +600,86 @@ def test_execution_role_uses_exact_service_resource_names():
     assert 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}' in resources
     assert 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}/*' not in resources
 
-    for statement in statements(execution):
-        if 'apigateway:POST' in actions(statement):
-            assert 'apigateway:Request/ApiName' in str(statement.get('Condition', {})) or \
-                any('routes' in item or 'integrations' in item or 'stages' in item
-                    or 'deployments' in item for item in (
-                        statement['Resource'] if isinstance(statement['Resource'], list)
-                        else [statement['Resource']]))
+def test_bootstrap_can_create_only_a_named_tagged_api():
+    identity = load_yaml(IDENTITY)
+    parameter = identity['Parameters']['ForgeApiId']
+    assert parameter['Default'] == ''
+    assert identity['Conditions']['HasForgeApiId'] == [['ForgeApiId', '']]
+    assert re.fullmatch(parameter['AllowedPattern'], '')
+    assert re.fullmatch(parameter['AllowedPattern'], API_ID)
+    for value in ('*', 'other/path', 'None', 'nope', API_ID + '*'):
+        assert re.fullmatch(parameter['AllowedPattern'], value) is None
+
+    policy = api_statements(identity, bound_api=False)
+    assert set(policy) == {'ApiGatewayBootstrapCreate', 'ApiGatewayBootstrapRead'}
+    create = policy['ApiGatewayBootstrapCreate']
+    assert actions(create) == {'apigateway:POST'}
+    assert create['Resource'] == API_ARN.rstrip('/')
+    assert create['Condition']['StringEquals'] == {
+        'aws:RequestedRegion': 'AWS::Region',
+        'apigateway:Request/ApiName': '${ServiceStackName}-webhook',
+        'aws:RequestTag/forge-import-managed': 'true',
+    }
+    assert actions(policy['ApiGatewayBootstrapRead']) == {'apigateway:GET'}
+
+
+def test_bound_identity_has_only_exact_api_stage_and_tag_targets():
+    policy = api_statements(load_yaml(IDENTITY), bound_api=True)
+    assert set(policy) == {'ApiGatewayApiLifecycle', 'ApiGatewayNestedLifecycle',
+                          'ApiGatewayTagEndpoints'}
+    base = API_ARN + '${ForgeApiId}'
+    tag = TAG_ARN + '${ForgeApiId}'
+    assert policy['ApiGatewayApiLifecycle']['Resource'] == base
+    assert actions(policy['ApiGatewayApiLifecycle']) == {'apigateway:GET', 'apigateway:PATCH'}
+    assert set(policy['ApiGatewayNestedLifecycle']['Resource']) == {
+        base + suffix for suffix in ('/routes', '/routes/*', '/integrations', '/integrations/*',
+                                     '/stages', '/stages/$default', '/stages/$default/*',
+                                     '/deployments', '/deployments/*')}
+    assert set(policy['ApiGatewayTagEndpoints']['Resource']) == {
+        tag, tag + '%2Fstages', tag + '%2Fstages%2F%24default'}
+    for statement in policy.values():
+        assert actions(statement) <= {
+            'apigateway:GET', 'apigateway:POST', 'apigateway:PUT',
+            'apigateway:PATCH', 'apigateway:DELETE'}
+        assert statement['Condition']['StringEquals'] == {'aws:RequestedRegion': 'AWS::Region'}
+
+
+def test_bootstrap_owns_the_api_and_service_uses_its_id_for_the_routes_and_outputs():
+    bootstrap = load_yaml(BOOTSTRAP)
+    api = bootstrap['Resources']['HttpApi']
+    assert api['Type'] == 'AWS::ApiGatewayV2::Api'
+    assert api['DeletionPolicy'] == api['UpdateReplacePolicy'] == 'Retain'
+    assert api['Properties'] == {
+        'Name': 'forge-import-webhook-webhook',
+        'Description': 'Public HTTPS endpoint for GitHub App check_run webhooks.',
+        'ProtocolType': 'HTTP',
+        'DisableExecuteApiEndpoint': False,
+        'Tags': {'forge-import-managed': 'true'},
+    }
+    assert bootstrap['Outputs']['ApiId']['Value'] == 'HttpApi'
+    service = load_yaml(SERVICE)
+    resources = service['Resources']
+    assert re.fullmatch(r'(?:[a-z0-9]{10})?', service['Metadata']['ForgeImportDeployment']['ApiId'])
+    assert 'Default' not in service['Parameters']['ForgeApiId']
+    assert re.fullmatch(service['Parameters']['ForgeApiId']['AllowedPattern'], API_ID)
+    assert not re.fullmatch(service['Parameters']['ForgeApiId']['AllowedPattern'], '')
+    children = {name for name, resource in resources.items()
+                if resource['Type'].startswith('AWS::ApiGatewayV2::')}
+    assert children == {'ReceiverIntegration', 'AdmissionIntegration', 'WebhookRoute',
+                        'AdmissionRoute', 'HealthRoute', 'HttpApiStage'}
+    assert all(resources[name]['Properties']['ApiId'] == 'ForgeApiId' for name in children)
+    assert resources['HttpApiStage']['Properties']['StageName'] == '$default'
+    assert service['Outputs']['ApiId']['Value'] == 'ForgeApiId'
+    for endpoint, permission, method, path in (
+            ('WebhookUrl', 'ReceiverInvokePermission', 'POST', 'github/webhook'),
+            ('HealthUrl', 'HealthInvokePermission', 'GET', 'health'),
+            ('AdmissionUrl', 'AdmissionInvokePermission', 'POST', 'github/forge-import-admission')):
+        assert service['Outputs'][endpoint]['Value'] == (
+            'https://${ForgeApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/' + path)
+        assert resources[permission]['Properties']['SourceArn'] == (
+            'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:'
+            f'${{ForgeApiId}}/$default/{method}/{path}')
+        assert permission in resources['HttpApiStage']['DependsOn']
 
 
 def test_execution_role_covers_exactly_the_stack_alarms():
@@ -580,11 +773,10 @@ def test_workflow_matches_the_app_secret_with_the_deployed_identity():
     names = [step.get('name', '') for step in deploy_steps]
     preflight = names.index(
         'Refuse an App secret outside the deployment identity')
-    first_deploy = next(index for index, step in enumerate(deploy_steps)
-                        if 'aws cloudformation deploy' in step.get('run', ''))
+    service_deploy = names.index('Deploy or update the service stack')
     # The identity comparison must run after the role is assumed and before
-    # any stack is deployed.
-    assert preflight < first_deploy
+    # the service stack is deployed. Bootstrap needs no App credentials.
+    assert names.index('Assume the GitHub OIDC deployment role') < preflight < service_deploy
     script = deploy_steps[preflight]['run']
     assert 'aws sts get-caller-identity' in script
     assert "'[Account, Arn]'" in script
@@ -603,10 +795,7 @@ def test_workflow_matches_the_app_secret_with_the_deployed_identity():
     assert 'get-secret-value' not in WORKFLOW.read_text()
 
 
-def test_preflight_rejects_foreign_identities_before_any_deploy():
-    # Execute the real preflight bash with a stubbed STS identity. A secret
-    # ARN from another account, region, partition, or name prefix must be
-    # refused before the artifact stack deploys.
+def test_preflight_rejects_foreign_identities_before_service_deploy():
     name = 'Refuse an App secret outside the deployment identity'
     valid = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:forge-import-webhook-app-AbC123'
     cases = [
@@ -658,7 +847,7 @@ def test_service_stack_always_passes_the_reviewed_readiness_explicitly():
     scripts = '\n'.join(step.get('run', '') for step in steps(workflow()))
     assert 'parameters+=(ImportButtonEnabled="$button")' in scripts
     assert 'FORGE_IMPORT_BUTTON_ENABLED must be true or false' in scripts
-    assert 'the template ImportButtonEnabled default must be true or false' in scripts
+    assert 'The template ImportButtonEnabled default must be true or false' in scripts
     assert 'yaml.SafeLoader' in scripts
     assert 'Loader=TemplateLoader' in scripts
     assert 'yaml.unsafe_load' not in scripts
@@ -686,6 +875,28 @@ def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):
     # and the override; a reviewed default transition must apply without
     # the variable.
     name = 'Deploy or update the service stack'
+    template_dir = tmp_path / 'infra' / 'forge-import-webhook'
+    template_dir.mkdir(parents=True)
+
+    def deploy(reviewed_api, default, override=''):
+        (template_dir / 'template.yaml').write_text(
+            'Metadata:\n'
+            '  ForgeImportDeployment:\n'
+            f"    ApiId: '{reviewed_api}'\n"
+            'Parameters:\n'
+            '  ImportButtonEnabled:\n'
+            '    Type: String\n'
+            f"    Default: '{default}'\n")
+        output_file = tmp_path / 'settings'
+        output_file.write_text('')
+        parsed = run_deploy_step('Read the reviewed deployment settings', cwd=tmp_path,
+                                 harness=STUB_AWS, env={'GITHUB_OUTPUT': str(output_file)})
+        if parsed.returncode != 0:
+            return parsed
+        values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
+        assert values == {'api_id': reviewed_api, 'button': default}
+        return run_deploy_step(name, cwd=tmp_path, harness=STUB_AWS, env={
+            **DEPLOY_ENV, 'REVIEWED_BUTTON': values['button'], 'IMPORT_BUTTON_ENABLED': override})
 
     def overrides(result):
         assert result.returncode == 0, result.stdout + result.stderr
@@ -694,37 +905,18 @@ def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):
                       and '--stack-name forge-import-webhook ' in line + ' ')
         return deploy
 
-    # Variable unset: the reviewed template default ('false') is passed
-    # explicitly, read from the real watched template.
-    result = run_deploy_step(name, cwd=ROOT, harness=STUB_AWS, env={
-        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': ''})
-    assert 'ImportButtonEnabled=false' in overrides(result)
-
-    # Explicit override wins over the template default.
-    result = run_deploy_step(name, cwd=ROOT, harness=STUB_AWS, env={
-        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': 'true'})
-    assert 'ImportButtonEnabled=true' in overrides(result)
-
-    # A reviewed default transition (false -> true) merged to main applies
-    # on the existing-stack update with the variable still unset.
-    template_dir = tmp_path / 'infra' / 'forge-import-webhook'
-    template_dir.mkdir(parents=True)
-    (template_dir / 'template.yaml').write_text(
-        "Parameters:\n"
-        "  ImportButtonEnabled:\n"
-        "    Type: String\n"
-        "    Default: 'true'\n"
-        "    AllowedValues: ['false', 'true']\n")
-    result = run_deploy_step(name, cwd=tmp_path, harness=STUB_AWS, env={
-        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': ''})
-    assert 'ImportButtonEnabled=true' in overrides(result)
-
-    # An invalid override is refused before any deploy call. GitHub Actions
-    # workflow commands travel on stdout.
-    result = run_deploy_step(name, cwd=ROOT, harness=STUB_AWS, env={
-        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': 'yes'})
+    baseline = overrides(deploy(API_ID, 'false'))
+    assert 'ImportButtonEnabled=false' in baseline
+    assert f'ForgeApiId={API_ID}' in baseline
+    assert 'ImportButtonEnabled=true' in overrides(deploy(API_ID, 'false', 'true'))
+    assert 'ImportButtonEnabled=true' in overrides(deploy(API_ID, 'true'))
+    result = deploy(API_ID, 'false', 'yes')
     assert result.returncode == 1
     assert 'FORGE_IMPORT_BUTTON_ENABLED must be true or false' in result.stdout
+    assert 'cloudformation deploy' not in result.stdout
+    result = deploy('*/routes', 'false')
+    assert result.returncode == 1
+    assert 'reviewed ApiId must be empty or an exact HTTP API ID' in result.stderr
     assert 'cloudformation deploy' not in result.stdout
 
 

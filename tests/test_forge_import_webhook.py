@@ -1422,7 +1422,7 @@ def test_template_applies_bounded_durable_resources():
     assert resources['AdmissionIntegration']['Properties']['IntegrationUri'] == 'WorkerFunction.Arn'
     permission = resources['AdmissionInvokePermission']['Properties']
     assert permission['FunctionName'] == 'WorkerFunction'
-    assert permission['SourceArn'].endswith('/*/POST/github/forge-import-admission')
+    assert permission['SourceArn'].endswith('/$default/POST/github/forge-import-admission')
     assert template['Parameters']['ImportButtonEnabled']['Default'] == 'false'
 
 

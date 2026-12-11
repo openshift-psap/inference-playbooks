@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Artifact bucket for the Forge import webhook Lambda package. Deploy once per
-  account and region before the service stack. No VPC resources.
+  Retained artifact bucket and HTTP API for the Forge import webhook. The
+  service stack attaches its routes, integrations, and stage after IAM binding.
 
 Resources:
   ArtifactBucket:
@@ -53,7 +53,23 @@ Resources:
               Bool:
                 aws:SecureTransport: 'false'
 
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    DependsOn: ArtifactBucketPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: forge-import-webhook-webhook
+      Description: Public HTTPS endpoint for GitHub App check_run webhooks.
+      ProtocolType: HTTP
+      DisableExecuteApiEndpoint: false
+      Tags:
+        forge-import-managed: 'true'
+
 Outputs:
   ArtifactBucketName:
     Description: Pass as LambdaCodeBucket to the service stack.
     Value: !Ref ArtifactBucket
+  ApiId:
+    Description: Bind the deployment execution role to this exact HTTP API ID.
+    Value: !Ref HttpApi

@@ -61,11 +61,11 @@ The worker reuses the same pure-Python primitives as
 shell out to `gh`. `boto3` comes from the Python 3.12 Lambda runtime.
 `cryptography` is vendored from pinned manylinux wheels for the App JWT.
 
-## Resources created by the service stack
+## Resources created by the bootstrap and service stacks
 
 | Resource | Purpose | Bound |
 | --- | --- | --- |
-| API Gateway HTTP API + `$default` stage | Webhook receiver and signed run admission | 5 rps on each POST route; 20 webhook / 10 admission burst |
+| HTTP API (bootstrap stack); `$default` stage, routes, integrations (service stack) | Webhook receiver and signed run admission | 5 rps on each POST route; 20 webhook / 10 admission burst |
 | Receiver Lambda + log group | HMAC verification and enqueue | 256 MB, 10 s, reserved concurrency 4, 14-day logs |
 | Worker Lambda + log group | Validation, dispatch, reconciliation | 512 MB, 60 s, unreserved, 14-day logs |
 | SQS queue + DLQ | Durable delivery and retry visibility | 4-day retention, 5 receives, SQS-managed encryption |
@@ -113,8 +113,9 @@ before approval.
 
 ```text
 infra/forge-import-webhook/
-  bootstrap-template.yaml   # retained private artifact bucket (deploy first)
+  bootstrap-template.yaml   # retained private artifact bucket and HTTP API
   template.yaml             # service stack
+  verify-api-binding.py    # compares deployed and reviewed policy scopes
   build.py                  # deterministic Lambda zip builder
   requirements.txt          # pinned vendored dependencies
 infra/github-oidc/
@@ -136,7 +137,7 @@ tests/test_forge_import_webhook.py
 ## Deployment path: GitHub Actions OIDC only
 
 There is no supported local deployment command for this service. Both the
-artifact bucket stack and the service stack are created and updated only by
+artifact/API bootstrap stack and the service stack are created and updated only by
 `.github/workflows/deploy-forge-import-webhook.yml` after a reviewed merge to
 `main`. The workflow assumes an AWS role with GitHub OIDC; it never stores AWS
 access keys.
@@ -145,7 +146,7 @@ access keys.
 
 The workflow runs only for a `push` to `main` that changes one of these paths:
 
-- `infra/forge-import-webhook/**` — service and artifact templates, packaging,
+- `infra/forge-import-webhook/**` — service and bootstrap templates, packaging,
   pinned runtime requirements;
 - `tools/forge_import_webhook/**` — Lambda handlers and runtime modules;
 - `tools/forge_import_check.py` — shared check/dispatch/attestation runtime;
@@ -176,26 +177,35 @@ credentials and only `contents: read`.
 protected `forge-import-webhook-production` environment, which requires a
 reviewer and allows deployment only from `main`. After approval it:
 
-1. assumes `FORGE_WEBHOOK_DEPLOY_ROLE_ARN` with OIDC;
-2. refuses an App credentials secret whose account, region, partition, or
-   name prefix does not match the assumed deployment identity;
-3. deploys `forge-import-webhook-artifacts` with the CloudFormation execution
-   role;
-4. uploads the content-addressed zip to the retained artifact bucket;
-5. deploys or updates `forge-import-webhook`, passing the package SHA as both
-   `LambdaCodeKey` and `ServiceVersion`.
+1. Assumes `FORGE_WEBHOOK_DEPLOY_ROLE_ARN` with OIDC and reads the reviewed
+   settings in `infra/forge-import-webhook/template.yaml`.
+2. Deploys `forge-import-webhook-artifacts` with the CloudFormation execution
+   role and reads its `ArtifactBucketName` and `ApiId` outputs. An empty
+   `Metadata.ForgeImportDeployment.ApiId` makes this a successful bootstrap-only run.
+3. For a nonempty reviewed API ID, requires it to match the stack output and
+   compares every API Gateway statement in the live `service-stack-resources`
+   inline policy with the bound policy in the reviewed identity template. A
+   missing, different, or additional API Gateway grant blocks the service steps.
+   This IAM read verifies the named policy; identity reviewers also check the
+   role for other attached grants.
+4. Validates the service inputs, including the App credentials secret ARN's
+   account, region, partition, and name prefix; uploads the content-addressed
+   zip to the retained bucket.
+5. Deploys or updates `forge-import-webhook`, passing the verified `ForgeApiId`
+   and the package SHA in `LambdaCodeKey` and `ServiceVersion`.
 
 The environment approval is a deployment authorization, not a manual CLI
 deployment. No AWS access key or long-lived credential is stored in GitHub.
 
-### Identity prerequisite (applied once)
+### Identity prerequisite and API binding
 
 AWS cannot trust GitHub OIDC without an existing account identity, and this
 repository cannot bootstrap that trust unauthenticated. The reviewed definition
 is `infra/github-oidc/forge-import-webhook-deploy-role.yaml`. An account
-administrator applied it once through the IAM API, not by deploying an identity
-stack from a workstation and not by the application deployment workflow. The
-template remains the source of truth for later reviewed changes.
+administrator applied the baseline through the IAM API. The source now requires
+an approved bootstrap policy update before the first deployment and a separate
+API ID binding after bootstrap. Use that same administrative process; the
+application deployment workflow does not update either identity role.
 
 The applied identity uses the deployment account and region and consists of:
 
@@ -211,8 +221,9 @@ The applied identity uses the deployment account and region and consists of:
 
 The GitHub role may upload under `forge-import-webhook/`, manage only
 `forge-import-webhook-artifacts` and `forge-import-webhook`, read the template
-summary, and pass only the execution role. It cannot create IAM roles, change
-role trust, or pass any other role. The execution role manages only resources
+summary and the exact execution role's inline policy, and pass only the
+execution role. It cannot create IAM roles, change role trust, or pass any
+other role. The execution role manages only resources
 named for `forge-import-webhook` and cannot modify the identity roles: the
 `forge-import-identity` namespace is distinct from the service stack name.
 
@@ -235,13 +246,17 @@ limitation:
   `ArnLike` condition on `lambda:FunctionArn` to the worker function.
 - `cloudformation:GetTemplateSummary` has no resource type; it is a separate
   read-only statement in the deploy role, region-conditioned.
-- API Gateway v2 creation is limited by `apigateway:Request/ApiName` and API
-  update/delete by `apigateway:Resource/ApiName` to
-  `forge-import-webhook-webhook`. Route, integration, stage, and deployment
-  mutations are limited to the region and the matching subresource path, but
-  the nested resource ARNs do not expose an API-name condition key, so the
-  execution role could target another HTTP API's nested resources. Treat that
-  as a residual broadening, not least privilege.
+- During bootstrap, API Gateway writes are limited to `POST /apis` with the
+  name `forge-import-webhook-webhook` and `aws:RequestTag/forge-import-managed`
+  set to `true`. The [V2 CreateApi request][create-api] carries tags inline,
+  the [CloudFormation API provider schema][provider-schema] declares
+  `tagOnCreate: true`, and the [V2 IAM reference][gateway-iam] supports request
+  tags on `POST /apis` without a separate tagging grant for `CreateApi`.
+  Regional reads cover CloudFormation readback before the API ID is known.
+  After binding, collection creation is removed; API updates, routes,
+  integrations, stage, deployments, and tag endpoint operations are scoped
+  to the exact `ApiId`. Tags do not need to inherit from the HTTP API.
+  The bootstrap API is retained on removal or replacement.
 - Artifact-bucket management is limited to the exact retained bucket. The
   deploy role can upload only under the artifact prefix; the execution role
   has direct identity-policy permissions to read packaged objects under that
@@ -257,8 +272,8 @@ disabled. `prevent_self_review` is left off so a solo maintainer can still
 approve; enable it and add a second reviewer if an independent four-eyes gate is
 required.
 
-Identity template inputs (defaults apply unless the organization uses different
-stack names):
+Identity template inputs (keep the stack names aligned with the deployment
+workflow):
 
 | Parameter | Default / value |
 | --- | --- |
@@ -269,6 +284,7 @@ stack names):
 | `ArtifactStackName` | `forge-import-webhook-artifacts` |
 | `ServiceStackName` | `forge-import-webhook` |
 | `ArtifactPrefix` | `forge-import-webhook/` |
+| `ForgeApiId` | Empty for bootstrap; exact `ApiId` output afterward |
 
 Discover an existing provider without changing it:
 
@@ -282,8 +298,13 @@ Do not create a second provider or a local deployment path for it. If the
 identity must be recreated in another account, use the reviewed template through
 the approved administrative process and re-run the policy validation below.
 
-The identity was checked with `aws cloudformation validate-template`,
-`aws accessanalyzer validate-policy` (no errors), and IAM policy simulation for
+[create-api]: https://docs.aws.amazon.com/apigatewayv2/latest/api-reference/apis.html#apispost
+[provider-schema]: https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip
+[gateway-iam]: https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonapigatewaymanagementv2.html
+
+The previously applied baseline identity was checked with
+`aws cloudformation validate-template`, `aws accessanalyzer validate-policy`
+(no errors), and IAM policy simulation for
 positive and negative cases: own stack versus another stack, exact execution
 role versus another role, exact function/queue/table/bucket/API names versus
 other names, and role creation with versus without the required boundary.
@@ -321,19 +342,19 @@ administrator bypass disabled. These non-secret variables are set:
 | `FORGE_WEBHOOK_MLFLOW_WORKSPACE` | Approved default workspace | no |
 | `FORGE_WEBHOOK_ALARM_TOPIC_ARN` | Optional approved SNS topic ARN | no |
 
-The deploy job refuses to start if any required variable is empty, so the
-remaining rows must be supplied before the first deployment can pass its
-preflight. They are configuration, not secrets. Do not put App private keys or
-webhook secrets in variables; the App credentials secret and the generated
-dispatch secret stay in Secrets Manager and the protected `forge-evidence`
-environment.
+Bootstrap requires only the deploy role, execution role, and region variables.
+The remaining required rows must be supplied before the service deployment can
+pass its preflight. They are configuration, not secrets. Do not put App private
+keys or webhook secrets in variables; the App credentials secret and the
+generated dispatch secret stay in Secrets Manager and the protected
+`forge-evidence` environment.
 
 The App credentials secret must already exist in the deployment account and
 region and must be named with the `forge-import-webhook-` prefix so the Lambda
 permissions boundary covers it. The stack parameter pattern enforces the ARN
 shape and that prefix, and the deployment workflow compares the ARN's
 account, region, and partition with the assumed deployment identity before it
-deploys any stack. A correctly named secret passes these checks without
+deploys the service stack. A correctly named secret passes these checks without
 granting the deployment role access to its value. It is secret material, not
 a stack deployment;
 create and populate it through the approved secret-management process, never
@@ -349,21 +370,57 @@ command that is logged.
 
 ### First deployment
 
-After the identity prerequisite exists, the App credentials secret is present,
-and all required environment variables are set:
+1. **Prepare the bootstrap identity.** With separate IAM approval, render the
+   reviewed identity definition for the deployment account and region with
+   `ForgeApiId` empty. Replace the execution role's `service-stack-resources`
+   inline policy to remove the previous regional mutation grants; apply the
+   scoped `iam:GetRolePolicy` read on the deploy role as defined in the
+   identity source. Verify the applied policies before approving the workflow.
+2. **Create the bootstrap stack.** Merge the reviewed workflow, runtime, and
+   templates to `main` with `Metadata.ForgeImportDeployment.ApiId` empty.
+   Approve the path-filtered workflow. It creates or updates
+   `forge-import-webhook-artifacts` and reports success without creating the
+   application. It creates no routes, Lambda functions, or service secrets.
+   Take the non-secret `ApiId` from the job log or the stack output:
 
-1. Merge the reviewed workflow, runtime, and stack changes to `main`.
-2. The path-filtered workflow builds the package, waits for environment
-   approval, deploys the artifact stack, uploads the zip, and deploys the
-   service stack.
-3. Read `WebhookUrl`, `AdmissionUrl` and the secret ARNs from the stack outputs
-   (not secret values). The admission route adds a route-scoped API Gateway
-   invoke permission on the worker; the existing deployment policy covers
-   that permission and the new route/integration. Lambda IAM actions and
-   secret access are unchanged.
+   ```sh
+   aws cloudformation describe-stacks --region "$AWS_REGION" \
+     --stack-name forge-import-webhook-artifacts \
+     --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue" --output text
+   ```
+
+3. **Bind the identity.** Obtain separate IAM approval for that exact `ApiId`.
+   Render the same identity source with `ForgeApiId` set to the output and
+   replace `service-stack-resources` on `forge-import-identity-cfn-execution`
+   through the approved IAM process. Read it back. Confirm that the bound
+   policy omits `POST /apis` and allows root, child-resource and tagging
+   mutations only for that ID. Verify an unrelated API's resources are denied.
+   The [V2 IAM reference][gateway-iam] authorizes tagging with HTTP-verb
+   actions, and those are the actions granted. The [CloudFormation stage
+   provider schema][provider-schema] disagrees about the literal action names,
+   and an [AWS re:Post report][stage-tagging] describes a stage-creation
+   authorization error involving one of them. Verify `$default` stage creation
+   in the first approved service deployment. If AWS rejects it despite the
+   documented exact-ID permissions, stop before App configuration and obtain a
+   supported authorization path from AWS.
+4. **Deploy the service.** Prepare the App credentials secret and all required
+   environment variables. Merge a reviewed follow-up PR setting
+   `Metadata.ForgeImportDeployment.ApiId` in
+   `infra/forge-import-webhook/template.yaml` to the exact approved ID.
+   That functional change is on a watched path and triggers a new main-only
+   deployment. Approve the workflow. It verifies the stack output and
+   execution policy before uploading and deploying the package. Keep
+   `ImportButtonEnabled` disabled initially.
+5. **Record the endpoints.** Read `WebhookUrl`, `HealthUrl`, `AdmissionUrl`,
+   and the secret ARNs from the service outputs. The bootstrap stack still
+   owns the API and its stable ID. The service owns `$default`, the routes,
+   integrations, and Lambda invocation permissions for those three routes.
+   This is a first deployment; there is no existing API to migrate.
 
 No local `aws cloudformation deploy`, SAM deploy, or equivalent is a supported
 path for this stack.
+
+[stage-tagging]: https://repost.aws/questions/QUMw9zvPe8RQ6SiE7YDEKmRQ/http-api-createstage-denies-tagresource-but-iam-access-analyzer-says-the-action-is-invalid
 
 ### Configure the GitHub App (approval required)
 
@@ -425,32 +482,15 @@ and click the fresh check. The command never approves or renews an old run.
 
 ## Sequencing
 
-1. **Identity prerequisite:** the existing
-   `token.actions.githubusercontent.com` OIDC provider is reused, and the
-   baseline identity roles and the reviewed artifact/alarm/boundary update
-   above are applied. Future identity changes require the approved
-   administrative process before service deployment.
-2. **App credentials secret:** create and populate the App credentials secret
-   through the approved secret-management process in the deployment account
-   and region, named with the `forge-import-webhook-` prefix, and record its
-   ARN. Never print the key. The deployment preflight requires this ARN, so
-   the secret exists before the merge, not after the first deployment.
-3. **Environment:** configure the protected `forge-import-webhook-production`
-   environment with required reviewers, a `main`-only deployment branch
-   policy, and every required variable from the table above — including the
-   App secret ARN, the App client ID, the installation ID, and the MLflow
-   values. The deploy job refuses to start while any required variable is
-   empty, so all of them are supplied before the first deployment.
-4. Merge the trusted workflow changes and this service to `main` through the
-   normal PR process. The dispatch ref for the import is `main`; an older
-   `benchmark-import-pr.yml` rejects the attestation inputs.
-5. The path-filtered deployment workflow builds the package, waits for
-   environment approval, deploys the artifact bucket, uploads the zip, and
-   deploys the service stack.
-6. Update the App permissions, event subscription, webhook URL, and secret;
+1. Follow [First deployment](#first-deployment): apply the bootstrap identity
+   after approval, deploy the bootstrap stack through the protected workflow,
+   obtain separate approval to bind the returned API ID, and merge the
+   reviewed API ID change to trigger service deployment. The trusted
+   `benchmark-import-pr.yml` must be on `main` before enabling clicks.
+2. Update the App permissions, event subscription, webhook URL, and secret;
    approve the installation change.
-7. Set the environment dispatch secret and `FORGE_IMPORT_ADMISSION_URL`.
-8. Enable readiness only after the service and admission URL are configured.
+3. Set the environment dispatch secret and `FORGE_IMPORT_ADMISSION_URL`.
+4. Enable readiness only after the service and admission URL are configured.
    Changing `FORGE_IMPORT_BUTTON_ENABLED` alone deploys nothing: the
    deployment workflow has no `workflow_dispatch` and runs only on a `main`
    push to the watched paths above. The approved enablement is a reviewed
@@ -471,7 +511,7 @@ and click the fresh check. The command never approves or renews an old run.
    keep it consistent with the reviewed template value. To test a click,
    trigger `forge-import-check.yml` on an approved open PR, or wait for a
    normal PR event.
-9. Run the live verification below on the explicitly selected test PR.
+5. Run the live verification below on the explicitly selected test PR.
 
 ## Live verification gates
 
@@ -544,11 +584,12 @@ credentials or resources.
    while its PR remains owned.
 5. Revert the offending application change through a reviewed PR. Because the
    deployment workflow triggers on the same paths, the revert republishes the
-   prior package and updates the stack through the same environment gate. A
-   template revert is a stack update, not a delete.
+   prior package and updates the stack through the same environment gate. Keep
+   the reviewed API ID and bootstrap ownership in place when rolling back
+   application changes so the existing endpoint stays attached.
 6. Decommissioning the stacks is a separate, explicitly approved administrative
    operation, not part of the deployment workflow. The two generated secrets,
-   the DynamoDB table, and the artifact bucket are retained by policy
+   the DynamoDB table, the HTTP API, and the artifact bucket are retained by policy
    (`DeletionPolicy: Retain`). Review or export the audit data before deleting
    any retained resource. Do not delete retained secrets or tables silently.
 7. The manual `benchmark-import-pr.yml` dispatch path remains available and is
@@ -561,10 +602,9 @@ credentials or resources.
 - The OIDC provider, deploy role, execution role, and Lambda boundary are
   applied in the deployment account. The reviewed template remains the source
   of truth; later changes require the same administrative review.
-- The identity is not a blanket least-privilege claim. API Gateway v2 nested
-  route/integration/stage/deployment mutations cannot be conditioned on the API
-  name, so the execution role could target another HTTP API's nested resources
-  in the same region. `logs:DescribeLogGroups`,
+- The source's bootstrap and exact-ID policies have not been applied. The
+  current live baseline will retain its previous scope until the approved
+  bootstrap identity update replaces it. `logs:DescribeLogGroups`,
   `secretsmanager:GetRandomPassword`, `lambda:CreateEventSourceMapping`, and
   `cloudformation:GetTemplateSummary` remain account-scoped where AWS provides
   no resource type; the event-source mapping is narrowed by a function ARN
@@ -577,10 +617,11 @@ credentials or resources.
   reviewer if the repository wants a strict independent four-eyes gate.
 - Only the deploy role, execution role, region, and boundary variables are set.
   The App secret ARN, App client ID, installation ID, and MLflow variables are
-  absent, so the deploy preflight will refuse a run until they are supplied. No
+  absent and are required at the service stage. No
   App private key or webhook secret is stored as a variable.
-- `cfn-lint` and `sam` are not installed on this host; template validation used
-  `aws cloudformation validate-template` and repository tests.
+- Local template lint and tests cover both policy phases. The stage-tagging
+  discrepancy above still requires the first approved live deployment to
+  confirm behavior in the deployment region.
 - The watch is bounded by `MAX_DISPATCH_ATTEMPTS`/`RECONCILE_DELAY_SECONDS`.
   After that, use the maintainer recovery comment to settle an abandoned
   attempt. A run with a known numeric ID remains locked if its state cannot be

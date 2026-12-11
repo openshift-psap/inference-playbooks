@@ -4,6 +4,10 @@ Description: >-
   idempotent import worker, and no VPC/NAT attachment.
 
 Metadata:
+  ForgeImportDeployment:
+    # Set to the bootstrap stack's ApiId in a reviewed follow-up PR, only
+    # after an administrator has applied and verified the exact-ID IAM scope.
+    ApiId: ''
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label:
@@ -23,6 +27,7 @@ Metadata:
       - Label:
           default: Delivery package
         Parameters:
+          - ForgeApiId
           - LambdaCodeBucket
           - LambdaCodeKey
           - LambdaPermissionsBoundaryArn
@@ -84,6 +89,10 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional SNS topic for CloudWatch alarm actions; empty disables actions.
+  ForgeApiId:
+    Type: String
+    AllowedPattern: '^[a-z0-9]{10}$'
+    Description: Exact HTTP API ID owned by the bootstrap stack.
   LambdaCodeBucket:
     Type: String
     AllowedPattern: '[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]'
@@ -392,18 +401,10 @@ Resources:
       ScalingConfig:
         MaximumConcurrency: !Ref ImportQueueMaximumConcurrency
 
-  HttpApi:
-    Type: AWS::ApiGatewayV2::Api
-    Properties:
-      Name: !Sub '${AWS::StackName}-webhook'
-      Description: Public HTTPS endpoint for GitHub App check_run webhooks.
-      ProtocolType: HTTP
-      DisableExecuteApiEndpoint: false
-
   ReceiverIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
-      ApiId: !Ref HttpApi
+      ApiId: !Ref ForgeApiId
       IntegrationType: AWS_PROXY
       IntegrationUri: !GetAtt ReceiverFunction.Arn
       PayloadFormatVersion: '2.0'
@@ -412,21 +413,21 @@ Resources:
   WebhookRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
-      ApiId: !Ref HttpApi
+      ApiId: !Ref ForgeApiId
       RouteKey: 'POST /github/webhook'
       Target: !Sub 'integrations/${ReceiverIntegration}'
 
   HealthRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
-      ApiId: !Ref HttpApi
+      ApiId: !Ref ForgeApiId
       RouteKey: 'GET /health'
       Target: !Sub 'integrations/${ReceiverIntegration}'
 
   AdmissionIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
-      ApiId: !Ref HttpApi
+      ApiId: !Ref ForgeApiId
       IntegrationType: AWS_PROXY
       IntegrationUri: !GetAtt WorkerFunction.Arn
       PayloadFormatVersion: '2.0'
@@ -435,7 +436,7 @@ Resources:
   AdmissionRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
-      ApiId: !Ref HttpApi
+      ApiId: !Ref ForgeApiId
       RouteKey: 'POST /github/forge-import-admission'
       Target: !Sub 'integrations/${AdmissionIntegration}'
 
@@ -445,12 +446,19 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !Ref WorkerFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/POST/github/forge-import-admission'
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ForgeApiId}/$default/POST/github/forge-import-admission'
 
   HttpApiStage:
     Type: AWS::ApiGatewayV2::Stage
+    DependsOn:
+      - WebhookRoute
+      - HealthRoute
+      - AdmissionRoute
+      - ReceiverInvokePermission
+      - HealthInvokePermission
+      - AdmissionInvokePermission
     Properties:
-      ApiId: !Ref HttpApi
+      ApiId: !Ref ForgeApiId
       StageName: $default
       AutoDeploy: true
       DefaultRouteSettings:
@@ -473,7 +481,15 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !Ref ReceiverFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*'
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ForgeApiId}/$default/POST/github/webhook'
+
+  HealthInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ReceiverFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ForgeApiId}/$default/GET/health'
 
   ReceiverErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -590,15 +606,15 @@ Resources:
 Outputs:
   AdmissionUrl:
     Description: Set FORGE_IMPORT_ADMISSION_URL in the forge-evidence environment.
-    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/github/forge-import-admission'
+    Value: !Sub 'https://${ForgeApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/github/forge-import-admission'
   WebhookUrl:
     Description: GitHub App webhook URL (public HTTPS, no VPC).
-    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/github/webhook'
+    Value: !Sub 'https://${ForgeApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/github/webhook'
   HealthUrl:
     Description: Unauthenticated health endpoint.
-    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/health'
+    Value: !Sub 'https://${ForgeApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/health'
   ApiId:
-    Value: !Ref HttpApi
+    Value: !Ref ForgeApiId
   WebhookSecretArn:
     Description: Read the HMAC value with Secrets Manager; never print it into logs.
     Value: !Ref WebhookSecret

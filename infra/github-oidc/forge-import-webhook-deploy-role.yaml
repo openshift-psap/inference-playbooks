@@ -45,6 +45,16 @@ Parameters:
     Default: forge-import-webhook/
     AllowedPattern: '^[A-Za-z0-9._/-]+/$'
     Description: S3 key prefix used by the packaging workflow.
+  ForgeApiId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-z0-9]{10})?$'
+    Description: >-
+      Leave empty for initial API creation. Bind to the bootstrap stack's exact
+      ApiId through the separately approved identity update before deploying the service.
+
+Conditions:
+  HasForgeApiId: !Not [!Equals [!Ref ForgeApiId, '']]
 
 Resources:
   LambdaPermissionsBoundary:
@@ -249,53 +259,84 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-worker-record-retry'
                   - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-queue-age'
                   - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-dlq-not-empty'
-              - Sid: ApiGatewayCreateApi
-                Effect: Allow
-                Action: apigateway:POST
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
-                Condition:
-                  StringEquals:
-                    aws:RequestedRegion: !Ref 'AWS::Region'
-                    apigateway:Request/ApiName: !Sub '${ServiceStackName}-webhook'
-              - Sid: ApiGatewayRead
-                Effect: Allow
-                Action: apigateway:GET
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
-                Condition:
-                  StringEquals:
-                    aws:RequestedRegion: !Ref 'AWS::Region'
-              - Sid: ApiGatewayApiLifecycle
-                Effect: Allow
-                Action:
-                  - apigateway:PATCH
-                  - apigateway:DELETE
-                Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
-                Condition:
-                  StringEquals:
-                    aws:RequestedRegion: !Ref 'AWS::Region'
-                    apigateway:Resource/ApiName: !Sub '${ServiceStackName}-webhook'
-              - Sid: ApiGatewayNestedLifecycle
-                Effect: Allow
-                Action:
-                  - apigateway:POST
-                  - apigateway:PATCH
-                  - apigateway:DELETE
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/routes'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/routes/*'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/integrations'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/integrations/*'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages/*'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/deployments'
-                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/deployments/*'
-                Condition:
-                  StringEquals:
-                    aws:RequestedRegion: !Ref 'AWS::Region'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapCreate
+                  Effect: Allow
+                  Action: apigateway:POST
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                      apigateway:Request/ApiName: !Sub '${ServiceStackName}-webhook'
+                      aws:RequestTag/forge-import-managed: 'true'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapRead
+                  Effect: Allow
+                  Action: apigateway:GET
+                  # CloudFormation may read back its new API before the ID is bound.
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayApiLifecycle
+                  Effect: Allow
+                  Action:
+                    - apigateway:GET
+                    - apigateway:PATCH
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayNestedLifecycle
+                  Effect: Allow
+                  Action:
+                    - apigateway:GET
+                    - apigateway:POST
+                    - apigateway:PUT
+                    - apigateway:PATCH
+                    - apigateway:DELETE
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/routes'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/routes/*'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/integrations'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/integrations/*'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages/$default'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages/$default/*'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/deployments'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/deployments/*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayTagEndpoints
+                  Effect: Allow
+                  Action:
+                    - apigateway:GET
+                    - apigateway:POST
+                    - apigateway:PUT
+                    - apigateway:DELETE
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F${ForgeApiId}'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F${ForgeApiId}%2Fstages'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F${ForgeApiId}%2Fstages%2F%24default'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
         - PolicyName: service-stack-roles
           PolicyDocument:
             Version: '2012-10-17'
@@ -461,6 +502,10 @@ Resources:
                 Condition:
                   StringEquals:
                     iam:PassedToService: cloudformation.amazonaws.com
+              - Sid: ReadExecutionRoleBinding
+                Effect: Allow
+                Action: iam:GetRolePolicy
+                Resource: !GetAtt CloudFormationExecutionRole.Arn
 
 Outputs:
   GitHubDeployRoleArn:
