@@ -2,8 +2,10 @@ name: Deploy Forge import webhook
 
 # The only supported deployment path for this service: a main push that
 # changes the webhook runtime, its stack templates, or the packaging inputs.
-# The workflow file itself is included so a change to deployment mechanics is
-# exercised by the same reviewed gate; it is the only non-runtime path here.
+# The identity template and the workflow file itself are also watched, so an
+# identity-input change retriggers this approval-gated workflow. The workflow
+# never applies the identity template; that remains a separate approved
+# administrator process.
 on:
   push:
     branches: [main]
@@ -12,6 +14,7 @@ on:
       - tools/forge_import_webhook/**
       - tools/forge_import_check.py
       - tools/forge_report_selection.py
+      - infra/github-oidc/forge-import-webhook-deploy-role.yaml
       - .github/workflows/deploy-forge-import-webhook.yml
 
 permissions:
