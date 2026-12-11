@@ -18,7 +18,7 @@ from recipe_evidence import git_file, load_unique_yaml
 
 
 SOURCE_ROOTS = {'.github', 'benchmarks', 'catalog', 'docs', 'engine-versions',
-                'schema', 'site', 'templates', 'tests', 'tools'}
+                'infra', 'schema', 'site', 'templates', 'tests', 'tools'}
 ROOT_FILES = {'README.md', 'CONTRIBUTING.md', 'AGENTS.md', 'LICENSE', 'OWNERS'}
 RECIPE_FILE = re.compile(r'^(models/[^/]+/recipes/[^/]+)/(.+)$')
 
