@@ -287,11 +287,15 @@ role versus another role, exact function/queue/table/bucket/API names versus
 other names, and role creation with versus without the required boundary.
 `tests/test_forge_deploy_workflow.py` keeps these contracts in CI.
 
-The source execution policy now includes the exact
+The execution policy includes the exact
 `forge-import-webhook-receiver-webhook-failed` and
-`forge-import-webhook-worker-record-retry` alarm ARNs. The approved identity
-update is pending; have an IAM administrator apply and validate it through the
-reviewed administrative process before approving the service deployment.
+`forge-import-webhook-worker-record-retry` alarm ARNs. On 2026-12-11, the approved
+identity update was applied through the IAM API in account `194365112018`
+(`us-east-1`): both alarm ARNs and artifact-prefix `s3:GetObject` were added,
+and `iam:DeleteRolePermissionsBoundary` was removed. Both inline policies
+were read back and matched the reviewed source. Access Analyzer returned no
+findings; IAM simulations allowed the intended artifact/alarm resources and
+denied unrelated resources and boundary removal. This did not deploy the service.
 
 Do not grant the runtime Lambda roles deployment permissions. The deploy roles
 are separate from the execution roles created by the service stack.
@@ -416,8 +420,9 @@ and click the fresh check. The command never approves or renews an old run.
 
 1. **Identity prerequisite:** the existing
    `token.actions.githubusercontent.com` OIDC provider is reused, and the
-   baseline identity roles are applied. The exact alarm permissions above
-   still need the approved identity update before service deployment.
+   baseline identity roles and the reviewed artifact/alarm/boundary update
+   above are applied. Future identity changes require the approved
+   administrative process before service deployment.
 2. Configure the protected `forge-import-webhook-production` environment with
    required reviewers, a `main`-only deployment branch policy, and the variables
    listed above. The role, region, and boundary variables are set; the App and
