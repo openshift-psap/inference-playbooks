@@ -200,6 +200,43 @@ def snapshot_transport(bundle, request, inputs: Path, files: dict, forge: Path):
 def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files: dict, forge: Path, progress: Progress, *, actual_image=None):
     """Observe the existing Forge flow; retain its deployment/benchmark/finalizers."""
     original_write, original_workload = phase._write_launch_manifest, phase._run_workload
+    original_status_endpoint = phase.wait_recipe._status_endpoint
+
+    def status_endpoint(primary):
+        status = primary.get('status', {})
+        if primary.get('kind') == 'LLMInferenceService':
+            metadata = primary.get('metadata', {})
+            namespace, name = metadata.get('namespace'), metadata.get('name')
+            suffix = f'/{namespace}/{name}' if namespace and name else None
+
+            def is_internal_service_address(address):
+                if not isinstance(address, dict) or address.get('name') != 'gateway-internal':
+                    return False
+                url = address.get('url')
+                if not isinstance(url, str) or not suffix:
+                    return False
+                try:
+                    return urlparse(url).path.rstrip('/').endswith(suffix)
+                except ValueError:
+                    return False
+
+            internal_urls = list(dict.fromkeys(
+                address['url']
+                for address in (status.get('addresses') or [])
+                if is_internal_service_address(address)
+            ))
+            if len(internal_urls) == 1:
+                # Benchmark Jobs run in-cluster, so use the service-scoped
+                # internal route instead of RHOAI 3.6's public status.url.
+                status = {**status, 'address': {'url': internal_urls[0]}}
+                primary = {**primary, 'status': status}
+            elif not internal_urls and not status.get('address') and status.get('url'):
+                # Fall back to status.url only when no internal route is reported.
+                status = {**status, 'address': {'url': status['url']}}
+                primary = {**primary, 'status': status}
+        return original_status_endpoint(primary)
+
+    phase.wait_recipe._status_endpoint = status_endpoint
     from projects.inference_playbooks.orchestration import manifest_bundle
     snapshot_transport(manifest_bundle, request, inputs, files, forge)
     runtime['input_transport'] = 'checksummed-snapshot'
