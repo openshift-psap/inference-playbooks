@@ -209,6 +209,13 @@ reviewer and allows deployment only from `main`. After approval it:
 
 The environment approval is a deployment authorization, not a manual CLI
 deployment. No AWS access key or long-lived credential is stored in GitHub.
+Before assuming the AWS role, the job fetches one snapshot of `main` and
+checks that the approved SHA is its ancestor and that no watched deployment
+input changed on the intervening mainline, including changes later reverted.
+The workflow reads the path filters from the approved revision. Unrelated merge-queue
+commits can land while approval is pending; the job still deploys the pinned
+SHA. A deployment-input change requires approval of the newer relevant
+main-push run.
 
 ### Identity prerequisite and API binding
 
@@ -446,11 +453,11 @@ command that is logged.
 
    If the bootstrap fails, apply the missing IAM permission through the
    separately approved identity process first, then recover with a future
-   approved run: re-run the failed main-push workflow only while that
-   revision is still the current `main` HEAD (the environment gate is
-   main-only); once `main` has moved on, merge a fix touching a watched path
-   so the workflow runs on the new HEAD. Never dispatch the workflow, deploy
-   the stack locally, or delete or reset the stack to recover.
+   approved run. Re-run the failed main-push workflow only if its pinned
+   revision is still an ancestor of `main` and no watched deployment input
+   changed since that revision. If a watched input changed, use the newer
+   relevant main-push run after approval. Never dispatch the workflow,
+   deploy the stack locally, or delete or reset the stack to recover.
 
 3. **Bind the identity.** Obtain separate IAM approval for that exact `ApiId`.
    Render the same identity source with `ForgeApiId` set to the output and
