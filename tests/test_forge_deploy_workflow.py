@@ -397,6 +397,90 @@ def test_workflow_binding_checks_the_stack_output_and_live_policy(tmp_path, revi
                 reviewed == live == API_ID)
 
 
+def test_bootstrap_outputs_parse_without_the_jq_binary(tmp_path):
+    # GitHub runners do not guarantee the jq binary. A fail-fast jq stub
+    # first on PATH proves the binary is never invoked: under
+    # ``set -euo pipefail`` any invocation would fail the step and leak the
+    # marker, so every passing case here parses with the Python stdlib only.
+    marker = 'JQ-INVOKED-BY-REGRESSION'
+    stub_dir = tmp_path / 'no-jq-bin'
+    stub_dir.mkdir()
+    stub = stub_dir / 'jq'
+    stub.write_text(f'#!/usr/bin/env bash\necho {marker} >&2\nexit 97\n')
+    stub.chmod(0o755)
+
+    # Contract: no workflow step invokes jq as a command. The gh CLI's --jq
+    # flag uses the gojq implementation built into the CLI, not this binary.
+    invocation = re.compile(r'(?:^|\n)[ \t]*jq[ \t]|\$\([ \t]*jq[ \t]')
+    for job in workflow()['jobs'].values():
+        for step in job.get('steps', []):
+            assert not invocation.search(step.get('run', '')), step.get('name')
+
+    name = 'Resolve bootstrap outputs and verify the API binding'
+    bucket = DEPLOY_ENV['ARTIFACT_BUCKET']
+    valid = json.dumps([
+        {'OutputKey': 'ArtifactBucketName', 'OutputValue': bucket},
+        {'OutputKey': 'ApiId', 'OutputValue': API_ID},
+    ])
+    no_api_id = json.dumps([{'OutputKey': 'ArtifactBucketName',
+                             'OutputValue': bucket}])
+    bad_bucket = json.dumps([
+        {'OutputKey': 'ArtifactBucketName', 'OutputValue': 'Artifacts!Wrong'},
+        {'OutputKey': 'ApiId', 'OutputValue': API_ID},
+    ])
+    applied = api_statements(load_yaml(IDENTITY), bound_api=True)
+    policy = json.dumps({'Statement': [
+        {'Effect': 'Allow', 'Action': 'logs:GetLogEvents', 'Resource': '*'},
+        *applied.values(),
+    ]})
+    policy = (policy.replace('${ForgeApiId}', API_ID)
+              .replace('${AWS::Region}', DEPLOY_ENV['AWS_REGION'])
+              .replace('"AWS::Region"', json.dumps(DEPLOY_ENV['AWS_REGION']))
+              .replace('${AWS::Partition}', 'aws'))
+
+    def run(label, stack_outputs, *, reviewed):
+        result = run_deploy_step(name, cwd=ROOT, harness=STUB_BINDING, env={
+            **DEPLOY_ENV,
+            'PATH': str(stub_dir) + os.pathsep + os.environ['PATH'],
+            'GITHUB_OUTPUT': str(tmp_path / f'outputs-{label}'),
+            'REVIEWED_API_ID': reviewed,
+            'STACK_OUTPUTS': stack_outputs,
+            'APPLIED_POLICY': policy,
+        })
+        assert marker not in result.stdout + result.stderr, label
+        return result
+
+    # Complete happy path: the reviewed ID matches, the binding verifies, and
+    # the outputs are ready for the service steps.
+    result = run('bound', valid, reviewed=API_ID)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / 'outputs-bound').read_text().splitlines() == [
+        f'bucket={bucket}', f'api_id={API_ID}', 'ready=true']
+
+    # Without a reviewed ApiId yet, bootstrap completes and the service
+    # deployment stays gated.
+    result = run('unreviewed', valid, reviewed='')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / 'outputs-unreviewed').read_text() == 'ready=false\n'
+
+    # The fail-closed guards still fire without the binary: missing,
+    # malformed, mismatched, and unparseable outputs all stop the step.
+    for label, stack_outputs, reviewed, error in (
+        ('missing-api', no_api_id, API_ID,
+         'the bootstrap stack has no valid ApiId output'),
+        ('bad-bucket', bad_bucket, API_ID,
+         'the bootstrap stack has no valid ArtifactBucketName output'),
+        ('mismatch', valid, 'different1',
+         'the reviewed ApiId does not match the bootstrap stack'),
+    ):
+        result = run(label, stack_outputs, reviewed=reviewed)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f'::error::{error}' in result.stdout
+
+    result = run('invalid-json', '{not json', reviewed=API_ID)
+    assert result.returncode != 0
+
+
 def test_workflow_refuses_to_redeploy_an_older_main_revision():
     document = workflow()
     scripts = '\n'.join(step.get('run', '') for step in steps(document))

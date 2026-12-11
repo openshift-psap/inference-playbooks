@@ -166,8 +166,23 @@ jobs:
             --region "$AWS_REGION" \
             --stack-name forge-import-webhook-artifacts \
             --query "Stacks[0].Outputs" --output json)
-          bucket=$(jq -r '.[] | select(.OutputKey == "ArtifactBucketName") | .OutputValue // ""' <<< "$outputs")
-          api_id=$(jq -r '.[] | select(.OutputKey == "ApiId") | .OutputValue // ""' <<< "$outputs")
+          # The runner image does not guarantee a jq binary; the stdlib JSON
+          # lookup below keeps the same select-and-print semantics: every
+          # matching output value is printed, a missing key yields an empty
+          # value for the guards, and malformed JSON fails the step.
+          bootstrap_output() {
+            python3 -c '
+          import json
+          import sys
+
+          wanted = sys.argv[1]
+          for item in json.load(sys.stdin) or []:
+              if item.get("OutputKey") == wanted:
+                  print(item.get("OutputValue") or "")
+          ' "$1" <<< "$outputs"
+          }
+          bucket=$(bootstrap_output ArtifactBucketName)
+          api_id=$(bootstrap_output ApiId)
           if [[ ! "$bucket" =~ ^forge-import-webhook-artifacts-[0-9]{12}-[a-z0-9-]+$ ]]; then
             echo "::error::the bootstrap stack has no valid ArtifactBucketName output"
             exit 1
