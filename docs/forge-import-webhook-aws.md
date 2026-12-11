@@ -377,6 +377,20 @@ were read back and matched the reviewed source. Access Analyzer returned no
 findings; IAM simulations allowed the intended artifact/alarm resources and
 denied unrelated resources and boundary removal. This did not deploy the service.
 
+The exact-ID binding followed the same day. The bootstrap stack
+`forge-import-webhook-artifacts` reached `UPDATE_COMPLETE` in `us-east-1`,
+creating and retaining the API `7zohb6zkd9` alongside the retained bucket
+`forge-import-webhook-artifacts-194365112018-us-east-1`. An account
+administrator then applied the bound identity from the reviewed source
+rendered at `891ce9a`: the execution role's `service-stack-resources` policy
+now carries only `ApiGatewayApiLifecycle`, `ApiGatewayNestedLifecycle`, and
+`ApiGatewayTagEndpoints` scoped to that exact ID, and the bootstrap
+collection create and both tag wildcards are removed. Access Analyzer
+returned zero findings; IAM policy simulation allowed the exact target API
+and denied an unrelated API. The reviewed follow-up PR set
+`Metadata.ForgeImportDeployment.ApiId` to `7zohb6zkd9` in
+`infra/forge-import-webhook/template.yaml`. This did not deploy the service.
+
 Do not grant the runtime Lambda roles deployment permissions. The deploy roles
 are separate from the execution roles created by the service stack.
 
@@ -486,6 +500,22 @@ command that is logged.
    owns the API and its stable ID. The service owns `$default`, the routes,
    integrations, and Lambda invocation permissions for those three routes.
    This is a first deployment; there is no existing API to migrate.
+
+**Status as of 2026-12-11.** Steps 1–3 are complete and the step 4 API ID
+change is prepared in `infra/forge-import-webhook/template.yaml`, but the
+service deployment remains gated. The five required service variables in the
+table above (`FORGE_WEBHOOK_APP_SECRET_ARN`, `FORGE_WEBHOOK_APP_CLIENT_ID`,
+`FORGE_WEBHOOK_INSTALLATION_ID`, `FORGE_WEBHOOK_MLFLOW_TRACKING_URI`,
+`FORGE_WEBHOOK_MLFLOW_WORKSPACE`) are unset, and a read-only prefix listing
+of Secrets Manager confirmed the `forge-import-webhook-` App credentials
+secret is not provisioned. The App installation has Checks write plus
+Contents/Issues/Pull requests write but still lacks the Actions repository
+permission needed for later dispatch. Hold the service deployment approval
+and keep readiness `false` until those are filled through the approved
+processes; merging the API ID change before then triggers a main-only
+deployment that fails closed at the missing-settings check. The App private
+key is not copied into AWS or GitHub configuration, and no live App or
+credential state is claimed beyond the records above.
 
 No local `aws cloudformation deploy`, SAM deploy, or equivalent is a supported
 path for this stack.
@@ -694,21 +724,27 @@ credentials or resources.
 
 ## Remaining gaps
 
-- The first bootstrap attempt retained the artifact bucket and TLS policy after
-  API creation failed. No application stack deployment, App change, service
-  secret creation, or button click has been performed.
+- The bootstrap stack reached `UPDATE_COMPLETE`: the artifact bucket, TLS
+  policy, and API `7zohb6zkd9` are created and retained (the first attempt
+  had preserved the bucket and TLS policy after API creation failed). No
+  application stack deployment, service secret creation, dispatch secret or
+  admission URL configuration, webhook configuration, or button click has
+  been performed. The App installation has Checks write plus
+  Contents/Issues/Pull requests write, but lacks the Actions repository
+  permission needed for later dispatch.
 - The OIDC provider, deploy role, execution role, and Lambda boundary are
   applied in the deployment account. The reviewed template remains the source
   of truth; later changes require the same administrative review.
-- The corrected bootstrap tag permissions and the bound API policy have not
-  been applied. `logs:DescribeLogGroups`,
+- The bound API policy has been applied and verified; the live bound policy
+  no longer carries the bootstrap tag exceptions. `logs:DescribeLogGroups`,
   `secretsmanager:GetRandomPassword`, `lambda:CreateEventSourceMapping`, and
   `cloudformation:GetTemplateSummary` remain account-scoped where AWS provides
   no resource type; the event-source mapping is narrowed by a function ARN
   condition.
-- The bootstrap tag-endpoint read remains a region-scoped exception until
-  exact-ID binding. The denial confirms a tag POST authorization, not the
-  request context or whether the provider also needs a separate tag GET.
+- The bootstrap tag-endpoint read was a region-scoped exception until the
+  exact-ID binding, which is applied; the denial confirmed a tag POST
+  authorization, not the request context or whether the provider also needs a
+  separate tag GET.
 - The Lambda boundary covers the `forge-import-webhook-` secret prefix because
   the pre-created App credentials secret ARN is not known at identity bootstrap
   time. Name that secret with the prefix.
