@@ -1,0 +1,75 @@
+schema_version: 4
+recipe_id: nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k
+model_id: nemotron-3.5-super-vl-120b-a12b
+platforms:
+  - stack: rhoai
+    version: "3.6"
+    overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp2-dspark8
+optimization_intent: latency
+maturity: day-zero
+quantization: FP8 Dynamic
+features:
+  tool_calling: true
+  speculative_decoding: dspark
+  reasoning_parser: nemotron_v3
+  prefix_caching: true
+
+serving:
+  image_selection: controller
+  config_overrides: true
+  model: RedHatAI/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-FP8
+  parallelism:
+    mode: tp
+    tp: 2
+  resources:
+    requests:
+      cpu: "32"
+      memory: 256Gi
+    limits:
+      memory: 256Gi
+  env:
+    - {name: HOME, value: /tmp}
+    - {name: HF_HOME, value: /tmp/huggingface}
+    - {name: HF_MODULES_CACHE, value: /tmp/huggingface/modules}
+    - {name: HF_HUB_CACHE, value: /mnt/models/.cache/huggingface/hub}
+    - {name: HF_HUB_OFFLINE, value: "1"}
+    - {name: VLLM_ENGINE_READY_TIMEOUT_S, value: "3600"}
+  port: 8000
+  args:
+    - {flag: --trust-remote-code, required: true, why: The model requires its Hugging Face custom code.}
+    - {flag: --prefix-match-unit, value: "64", required: true, why: Match prefix-cache hashing to the requested 64-token unit.}
+    - {flag: --compilation-config, value: '{"max_cudagraph_capture_size":192}', required: true, why: Cap CUDA graph capture at the requested batch size.}
+    - {flag: --block-size, value: "64", required: true, why: Match KV-cache blocks to the requested 64-token size.}
+    - {flag: --enable-expert-parallel, required: true, why: Enable expert parallelism for the routed experts.}
+    - {flag: --max-num-batched-tokens, value: "16384", required: true, why: Set the requested per-iteration token budget.}
+    - {flag: --enable-prefix-caching, required: true, why: Reuse matching prompt prefixes.}
+    - {flag: --async-scheduling, required: true, why: Enable asynchronous request scheduling.}
+    - {flag: --mamba-backend, value: flashinfer, required: true, why: Select FlashInfer for the Mamba backend.}
+    - {flag: --mamba-ssm-cache-dtype, value: float16, required: true, why: Store Mamba SSM state in FP16.}
+    - {flag: --enable-mamba-cache-stochastic-rounding, required: true, why: Use stochastic rounding for Mamba cache state.}
+    - {flag: --mamba-cache-philox-rounds, value: "5", required: true, why: Set the requested Philox stochastic-rounding rounds.}
+    - {flag: --chat-template-content-format, value: string, required: true, why: Use the requested string content format for the chat template.}
+    - {flag: --mamba-cache-mode, value: align, required: true, why: Align Mamba state checkpoints with cache blocks.}
+    - {flag: --enable-mamba-shared-prefix-checkpoint, required: true, why: Enable shared checkpoints for common Mamba prefixes.}
+    - {flag: --speculative-config, value: '{"method":"dspark","model":"RedHatAI/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B.dspark","revision":"6ae7c251d475a6fc2ec2066b28bbef0e69ce236c","num_speculative_tokens":8,"draft_tensor_parallel_size":1,"draft_sample_method":"greedy"}', required: true, why: "Use the requested DSpark draft model, revision, TP and eight-token greedy configuration."}
+    - {flag: --enable-auto-tool-choice, required: true, why: Enable model-selected tool calls.}
+    - {flag: --tool-call-parser, value: qwen3_coder, required: true, why: Parse the model's tool-call format.}
+    - {flag: --reasoning-parser, value: nemotron_v3, required: true, why: Parse Nemotron 3.5 reasoning output.}
+
+deployment:
+  scope: single-node
+  gpu_allocation:
+    total_gpus: 2
+  storage:
+    type: pvc
+    pvc:
+      name: nemotron-3-5-super-vl-fp8-weights
+      size: 500Gi
+      access_modes: [ReadWriteOnce]
+    why: The contributor runner requires a pre-populated PVC for LLMInferenceService model weights.
+  status:
+    state: needs-verification
+    note: Awaiting a fresh RHOAI 3.6 deployment and GuideLLM run with this exact configuration.

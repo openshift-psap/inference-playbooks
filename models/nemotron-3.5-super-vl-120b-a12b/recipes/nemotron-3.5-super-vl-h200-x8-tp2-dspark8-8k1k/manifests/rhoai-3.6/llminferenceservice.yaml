@@ -1,0 +1,69 @@
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: nemotron-3-5-super-vl-h200-x8-tp2-dspark8-8k1k
+spec:
+  model:
+    name: RedHatAI/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-FP8
+    uri: pvc://nemotron-3-5-super-vl-fp8-weights
+  parallelism:
+    tensor: 2
+  replicas: 1
+  router:
+    gateway: {}
+    route: {}
+  storageInitializer:
+    enabled: false
+  template:
+    containers:
+    - env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            key: HF_TOKEN
+            name: hf-token
+      - name: VLLM_ADDITIONAL_ARGS
+        value: --trust-remote-code --prefix-match-unit 64 --compilation-config '{"max_cudagraph_capture_size":192}'
+          --block-size 64 --enable-expert-parallel --max-num-batched-tokens 16384
+          --enable-prefix-caching --async-scheduling --mamba-backend flashinfer --mamba-ssm-cache-dtype
+          float16 --enable-mamba-cache-stochastic-rounding --mamba-cache-philox-rounds
+          5 --chat-template-content-format string --mamba-cache-mode align --enable-mamba-shared-prefix-checkpoint
+          --speculative-config '{"method":"dspark","model":"RedHatAI/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B.dspark","revision":"6ae7c251d475a6fc2ec2066b28bbef0e69ce236c","num_speculative_tokens":8,"draft_tensor_parallel_size":1,"draft_sample_method":"greedy"}'
+          --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser
+          nemotron_v3
+      - name: HOME
+        value: /tmp
+      - name: HF_HOME
+        value: /tmp/huggingface
+      - name: HF_MODULES_CACHE
+        value: /tmp/huggingface/modules
+      - name: HF_HUB_CACHE
+        value: /mnt/models/.cache/huggingface/hub
+      - name: HF_HUB_OFFLINE
+        value: "1"
+      - name: VLLM_ENGINE_READY_TIMEOUT_S
+        value: "3600"
+      name: main
+      resources:
+        limits:
+          memory: 256Gi
+          nvidia.com/gpu: "2"
+        requests:
+          cpu: "32"
+          memory: 256Gi
+          nvidia.com/gpu: "2"
+      startupProbe:
+        failureThreshold: 720
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 10
+      volumeMounts:
+      - mountPath: /mnt/models
+        name: model-weights
+        readOnly: true
+    volumes:
+    - name: model-weights
+      persistentVolumeClaim:
+        claimName: nemotron-3-5-super-vl-fp8-weights
+        readOnly: true

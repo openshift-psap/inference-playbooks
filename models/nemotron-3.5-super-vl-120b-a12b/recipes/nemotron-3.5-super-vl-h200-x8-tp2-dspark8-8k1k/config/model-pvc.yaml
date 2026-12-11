@@ -1,0 +1,13 @@
+- op: add
+  path: /spec/template/containers/0/volumeMounts
+  value:
+    - name: model-weights
+      mountPath: /mnt/models
+      readOnly: true
+- op: add
+  path: /spec/template/volumes
+  value:
+    - name: model-weights
+      persistentVolumeClaim:
+        claimName: nemotron-3-5-super-vl-fp8-weights
+        readOnly: true
