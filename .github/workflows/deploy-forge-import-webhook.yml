@@ -299,7 +299,7 @@ jobs:
               raise SystemExit('Stage proof refuses to replace a stack containing other resources.')
           PY
             fi
-          elif grep -Fxq 'An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id forge-import-webhook does not exist' stack-error.txt; then
+          elif grep -Exq '(aws: \[ERROR\]: )?An error occurred \(ValidationError\) when calling the DescribeStacks operation: Stack with id forge-import-webhook does not exist' stack-error.txt; then
             echo "Service stack absent; initial creation is permitted."
           else
             cat stack-error.txt >&2

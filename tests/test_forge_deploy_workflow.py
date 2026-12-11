@@ -556,6 +556,15 @@ def test_preflight_distinguishes_absence_from_denied_and_prevents_service_downgr
     for error, success in [
         ('An error occurred (ValidationError) when calling the DescribeStacks operation: '
          'Stack with id forge-import-webhook does not exist', True),
+        # AWS CLI stderr from run 48878420013 includes a prefix and blank lines.
+        ('\naws: [ERROR]: An error occurred (ValidationError) when calling the '
+         'DescribeStacks operation: Stack with id forge-import-webhook does not exist\n\n', True),
+        ('aws: [ERROR]: An error occurred (ValidationError) when calling the '
+         'DescribeStacks operation: Stack with id another-stack does not exist', False),
+        ('aws: [ERROR]: An error occurred (AccessDenied) when calling the '
+         'DescribeStacks operation: Stack with id forge-import-webhook does not exist', False),
+        ('AccessDenied: An error occurred (ValidationError) when calling the '
+         'DescribeStacks operation: Stack with id forge-import-webhook does not exist', False),
         ('AccessDenied', False),
         ('Network unavailable', False),
     ]:
