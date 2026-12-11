@@ -220,12 +220,34 @@ The applied identity uses the deployment account and region and consists of:
 - an existing `token.actions.githubusercontent.com` OIDC provider, reused
   unchanged (client ID `sts.amazonaws.com`);
 - `forge-import-identity-github-deploy`, trusted for exactly
-  `repo:openshift-psap/inference-playbooks:environment:forge-import-webhook-production`
-  with audience `sts.amazonaws.com`;
+  `repo:openshift-psap@55542927/inference-playbooks@1331212773:environment:forge-import-webhook-production`
+  with audience `sts.amazonaws.com`. The subject pins the owner and repository
+  names to their immutable numeric GitHub IDs, so a rename or transfer cannot
+  re-point the trust. The approved live role was already updated to this
+  subject on 2026-12-11; only `sub` changed and the provider and audience
+  were retained;
 - `forge-import-identity-cfn-execution`, trusted only by
   `cloudformation.amazonaws.com`;
 - `forge-import-identity-lambda-boundary`, a customer managed policy attached
   as the permissions boundary of the generated Lambda roles.
+
+The trusted subject prefix comes from the `GitHubOidcSubjectPrefix`
+parameter, whose default is that immutable prefix. Its pattern accepts only
+the `repo:<owner>@<owner-id>/<repo>@<repo-id>` shape and rejects wildcards
+and name-only subjects. Before changing or re-applying the identity,
+read the repository's authoritative OIDC configuration:
+
+```sh
+gh api --hostname github.com repos/openshift-psap/inference-playbooks/actions/oidc/customization/sub
+```
+
+Pass `--hostname github.com` explicitly: `gh api` otherwise follows your
+default host configuration, and a custom or enterprise default would resolve
+configuration from the wrong host. Confirm `use_default: true` and copy
+`sub_claim_prefix`; do not infer the emitted subject from repository IDs alone.
+If a custom subject template is enabled, inspect its claims before updating
+trust: appending the environment suffix to this prefix is only the default
+subject contract used here.
 
 The GitHub role may upload under `forge-import-webhook/`, manage only
 `forge-import-webhook-artifacts` and `forge-import-webhook`, read the template
@@ -293,7 +315,7 @@ workflow):
 | Parameter | Default / value |
 | --- | --- |
 | `GitHubOidcProviderArn` | Existing provider for `token.actions.githubusercontent.com` |
-| `GitHubRepository` | `openshift-psap/inference-playbooks` |
+| `GitHubOidcSubjectPrefix` | `repo:openshift-psap@55542927/inference-playbooks@1331212773` |
 | `EnvironmentName` | `forge-import-webhook-production` |
 | `IdentityRolePrefix` | `forge-import-identity` |
 | `ArtifactStackName` | `forge-import-webhook-artifacts` |

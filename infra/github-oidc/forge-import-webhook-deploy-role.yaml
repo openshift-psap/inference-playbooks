@@ -12,11 +12,17 @@ Parameters:
     Description: >-
       Existing IAM OIDC provider for token.actions.githubusercontent.com. This
       template does not create or modify the provider.
-  GitHubRepository:
+  GitHubOidcSubjectPrefix:
     Type: String
-    Default: openshift-psap/inference-playbooks
-    AllowedPattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
-    Description: Repository allowed to assume the deployment role.
+    Default: repo:openshift-psap@55542927/inference-playbooks@1331212773
+    AllowedPattern: '^repo:[A-Za-z0-9-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+$'
+    Description: >-
+      Immutable OIDC subject prefix for the trusted repository: the owner and
+      repository names pinned to their numeric GitHub IDs. The pattern
+      accepts only the repo:<owner>@<owner-id>/<repo>@<repo-id> shape and
+      rejects wildcards and name-only subjects, so renaming or transferring
+      the repository cannot re-point the trust. Read the subject prefix from
+      GitHub's OIDC configuration API, as the runbook describes.
   EnvironmentName:
     Type: String
     Default: forge-import-webhook-production
@@ -448,7 +454,9 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubRepository}:environment:${EnvironmentName}'
+                # Immutable owner/repository IDs pin the subject; the exact
+                # match trusts no wildcard and carries no ref claim.
+                token.actions.githubusercontent.com:sub: !Sub '${GitHubOidcSubjectPrefix}:environment:${EnvironmentName}'
       Tags:
         - Key: managed-by
           Value: github-oidc-bootstrap
@@ -541,6 +549,7 @@ Outputs:
     Value: !Ref GitHubOidcProviderArn
   TrustSubject:
     Description: >-
-      OIDC subject trusted by the role. Because it contains the environment,
-      the environment must restrict deployments to main.
-    Value: !Sub 'repo:${GitHubRepository}:environment:${EnvironmentName}'
+      OIDC subject trusted by the role: the immutable repository subject
+      prefix plus the protected environment. Because it contains the
+      environment, the environment must restrict deployments to main.
+    Value: !Sub '${GitHubOidcSubjectPrefix}:environment:${EnvironmentName}'
