@@ -26,6 +26,7 @@ DEPLOY_PATHS = {
     'tools/forge_import_webhook/**',
     'tools/forge_import_check.py',
     'tools/forge_report_selection.py',
+    'infra/github-oidc/forge-import-webhook-deploy-role.yaml',
     '.github/workflows/deploy-forge-import-webhook.yml',
 }
 ENVIRONMENT = 'forge-import-webhook-production'
@@ -232,6 +233,19 @@ def test_workflow_triggers_only_on_main_pushes_to_deploy_inputs():
     assert 'schedule' not in document
     assert 'workflow_dispatch' not in document
     assert document['concurrency']['cancel-in-progress'] is False
+
+
+def test_identity_template_is_watched_as_one_exact_path():
+    # An identity-source change must retrigger the approval-gated workflow,
+    # but only the reviewed template file itself; a directory glob would
+    # widen the trigger to unrelated identity material. The workflow still
+    # never applies the identity template.
+    document = workflow()
+    push_paths = trigger(document)['push']['paths']
+    identity_path = 'infra/github-oidc/forge-import-webhook-deploy-role.yaml'
+    assert identity_path in push_paths
+    assert not [path for path in push_paths
+                if path.startswith('infra/github-oidc/') and '*' in path]
 
 
 def test_deploy_paths_cover_every_bundled_first_party_input():
