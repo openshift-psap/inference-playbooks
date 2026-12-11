@@ -151,13 +151,18 @@ The workflow runs only for a `push` to `main` that changes one of these paths:
 - `tools/forge_import_webhook/**` — Lambda handlers and runtime modules;
 - `tools/forge_import_check.py` — shared check/dispatch/attestation runtime;
 - `tools/forge_report_selection.py` — shared trusted report selection;
+- `infra/github-oidc/forge-import-webhook-deploy-role.yaml` — the OIDC
+  identity template;
 - `.github/workflows/deploy-forge-import-webhook.yml` — the deployment workflow
   itself.
 
-The last entry is the only non-runtime path. A change to deployment mechanics
-must be exercised by the same reviewed gate. There is no `schedule`, no
-unfiltered push, and no `workflow_dispatch`; recovery is a reviewed revert or a
-separate explicitly approved change, not a manual deploy.
+The identity template and the workflow file are the non-runtime paths. A
+change to deployment mechanics must be exercised by the same reviewed gate.
+An identity-template change retriggers the workflow, but the workflow never
+applies the identity; that remains the separate approved administrator
+process described below. There is no `schedule`, no unfiltered push, and no
+`workflow_dispatch`; recovery is a reviewed revert or a separate explicitly
+approved change, not a manual deploy.
 
 The path list matches the package and stack inputs. `build.py` bundles
 `tools/forge_import_webhook/`, `tools/forge_import_check.py`, and
