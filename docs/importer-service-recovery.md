@@ -7,7 +7,73 @@ approval and importer readiness off until the recovery procedure is separately
 reviewed. This record supersedes the pre-deployment status in the
 [AWS runbook](forge-import-webhook-aws.md).
 
-## Failure and policy candidate
+## Current stage-proof plan (supersedes the historical proposal below)
+
+PR #259 merged as `13ba0f450121de7113a68c8da26dcf2c2fe6c5b8`.
+[Run 48869589289](https://github.com/openshift-psap/inference-playbooks/actions/runs/48869589289)
+still failed with the same `HttpApiStage` `apigateway:TagResource` denial.
+The parent investigation reports the service stack now **`ROLLBACK_COMPLETE`**,
+the bootstrap healthy, and API `7zohb6zkd9` with no stages or routes.
+The newly retained generated secret suffixes are `webhook-YIM5W1` and
+`dispatch-pOPLez`; the table remains `forge-import-webhook-idempotency`.
+No imports have ever run. The older inventory below is historical, not a cleanup
+manifest. Reconfirm physical IDs before any separately authorized operation.
+
+The region's `AWS::ApiGatewayV2::Stage` provider schema (`describe-type` in
+`us-east-1`) lists `apigateway:POST` and literal `apigateway:TagResource` for
+create, and `TagResource`/`UntagResource` for tagging. The runtime denial agrees
+with that schema even though Access Analyzer reports `INVALID_ACTION`.
+A [public tested case](https://repost.aws/questions/QUMw9zvPe8RQ6SiE7YDEKmRQ/http-api-createstage-denies-tagresource-but-iam-access-analyzer-says-the-action-is-invalid)
+also supports the literal grant on the stage collection, but tested
+`AutoDeploy: false`. Our `AutoDeploy: true` case remains **unproven live**.
+The earlier assertion that the literal must never be granted was incorrect.
+
+The candidate adds only `ApiGatewayStageCreateTag`: `apigateway:TagResource`
+on `arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages`,
+conditioned on the deployment region, present only after exact API binding.
+Existing encoded tag-endpoint verbs, including `PATCH`, stay unchanged.
+There is no wildcard action, unbound literal grant, or new role/stack scope.
+The live binding validator derives its expected statements from this source,
+so a stale policy is rejected before stage proof.
+
+There is no existing CI cfn-lint/Access Analyzer invocation to disable.
+For local template lint use `python3 infra/forge-import-webhook/lint-templates.py`
+with `cfn-lint` on PATH. It exempts only `W3037` on this exact conditional
+statement's `Action`, checking the complete statement and condition; all other
+findings fail. Do not suppress the rule globally or discard Access Analyzer
+findings. Record this known provider/validator discrepancy during IAM review.
+
+1. Review/apply/read back the exact IAM candidate under separate authorization.
+   Preserve the identity roles, bootstrap API/bucket, and App credentials.
+2. Separately authorize **normal manual deletion of the `ROLLBACK_COMPLETE`
+   service stack record**, preserving retained resources. The workflow performs
+   no deletion and fails with recovery instructions if that record still exists.
+3. Approve the fresh main-only deployment through the same protected environment.
+   Reviewed metadata `ForgeImportDeployment.Phase` is currently `stage-proof`;
+   only `stage-proof` or `service` is accepted. Pinned checkout, freshness, OIDC,
+   bootstrap, and exact live binding verification remain mandatory.
+4. The minimal versioned `stage-proof-template.yaml` creates only `HttpApiStage`
+   in the **same** `forge-import-webhook` stack: `$default`, `AutoDeploy: true`,
+   verified `ForgeApiId`, and identical default route settings. It omits only
+   the full stage's dependencies and per-route settings, since those routes do
+   not yet exist. Tests reject other drift, including parameter/reference drift.
+   An existing stack containing other resources cannot be downgraded to proof.
+   Service credential checks, Lambda package download/S3 upload, full deployment,
+   and public endpoint output are skipped. The unprivileged package job remains.
+5. Both proof and full-service deploys use `--disable-rollback`. A failed proof
+   stops; later runs fail closed on `CREATE_FAILED`/`UPDATE_FAILED` pending a
+   separately reviewed recovery. There is no service previous-template retry,
+   automatic teardown, or recovery loop.
+6. Record successful stage creation as **stage proof only**, not an operational
+   importer. Then separately review and authorize cleanup of the new retained
+   generated secrets/table (no imports have run); this patch does not perform
+   or automate that cleanup. Preserve IAM roles, bootstrap, and App credentials.
+7. Only after proof and cleanup verification, review a follow-up changing Phase
+   to `service`. Its update keeps the same stack and `HttpApiStage` ownership,
+   adding routes, per-route settings, and remaining service resources. Perform
+   the runbook's live verification gates before readiness/App enablement.
+
+## Historical failure and policy candidate (before PR #259 retry)
 
 [Run 48859781044](https://github.com/openshift-psap/inference-playbooks/actions/runs/48859781044),
 from PR #258's merge `7c2eac5771f9520002354b6dd7eaf5d2c44dedea`, attempted service
@@ -28,9 +94,9 @@ The identity source proposes exactly two changes:
    existing exact-ID resources and region condition. The [V2 service
    authorization reference][gateway-iam] maps the **TagResource operation** to
    `PATCH`, `POST`, and `PUT`; the bound policy already had the latter two.
-   `apigateway:TagResource` is not a valid IAM action: the incident investigation's
-   Access Analyzer check reported `INVALID_ACTION`. Do not copy the error's
-   operation label into an IAM grant.
+    Access Analyzer reported `INVALID_ACTION` for `apigateway:TagResource`.
+    That validator result was initially treated as authoritative; the provider
+    schema and repeated runtime denial now contradict that interpretation.
 2. Add a separate `ReadMissingEventSourceMapping` statement for only
    `lambda:GetEventSourceMapping`, `Resource: '*'`, conditioned on
    `aws:RequestedRegion` equal to the deployment region. The [Lambda IAM
@@ -69,7 +135,7 @@ The prior bootstrap denial did explicitly expose an encoded `/v2/apis/*`
 target. The existing bound policy consequently uses encoded `/v2/apis/7zohb6zkd9`,
 that prefix plus `%2Fstages`, and plus `%2Fstages%2F%24default`. This incident's
 stage error instead exposes the ordinary `/apis/.../stages` collection and the
-invalid literal action label. Ordinary nested stage permissions already include
+literal action label rejected by the validator. Ordinary nested stage permissions already include
 `PATCH`, `POST`, and `PUT`. Thus a missing tag-endpoint `PATCH` is an
 evidence-based candidate, **not a demonstrated explanation of the denial**.
 The source change preserves the existing encoded targets; it adds no alternate

@@ -372,8 +372,8 @@ Resources:
                 - HasForgeApiId
                 - Sid: ApiGatewayTagEndpoints
                   Effect: Allow
-                  # V2 IAM maps TagResource to PATCH/POST/PUT. PATCH is a
-                  # source candidate for the stage failure, not live-retry proof.
+                  # Keep the documented V2 tag endpoint verbs. These alone
+                  # did not satisfy the provider's stage-create authorization.
                   Action:
                     - apigateway:GET
                     - apigateway:POST
@@ -384,6 +384,18 @@ Resources:
                     - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}'
                     - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}%2Fstages'
                     - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}%2Fstages%2F%24default'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayStageCreateTag
+                  Effect: Allow
+                  # Provider create schema and runtime require this literal,
+                  # despite Access Analyzer INVALID_ACTION. Stage proof pending.
+                  Action: apigateway:TagResource
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages'
                   Condition:
                     StringEquals:
                       aws:RequestedRegion: !Ref 'AWS::Region'
