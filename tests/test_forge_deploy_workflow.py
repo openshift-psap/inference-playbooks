@@ -617,7 +617,7 @@ def test_workflow_clears_a_removed_alarm_topic():
     assert 'parameters+=(AlarmTopicArn=' not in scripts
 
 
-def test_identity_trusts_the_environment_subject_and_not_a_branch():
+def test_identity_trusts_the_immutable_environment_subject_and_not_a_branch():
     identity = load_yaml(IDENTITY)
     role = identity['Resources']['GitHubDeployRole']
     trust = role['Properties']['AssumeRolePolicyDocument']['Statement']
@@ -626,11 +626,40 @@ def test_identity_trusts_the_environment_subject_and_not_a_branch():
     assert statement['Action'] == 'sts:AssumeRoleWithWebIdentity'
     assert statement['Principal']['Federated'] == 'GitHubOidcProviderArn'
     conditions = statement['Condition']['StringEquals']
+    # The provider and audience are unchanged.
     assert conditions['token.actions.githubusercontent.com:aud'] == 'sts.amazonaws.com'
+    # The subject is constructed from the immutable prefix parameter and the
+    # protected environment: exact StringEquals, no wildcard, no ref claim.
     assert conditions['token.actions.githubusercontent.com:sub'] == (
-        'repo:${GitHubRepository}:environment:${EnvironmentName}')
-    assert 'ref:refs/heads/main' not in conditions[
-        'token.actions.githubusercontent.com:sub']
+        '${GitHubOidcSubjectPrefix}:environment:${EnvironmentName}')
+    assert 'ref:' not in conditions['token.actions.githubusercontent.com:sub']
+    assert '*' not in conditions['token.actions.githubusercontent.com:sub']
+    # The default prefix is the approved immutable subject, and the pattern
+    # accepts only that shape — wildcards and the mutable name-only form are
+    # rejected so neither can be baked back into the trust.
+    prefix = identity['Parameters']['GitHubOidcSubjectPrefix']
+    assert prefix['Default'] == (
+        'repo:openshift-psap@55542927/inference-playbooks@1331212773')
+    pattern = re.compile(prefix['AllowedPattern'])
+    assert pattern.fullmatch(prefix['Default'])
+    for rejected in (
+            'repo:openshift-psap/inference-playbooks',
+            'repo:openshift-psap@*/inference-playbooks@*',
+            'repo:openshift-psap@55542927/inference-playbooks@*',
+            'repo:*',
+            'repo:openshift-psap@55542927/inference-playbooks@1331212773'
+            ':ref:refs/heads/main'):
+        assert not pattern.fullmatch(rejected), rejected
+    # Exact resolution with the parameter defaults is the approved subject
+    # applied to the live role on 2026-12-11.
+    resolved = (f"{prefix['Default']}:environment:"
+                f"{identity['Parameters']['EnvironmentName']['Default']}")
+    assert resolved == (
+        'repo:openshift-psap@55542927/inference-playbooks@1331212773'
+        ':environment:forge-import-webhook-production')
+    # The TrustSubject output is the same constructed source as the trust.
+    assert identity['Outputs']['TrustSubject']['Value'] == (
+        '${GitHubOidcSubjectPrefix}:environment:${EnvironmentName}')
     assert identity['Parameters']['EnvironmentName']['Default'] == ENVIRONMENT
     assert identity['Parameters']['GitHubOidcProviderArn']['Description'].startswith(
         'Existing IAM OIDC provider')
