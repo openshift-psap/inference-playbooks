@@ -1,0 +1,422 @@
+name: Deploy Forge import webhook
+
+# The only supported deployment path for this service: a main push that
+# changes the webhook runtime, its stack templates, or the packaging inputs.
+# The workflow file itself is included so a change to deployment mechanics is
+# exercised by the same reviewed gate; it is the only non-runtime path here.
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/forge-import-webhook/**
+      - tools/forge_import_webhook/**
+      - tools/forge_import_check.py
+      - tools/forge_report_selection.py
+      - .github/workflows/deploy-forge-import-webhook.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge-import-webhook-production
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+      bytes: ${{ steps.build.outputs.bytes }}
+    steps:
+      - name: Check out the pushed revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Use Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Build the pinned Lambda package
+        id: build
+        run: |
+          set -euo pipefail
+          python3 infra/forge-import-webhook/build.py > build.json
+          cat build.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          with open('build.json', encoding='utf-8') as stream:
+              result = json.load(stream)
+          print(f"sha={result['sha256']}")
+          print(f"bytes={result['bytes']}")
+          PY
+      - name: Upload the package for the deploy job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: forge-import-webhook-package
+          path: .build/forge-import-webhook/forge-import-webhook.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: package
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: forge-import-webhook-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the pushed revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Refuse a rerun that is no longer the main head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A rerun keeps the original event SHA and ref. Deploying it after a
+          # newer revision landed would roll production back outside review.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::this run is for $GITHUB_SHA but main is $head; trigger a fresh deployment from main"
+            exit 1
+          fi
+      - name: Refuse missing bootstrap settings
+        env:
+          DEPLOY_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_DEPLOY_ROLE_ARN }}
+          CFN_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_CFN_ROLE_ARN }}
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in DEPLOY_ROLE_ARN CFN_ROLE_ARN AWS_REGION; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not set in the forge-import-webhook-production environment"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Assume the GitHub OIDC deployment role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.FORGE_WEBHOOK_DEPLOY_ROLE_ARN }}
+          role-session-name: forge-webhook-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Use Python 3.12 for the reviewed template settings
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install the pinned template parser
+        run: |
+          # Same pin as tools/requirements.txt.
+          python3 -m pip install PyYAML==6.0.2
+      - name: Read the reviewed deployment settings
+        id: settings
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          import yaml
+
+
+          class TemplateLoader(yaml.SafeLoader):
+              """SafeLoader that discards CloudFormation intrinsic-function tags."""
+
+
+          TemplateLoader.add_multi_constructor('!', lambda loader, suffix, node: None)
+
+          with open('infra/forge-import-webhook/template.yaml', encoding='utf-8') as stream:
+              template = yaml.load(stream, Loader=TemplateLoader)
+          api_id = template['Metadata']['ForgeImportDeployment']['ApiId']
+          if not isinstance(api_id, str) or not re.fullmatch(r'(?:[a-z0-9]{10})?', api_id):
+              raise SystemExit('The reviewed ApiId must be empty or an exact HTTP API ID.')
+          button = template['Parameters']['ImportButtonEnabled']['Default']
+          if button not in ('true', 'false'):
+              raise SystemExit('The template ImportButtonEnabled default must be true or false.')
+          print(f'api_id={api_id}')
+          print(f'button={button}')
+          PY
+      - name: Deploy the artifact bucket and retained HTTP API
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          CFN_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_CFN_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          # A real failure exits here and is never retried inside this run;
+          # only a future approved workflow run may retry it. The rollback-
+          # disabled update below recovers the one self-healing case: the
+          # template is unchanged, so the deploy's changeset is empty and
+          # --no-fail-on-empty-changeset exits 0 while the stack is still
+          # failed from a predecessor whose permission gap a separately
+          # approved IAM update has since fixed. A failed or no-op retry
+          # exits nonzero and fails the run.
+          aws cloudformation deploy \
+            --region "$AWS_REGION" \
+            --stack-name forge-import-webhook-artifacts \
+            --template-file infra/forge-import-webhook/bootstrap-template.yaml \
+            --role-arn "$CFN_ROLE_ARN" \
+            --disable-rollback \
+            --no-fail-on-empty-changeset
+          stack_status=$(aws cloudformation describe-stacks \
+            --region "$AWS_REGION" \
+            --stack-name forge-import-webhook-artifacts \
+            --query "Stacks[0].StackStatus" --output text)
+          if [ "$stack_status" = "CREATE_FAILED" ] || [ "$stack_status" = "UPDATE_FAILED" ]; then
+            aws cloudformation update-stack \
+              --region "$AWS_REGION" \
+              --stack-name forge-import-webhook-artifacts \
+              --use-previous-template \
+              --disable-rollback \
+              --role-arn "$CFN_ROLE_ARN"
+            aws cloudformation wait stack-update-complete \
+              --region "$AWS_REGION" \
+              --stack-name forge-import-webhook-artifacts
+            stack_status=$(aws cloudformation describe-stacks \
+              --region "$AWS_REGION" \
+              --stack-name forge-import-webhook-artifacts \
+              --query "Stacks[0].StackStatus" --output text)
+          fi
+          # Fail closed before the next step resolves any output.
+          case "$stack_status" in
+            CREATE_COMPLETE|UPDATE_COMPLETE) ;;
+            *)
+              echo "::error::the bootstrap stack did not complete: $stack_status"
+              exit 1
+              ;;
+          esac
+      - name: Resolve bootstrap outputs and verify the API binding
+        id: bootstrap
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          CFN_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_CFN_ROLE_ARN }}
+          REVIEWED_API_ID: ${{ steps.settings.outputs.api_id }}
+        run: |
+          set -euo pipefail
+          outputs=$(aws cloudformation describe-stacks \
+            --region "$AWS_REGION" \
+            --stack-name forge-import-webhook-artifacts \
+            --query "Stacks[0].Outputs" --output json)
+          # The runner image does not guarantee a jq binary; the stdlib JSON
+          # lookup below keeps the same select-and-print semantics: every
+          # matching output value is printed, a missing key yields an empty
+          # value for the guards, and malformed JSON fails the step.
+          bootstrap_output() {
+            python3 -c '
+          import json
+          import sys
+
+          wanted = sys.argv[1]
+          for item in json.load(sys.stdin) or []:
+              if item.get("OutputKey") == wanted:
+                  print(item.get("OutputValue") or "")
+          ' "$1" <<< "$outputs"
+          }
+          bucket=$(bootstrap_output ArtifactBucketName)
+          api_id=$(bootstrap_output ApiId)
+          if [[ ! "$bucket" =~ ^forge-import-webhook-artifacts-[0-9]{12}-[a-z0-9-]+$ ]]; then
+            echo "::error::the bootstrap stack has no valid ArtifactBucketName output"
+            exit 1
+          fi
+          if [[ ! "$api_id" =~ ^[a-z0-9]{10}$ ]]; then
+            echo "::error::the bootstrap stack has no valid ApiId output"
+            exit 1
+          fi
+          echo "Forge HTTP API ID: $api_id"
+          if [ -z "$REVIEWED_API_ID" ]; then
+            echo "Bootstrap complete. Service deployment awaits the approved IAM binding and a reviewed ApiId."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$api_id" != "$REVIEWED_API_ID" ]; then
+            echo "::error::the reviewed ApiId does not match the bootstrap stack"
+            exit 1
+          fi
+          # This reads only the named execution role's inline policy. An
+          # absent or pre-binding grant must not allow service deployment.
+          if ! policy=$(aws iam get-role-policy --role-name "${CFN_ROLE_ARN##*/}" \
+              --policy-name service-stack-resources \
+              --query PolicyDocument --output json); then
+            echo "::error::could not verify the execution role's approved API binding"
+            exit 1
+          fi
+          IFS=: read -r -a role_parts <<< "$CFN_ROLE_ARN"
+          if ! python3 infra/forge-import-webhook/verify-api-binding.py \
+              "$api_id" "${role_parts[1]}" "$AWS_REGION" <<< "$policy"; then
+            echo "::error::the execution role is not bound to this API ID; complete the separately approved IAM update"
+            exit 1
+          fi
+          {
+            echo "bucket=$bucket"
+            echo "api_id=$api_id"
+            echo "ready=true"
+          } >> "$GITHUB_OUTPUT"
+      - name: Refuse missing service settings
+        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        env:
+          APP_SECRET_ARN: ${{ vars.FORGE_WEBHOOK_APP_SECRET_ARN }}
+          APP_CLIENT_ID: ${{ vars.FORGE_WEBHOOK_APP_CLIENT_ID }}
+          INSTALLATION_ID: ${{ vars.FORGE_WEBHOOK_INSTALLATION_ID }}
+          MLFLOW_TRACKING_URI: ${{ vars.FORGE_WEBHOOK_MLFLOW_TRACKING_URI }}
+          MLFLOW_WORKSPACE: ${{ vars.FORGE_WEBHOOK_MLFLOW_WORKSPACE }}
+          LAMBDA_BOUNDARY_ARN: ${{ vars.FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in APP_SECRET_ARN APP_CLIENT_ID INSTALLATION_ID MLFLOW_TRACKING_URI \
+                      MLFLOW_WORKSPACE LAMBDA_BOUNDARY_ARN; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is not set in the forge-import-webhook-production environment"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Refuse an App secret outside the deployment identity
+        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          APP_SECRET_ARN: ${{ vars.FORGE_WEBHOOK_APP_SECRET_ARN }}
+        run: |
+          set -euo pipefail
+          # The Lambda permissions boundary only allows secrets named
+          # forge-import-webhook-* in the deployment account, region, and
+          # partition. A correctly shaped foreign ARN passes the template
+          # parameter pattern and fails when the worker first reads the App
+          # credentials, so compare it with the assumed identity before
+          # deploying the service. The deployment role never reads the secret
+          # value.
+          IFS=: read -r -a arn_parts <<< "$APP_SECRET_ARN"
+          if [ "${#arn_parts[@]}" -ne 7 ] || [ "${arn_parts[2]}" != "secretsmanager" ] \
+             || [ "${arn_parts[5]}" != "secret" ]; then
+            echo "::error::the App credentials secret ARN is malformed"
+            exit 1
+          fi
+          read -r identity_account identity_arn <<< "$(aws sts get-caller-identity \
+            --query '[Account, Arn]' --output text)"
+          if [ "${arn_parts[4]}" != "$identity_account" ]; then
+            echo "::error::the App credentials secret is not in the deployment account"
+            exit 1
+          fi
+          if [ "${arn_parts[3]}" != "$AWS_REGION" ]; then
+            echo "::error::the App credentials secret is not in the deployment region"
+            exit 1
+          fi
+          # The template pattern accepts any aws* partition, so compare it
+          # with the partition of the assumed identity before the service is
+          # deployed; a foreign partition otherwise fails at CFN or at
+          # the first credential read.
+          IFS=: read -r -a identity_parts <<< "$identity_arn"
+          if [ "${arn_parts[1]}" != "${identity_parts[1]}" ]; then
+            echo "::error::the App credentials secret is not in the deployment partition"
+            exit 1
+          fi
+          case "${arn_parts[6]}" in
+            forge-import-webhook-*) ;;
+            *)
+              echo "::error::the App credentials secret must use the forge-import-webhook- name prefix"
+              exit 1
+              ;;
+          esac
+      - name: Download the built package
+        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: forge-import-webhook-package
+          path: .build/forge-import-webhook
+      - name: Upload the content-addressed Lambda package
+        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          ARTIFACT_BUCKET: ${{ steps.bootstrap.outputs.bucket }}
+          CODE_SHA: ${{ needs.package.outputs.sha }}
+        run: |
+          set -euo pipefail
+          aws s3 cp .build/forge-import-webhook/forge-import-webhook.zip \
+            "s3://$ARTIFACT_BUCKET/forge-import-webhook/$CODE_SHA.zip" \
+            --region "$AWS_REGION" --sse AES256 --only-show-errors
+      - name: Deploy or update the service stack
+        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          CFN_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_CFN_ROLE_ARN }}
+          ARTIFACT_BUCKET: ${{ steps.bootstrap.outputs.bucket }}
+          FORGE_API_ID: ${{ steps.bootstrap.outputs.api_id }}
+          APP_SECRET_ARN: ${{ vars.FORGE_WEBHOOK_APP_SECRET_ARN }}
+          APP_CLIENT_ID: ${{ vars.FORGE_WEBHOOK_APP_CLIENT_ID }}
+          INSTALLATION_ID: ${{ vars.FORGE_WEBHOOK_INSTALLATION_ID }}
+          MLFLOW_TRACKING_URI: ${{ vars.FORGE_WEBHOOK_MLFLOW_TRACKING_URI }}
+          MLFLOW_WORKSPACE: ${{ vars.FORGE_WEBHOOK_MLFLOW_WORKSPACE }}
+          ALARM_TOPIC_ARN: ${{ vars.FORGE_WEBHOOK_ALARM_TOPIC_ARN }}
+          LAMBDA_BOUNDARY_ARN: ${{ vars.FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN }}
+          CODE_SHA: ${{ needs.package.outputs.sha }}
+          IMPORT_BUTTON_ENABLED: ${{ vars.FORGE_IMPORT_BUTTON_ENABLED }}
+          REVIEWED_BUTTON: ${{ steps.settings.outputs.button }}
+        run: |
+          set -euo pipefail
+          parameters=(
+            RepositoryFullName="$GITHUB_REPOSITORY"
+            GitHubAppSlug=psap-playbooks-evidence
+            GitHubAppClientId="$APP_CLIENT_ID"
+            GitHubInstallationId="$INSTALLATION_ID"
+            AppCredentialsSecretArn="$APP_SECRET_ARN"
+            MlflowTrackingUri="$MLFLOW_TRACKING_URI"
+            MlflowWorkspace="$MLFLOW_WORKSPACE"
+            ForgeApiId="$FORGE_API_ID"
+            LambdaCodeBucket="$ARTIFACT_BUCKET"
+            LambdaCodeKey="forge-import-webhook/$CODE_SHA.zip"
+            LambdaPermissionsBoundaryArn="$LAMBDA_BOUNDARY_ARN"
+            ServiceVersion="$CODE_SHA"
+            # Pass the topic explicitly, including an empty value, so clearing
+            # the variable also clears the previous stack parameter.
+            AlarmTopicArn="${ALARM_TOPIC_ARN:-}"
+          )
+          # CloudFormation treats a parameter omitted on an existing stack as
+          # UsePreviousValue, so a reviewed template-default change would not
+          # apply. Always pass ImportButtonEnabled explicitly: the override
+          # when FORGE_IMPORT_BUTTON_ENABLED is set and valid, otherwise the
+          # reviewed default read from the watched template itself. Enabling
+          # or disabling readiness by default remains a reviewed change to a
+          # watched deployment path; flipping the variable alone deploys
+          # nothing because the workflow has no workflow_dispatch.
+          if [ -n "${IMPORT_BUTTON_ENABLED:-}" ]; then
+            case "$IMPORT_BUTTON_ENABLED" in
+              true|false) ;;
+              *)
+                echo "::error::FORGE_IMPORT_BUTTON_ENABLED must be true or false"
+                exit 1
+                ;;
+            esac
+            button="$IMPORT_BUTTON_ENABLED"
+          else
+            button="$REVIEWED_BUTTON"
+          fi
+          parameters+=(ImportButtonEnabled="$button")
+          aws cloudformation deploy \
+            --region "$AWS_REGION" \
+            --stack-name forge-import-webhook \
+            --template-file infra/forge-import-webhook/template.yaml \
+            --role-arn "$CFN_ROLE_ARN" \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "${parameters[@]}"
+      - name: Record the public endpoint
+        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+        run: |
+          set -euo pipefail
+          url=$(aws cloudformation describe-stacks \
+             --region "$AWS_REGION" --stack-name forge-import-webhook \
+             --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" \
+             --output text)
+          echo "Webhook URL: $url"
+          admission=$(aws cloudformation describe-stacks \
+             --region "$AWS_REGION" --stack-name forge-import-webhook \
+             --query "Stacks[0].Outputs[?OutputKey=='AdmissionUrl'].OutputValue" \
+             --output text)
+          echo "Workflow admission URL: $admission"
