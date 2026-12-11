@@ -1,9 +1,8 @@
 # GitHub OIDC identity bootstrap
 
-This directory defines the account identity prerequisite for
-`.github/workflows/deploy-forge-import-webhook.yml`. It is deliberately outside
-`infra/forge-import-webhook/` so an identity change does not trigger an
-application deployment.
+This directory defines the account identity prerequisite for the importer
+webhook. A change to `forge-import-webhook-deploy-role.yaml` on `main` triggers
+the protected deployment workflow; the workflow does not apply IAM changes.
 
 - `forge-import-webhook-deploy-role.yaml` creates the GitHub OIDC deploy role
   and its CloudFormation execution role.
@@ -16,9 +15,11 @@ application deployment.
   re-point the trust; the `GitHubOidcSubjectPrefix` parameter carries the
   prefix and its pattern rejects wildcards. The protected environment must
   restrict deployments to `main`.
-- Apply this template once through the organization's approved GitHub OIDC
-  bootstrap/identity pipeline, not through a local stack deployment. If no such
-  pipeline or existing organizational role exists, that is a separate approved
-  account-administrator prerequisite.
+- Apply the reviewed identity changes through the approved IAM process before
+  approving the deployment workflow. With `ForgeApiId` empty, the execution
+  role can create the named, tagged API and authorize tag-on-create against
+  the encoded `/v2/apis/*` target in the deployment region. Bind the exact API
+  ID after bootstrap to remove both pre-binding tag wildcards.
 
-See `docs/forge-import-webhook-aws.md` for the full runbook and inputs.
+See the [importer AWS runbook](../../docs/forge-import-webhook-aws.md) for the
+approval sequence, recovery procedure, and inputs.
