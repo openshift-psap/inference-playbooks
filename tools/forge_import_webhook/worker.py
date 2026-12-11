@@ -6,7 +6,8 @@ import secrets
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from forge_import_check import parse_external_id, same_selection
+from forge_import_check import (latest_action_check, parse_external_id, published_checks,
+                                same_selection)
 
 from . import envelope
 from .errors import PermanentError, TransientError
@@ -18,16 +19,8 @@ logger = logging.getLogger('forge_import_webhook.worker')
 ATTEMPT_ID = re.compile(r'[a-f0-9]{16}')
 MODES = {'dispatch', 'claim', 'watch', 'restore'}
 ACTIVE_RUN_STATUSES = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
-UNREPORTED_TITLE = 'Import did not report an outcome'
-UNREPORTED_SUMMARY = (
-    'The import workflow was accepted but did not report an outcome on this check. It may have '
-    'been canceled or replaced before it started, or it may have failed before the reporting '
-    'step. Check this PR\'s Actions runs for the attempt before retrying. This is not reported as '
-    'a successful or failed import.')
-UNKNOWN_DISPATCH_SUMMARY = (
-    'The import workflow was dispatched but its start could not be confirmed. Check this PR\'s '
-    'Actions runs before clicking **Import latest data** again. This is an unknown outcome, not a '
-    'confirmed failure.')
+TERMINAL_IMPORT = {'completed', 'failed', 'skipped'}
+UNRESOLVED_IMPORT = ('processing', 'dispatched', 'unknown', 'retry')
 
 
 def handler(event, context=None):
@@ -142,6 +135,17 @@ def _live_check_owned(check, repository, identity, attempt_id=None):
     return live
 
 
+def _reported(live):
+    return (live.get('status') == 'completed'
+            and live.get('conclusion') not in {None, 'action_required'})
+
+
+def _latest_action(check, repository, identity):
+    """Return the newest clickable check for the identity's pinned selection."""
+    checks = published_checks(repository, identity['head_sha'])
+    return latest_action_check(checks, identity['external_id'])
+
+
 def _dispatch(message, runtime, check, delivery_key):
     payload = message['payload']
     identity = _identity(check, payload)
@@ -187,9 +191,30 @@ def _dispatch(message, runtime, check, delivery_key):
         # no workflow run exists for this attempt.
         current = runtime.store.import_state(import_key)
         attempt_id = (current or {}).get('attempt_id')
-        if (current or {}).get('status') in {'processing', 'unknown', 'retry'} and isinstance(
+        status = (current or {}).get('status')
+        if (status == 'restore_ready' and current.get('restore_safe')
+                and isinstance(attempt_id, str) and ATTEMPT_ID.fullmatch(attempt_id)):
+            # A provably undelivered dispatch whose restore enqueue failed: the
+            # redelivered click resumes the same safe restoration.
+            _restore_no_dispatch(runtime, message, check, identity, import_key, delivery_key,
+                                 attempt_id, 'Import dispatch failed',
+                                 'The import workflow could not be dispatched, and the action '
+                                 'could not be restored yet. Click **Import latest data** again '
+                                 'once this check is restored.', now, 1, 'redelivery')
+            return
+        if status in {'processing', 'unknown', 'retry'} and isinstance(
                 attempt_id, str) and ATTEMPT_ID.fullmatch(attempt_id):
             _schedule(runtime, message, 'claim', 1, attempt_id, now, now)
+        elif (status == 'dispatched' and isinstance(attempt_id, str)
+              and ATTEMPT_ID.fullmatch(attempt_id)
+              and current.get('watch_pending', True)):
+            # The workflow was accepted but the post-dispatch watch handoff did
+            # not become durable. Retry only that handoff; never dispatch a
+            # second workflow for the same accepted attempt.
+            completed = _retry_watch(runtime, message, import_key, attempt_id, now)
+            _finish(runtime, delivery_key, 'completed' if completed else 'skipped',
+                    'watch handoff retried' if completed else 'watch handoff already settled', now)
+            return
         _finish(runtime, delivery_key, 'skipped', 'import already in progress', now)
         runtime.metrics.emit('ImportSkipped', outcome='already_importing')
         return
@@ -197,6 +222,13 @@ def _dispatch(message, runtime, check, delivery_key):
             None, 'action_required'}:
         _finish(runtime, delivery_key, 'skipped', 'the check already has an outcome', now)
         runtime.metrics.emit('ImportSkipped', outcome='already_reported')
+        return
+    newest = _latest_action(check, repository, identity)
+    if newest is not None and newest.get('id') != identity['check_run_id']:
+        # Immutable publication can leave older action-bearing checks behind.
+        # Only the newest non-retired check may dispatch.
+        _finish(runtime, delivery_key, 'skipped', 'a newer check carries this action', now)
+        runtime.metrics.emit('ImportSkipped', outcome='stale_action')
         return
     attempt_id = _new_attempt()
     secret = runtime.dispatch_secret()
@@ -207,6 +239,18 @@ def _dispatch(message, runtime, check, delivery_key):
         return
     _dispatch_claimed(message, runtime, check, delivery_key, identity, state, sender, import_key,
                       secret, attempt_id, next_attempt=1)
+
+
+def _retry_watch(runtime, message, import_key, attempt_id, now):
+    """Retry only the pending watch handoff for an accepted dispatch."""
+    _schedule(runtime, message, 'watch', 1, attempt_id, now, now)
+    if not runtime.store.set_import(import_key, 'dispatched', 'watch handed off', now=now,
+                                    attempt_id=attempt_id, watch_pending=False,
+                                    expect=('dispatched',)):
+        runtime.metrics.emit('ReconcileFenced', outcome='watch')
+        return False
+    runtime.metrics.emit('RecoveryWatchRetried')
+    return True
 
 
 def _dispatch_claimed(message, runtime, check, delivery_key, identity, state, sender, import_key,
@@ -221,7 +265,7 @@ def _dispatch_claimed(message, runtime, check, delivery_key, identity, state, se
         confirmed = _live_check_owned(check, repository, identity, attempt_id)
         if confirmed is None or confirmed.get('status') != 'in_progress':
             runtime.store.set_import(import_key, 'skipped', 'another attempt owns the import',
-                                     now=now, attempt_id=attempt_id)
+                                     now=now, attempt_id=attempt_id, expect=('processing',))
             _finish(runtime, delivery_key, 'skipped', 'another attempt owns the import', now)
             runtime.metrics.emit('DeliveryDuplicate', outcome='claim')
             return
@@ -234,15 +278,15 @@ def _dispatch_claimed(message, runtime, check, delivery_key, identity, state, se
             # restore and a retry click must not be locked out by a claim lease.
             runtime.store.set_import(import_key, 'failed',
                                      f'the check could not be marked in progress: {error}',
-                                     now=now, attempt_id=attempt_id)
+                                     now=now, attempt_id=attempt_id, expect=('processing',))
             _finish(runtime, delivery_key, 'failed', 'the check could not be marked in progress',
                     now)
             return
-        _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                       'Import dispatch failed',
-                       f'The import could not mark the check in progress: {error}. Check the App '
-                       'Checks write permission, then click **Import latest data** again.',
-                       now, next_attempt, 'claim')
+        _restore_no_dispatch(runtime, message, check, identity, import_key, delivery_key,
+                             attempt_id, 'Import dispatch failed',
+                             f'The import could not mark the check in progress: {error}. Check '
+                             'the App Checks write permission, then click **Import latest data** '
+                             'again.', now, next_attempt, 'claim')
         return
     except TransientError as error:
         _claim_ambiguous(message, runtime, check, identity, import_key, delivery_key, attempt_id,
@@ -254,44 +298,53 @@ def _dispatch_claimed(message, runtime, check, delivery_key, identity, state, se
     except ValueError as error:
         runtime.metrics.emit('DispatchPermanentFailure', outcome='configuration')
         logger.error('dispatch configuration error: %s', error)
-        _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                       'Import dispatch failed',
-                       'The import workflow could not be dispatched because its dispatch secret '
-                       'is missing. Restore the secret, then click **Import latest data** again.',
-                       now, next_attempt, 'configuration')
+        _restore_no_dispatch(runtime, message, check, identity, import_key, delivery_key,
+                             attempt_id, 'Import dispatch failed',
+                             'The import workflow could not be dispatched because its dispatch '
+                             'secret is missing. Restore the secret, then click **Import latest '
+                             'data** again.', now, next_attempt, 'configuration')
         return
     except PermanentError as error:
         runtime.metrics.emit('DispatchPermanentFailure', outcome='rejected')
         logger.error('dispatch permanently rejected: check=%s reason=%s',
                      identity['check_run_id'], error)
-        _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                       'Import dispatch failed',
-                       'The App could not dispatch the import workflow. Check the App Actions '
-                       'write permission and the `forge-evidence` environment, then click '
-                       '**Import latest data** again.',
-                       now, next_attempt, 'rejected')
+        _restore_no_dispatch(runtime, message, check, identity, import_key, delivery_key,
+                             attempt_id, 'Import dispatch failed',
+                             'The App could not dispatch the import workflow. Check the App Actions '
+                             'write permission and the `forge-evidence` environment, then click '
+                             '**Import latest data** again.', now, next_attempt, 'rejected')
         return
     except TransientError as error:
         _ambiguous(message, runtime, check, identity, import_key, delivery_key, attempt_id,
                    error, now, next_attempt)
         return
     if not runtime.store.set_import(import_key, 'dispatched', '', now=now,
-                                    attempt_id=attempt_id):
+                                    attempt_id=attempt_id, watch_pending=True,
+                                    expect=('processing', 'unknown')):
         # A newer attempt already replaced this one. Its check and outcome win.
         _finish(runtime, delivery_key, 'skipped', 'a newer import attempt replaced this one', now)
         runtime.metrics.emit('DispatchFenced')
         return
-    _finish(runtime, delivery_key, 'completed', 'dispatched', now)
     runtime.metrics.emit('ImportDispatched')
     logger.info('import dispatched: pr=%s check_run=%s attempt=%s run=%s requester=%s',
                 identity['number'], identity['check_run_id'], attempt_id, identity['run_id'], sender)
     try:
         _schedule(runtime, message, 'watch', 1, attempt_id, now, now)
     except TransientError as error:
-        # The workflow reports for itself; the watch is a bounded recovery net.
+        # Keep the accepted dispatch and the pending watch as separate durable
+        # state. Raising leaves the delivery retryable; redelivery schedules
+        # the watch for this owner without dispatching the workflow again.
         runtime.metrics.emit('RecoveryWatchFailed')
         logger.error('could not schedule the post-dispatch watch: check=%s reason=%s',
                      identity['check_run_id'], error)
+        raise
+    if not runtime.store.set_import(import_key, 'dispatched', 'watch handed off', now=now,
+                                    attempt_id=attempt_id, watch_pending=False,
+                                    expect=('dispatched',)):
+        _finish(runtime, delivery_key, 'skipped', 'a newer import attempt replaced this one', now)
+        runtime.metrics.emit('DispatchFenced')
+        return
+    _finish(runtime, delivery_key, 'completed', 'dispatched', now)
 
 
 def _claim_ambiguous(message, runtime, check, identity, import_key, delivery_key, attempt_id,
@@ -302,11 +355,11 @@ def _claim_ambiguous(message, runtime, check, identity, import_key, delivery_key
     except TransientError:
         runtime.store.set_import(import_key, 'unknown', 'claim reconciliation enqueue failed',
                                  now=now, lease_seconds=runtime.settings.lease_seconds,
-                                 attempt_id=attempt_id)
+                                 attempt_id=attempt_id, expect=('processing', 'unknown'))
         raise
     runtime.store.set_import(import_key, 'unknown', 'check claim outcome is ambiguous', now=now,
                              lease_seconds=runtime.settings.reconcile_delay_seconds,
-                             attempt_id=attempt_id)
+                             attempt_id=attempt_id, expect=('processing', 'unknown'))
     _finish(runtime, delivery_key, 'unknown', 'check claim outcome is ambiguous', now)
     runtime.metrics.emit('DispatchAmbiguous', outcome='claim')
     logger.warning('check claim outcome ambiguous; reconciliation queued: check=%s reason=%s',
@@ -315,11 +368,16 @@ def _claim_ambiguous(message, runtime, check, identity, import_key, delivery_key
 
 def _ambiguous(message, runtime, check, identity, import_key, delivery_key, attempt_id, error, now,
                next_attempt):
-    """A dispatch write may or may not have landed; reconcile instead of retrying blindly."""
+    """A dispatch write may or may not have landed.
+
+    Absence of a visible run is not proof that no request was accepted, and a
+    later PATCH of the attempt-owned check could overwrite an outcome that has
+    not become visible yet. Once the bounded retries are exhausted, keep the
+    attempt unresolved and leave the check untouched.
+    """
     if next_attempt > runtime.settings.max_dispatch_attempts:
-        _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                       'Import dispatch outcome unknown', UNKNOWN_DISPATCH_SUMMARY, now,
-                       next_attempt, 'dispatch')
+        _fail_closed(runtime, identity, import_key, delivery_key, attempt_id,
+                     'the import dispatch outcome is unknown', now)
         return
     try:
         _schedule(runtime, message, 'dispatch', next_attempt, attempt_id, now, now)
@@ -329,11 +387,11 @@ def _ambiguous(message, runtime, check, identity, import_key, delivery_key, atte
         # acknowledged as a duplicate with no recovery scheduled.
         runtime.store.set_import(import_key, 'unknown', 'dispatch and reconcile enqueue failed',
                                  now=now, lease_seconds=runtime.settings.lease_seconds,
-                                 attempt_id=attempt_id)
+                                 attempt_id=attempt_id, expect=('processing', 'unknown'))
         raise
     runtime.store.set_import(import_key, 'unknown', 'dispatch outcome is ambiguous', now=now,
                              lease_seconds=runtime.settings.lease_seconds,
-                             attempt_id=attempt_id)
+                             attempt_id=attempt_id, expect=('processing', 'unknown'))
     _finish(runtime, delivery_key, 'unknown', 'dispatch outcome is ambiguous', now)
     runtime.metrics.emit('DispatchAmbiguous')
     logger.warning('dispatch outcome ambiguous; reconciliation queued: check=%s reason=%s',
@@ -344,7 +402,7 @@ def _schedule(runtime, message, mode, attempt, attempt_id, now, dispatch_after):
     delay = runtime.settings.reconcile_delay_seconds * attempt
     if attempt >= runtime.settings.max_dispatch_attempts:
         # The final check is deliberately late enough to cover the attestation
-        # lifetime. Later cancellation still requires a manual recovery.
+        # lifetime. Later cancellation still requires manual inspection.
         delay = max(delay, timeout_seconds())
     runtime.queue.send(
         envelope.reconcile_message(message['payload'], message['delivery'], attempt,
@@ -354,6 +412,27 @@ def _schedule(runtime, message, mode, attempt, attempt_id, now, dispatch_after):
 
 def timeout_seconds():
     return 900
+
+
+def _fail_closed(runtime, identity, import_key, delivery_key, attempt_id, reason, now):
+    """Record an unresolved attempt without touching the action-bearing check.
+
+    A terminal run that did not report, an empty run listing, or an exhausted
+    dispatch window is not proof that the check has no outcome. The action stays
+    owned and the durable item stays unresolved; an operator must inspect the
+    PR's Actions runs. No recovery workflow is provided by this subset.
+    """
+    written = runtime.store.set_import(
+        import_key, 'unknown', reason, now=now, lease_seconds=runtime.settings.lease_seconds,
+        attempt_id=attempt_id, expect=UNRESOLVED_IMPORT)
+    if not written:
+        _finish(runtime, delivery_key, 'skipped', 'a concurrent consumer settled the import', now)
+        runtime.metrics.emit('ReconcileFenced')
+        return
+    _finish(runtime, delivery_key, 'unknown', reason, now)
+    runtime.metrics.emit('RecoveryUnknown', outcome='failed_closed')
+    logger.warning('import left unresolved without rewriting the check: check=%s reason=%s',
+                   identity['check_run_id'], reason)
 
 
 def _reconcile(message, runtime, check, delivery_key, mode, attempt_id):
@@ -371,9 +450,29 @@ def _reconcile(message, runtime, check, delivery_key, mode, attempt_id):
         logger.info('superseded reconciliation skipped: check=%s attempt=%s',
                     identity['check_run_id'], attempt_id)
         return
+    status = current.get('status')
+    if status in TERMINAL_IMPORT:
+        # A delayed watch or restore must never reopen a terminal state that
+        # this attempt already reached.
+        _finish(runtime, delivery_key, 'skipped', 'the import attempt is already settled', now)
+        runtime.metrics.emit('ReconcileFenced', outcome=mode)
+        return
+    if status == 'restore_ready' and mode != 'restore':
+        # Only the durable safe-restoration path may move this attempt.
+        _finish(runtime, delivery_key, 'skipped', 'an action restore is pending', now)
+        runtime.metrics.emit('ReconcileFenced', outcome=mode)
+        return
     if mode == 'restore':
-        _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                       UNREPORTED_TITLE, UNREPORTED_SUMMARY, now, attempt, 'restore')
+        if not current.get('restore_safe'):
+            _finish(runtime, delivery_key, 'skipped', 'this attempt cannot be restored in place',
+                    now)
+            runtime.metrics.emit('ReconcileFenced', outcome=mode)
+            return
+        _restore_no_dispatch(runtime, message, check, identity, import_key, delivery_key,
+                             attempt_id, 'Import dispatch failed',
+                             'The import workflow could not be dispatched. Click **Import latest '
+                             'data** again once this check is restored.',
+                             now, attempt, 'restore')
         return
     live = _live_check_owned(check, repository, identity)
     if live is None:
@@ -385,136 +484,141 @@ def _reconcile(message, runtime, check, delivery_key, mode, attempt_id):
         _finish(runtime, delivery_key, 'skipped', 'a newer attempt owns the check', now)
         runtime.metrics.emit('ReconcileFenced', outcome=mode)
         return
-    if live.get('status') == 'completed' and live.get('conclusion') not in {
-            None, 'action_required'}:
-        runtime.store.set_import(import_key, 'completed', 'the check already has an outcome',
-                                 now=now, attempt_id=attempt_id)
-        _finish(runtime, delivery_key, 'completed', 'the check already has an outcome', now)
+    if _reported(live):
+        _settle_completed(runtime, import_key, delivery_key, attempt_id,
+                          'the check already has an outcome', now)
         runtime.metrics.emit('ReconcileSettled', outcome=mode)
         return
     run = find_dispatch_run(check, repository, runtime.settings.workflow_file,
                             message.get('dispatch_after') or now, identity['check_run_id'],
                             attempt_id)
+    # A report can land between the first live read and the run lookup. Observe
+    # it before deciding anything; this read never authorises a write to the
+    # attempt-owned check.
+    observed = _live_check_owned(check, repository, identity)
+    if observed is not None and _reported(observed):
+        _settle_completed(runtime, import_key, delivery_key, attempt_id,
+                          'the check already has an outcome', now)
+        runtime.metrics.emit('ReconcileSettled', outcome=mode)
+        return
     if run is not None:
-        status, conclusion = run.get('status'), run.get('conclusion')
+        run_status = run.get('status')
         run_url = run.get('html_url') or ''
-        if status in ACTIVE_RUN_STATUSES:
-            runtime.store.set_import(import_key, 'dispatched', f'workflow run is {status}',
-                                     run_url=run_url, now=now, attempt_id=attempt_id)
+        if run_status in ACTIVE_RUN_STATUSES:
+            if not runtime.store.set_import(import_key, 'dispatched',
+                                            f'workflow run is {run_status}', run_url=run_url,
+                                            now=now, attempt_id=attempt_id,
+                                            expect=UNRESOLVED_IMPORT):
+                _finish(runtime, delivery_key, 'skipped',
+                        'a concurrent consumer settled the import', now)
+                runtime.metrics.emit('ReconcileFenced', outcome=mode)
+                return
             if attempt < runtime.settings.max_dispatch_attempts:
                 _schedule(runtime, message, 'watch', attempt + 1, attempt_id, now,
                           message.get('dispatch_after') or now)
-                _finish(runtime, delivery_key, 'completed', f'workflow run is {status}', now)
+                _finish(runtime, delivery_key, 'completed', f'workflow run is {run_status}', now)
             else:
-                _finish(runtime, delivery_key, 'unknown',
-                        'reconciliation stopped while the workflow was active', now)
-            runtime.metrics.emit('ReconcileActive', outcome=status)
+                _fail_closed(runtime, identity, import_key, delivery_key, attempt_id,
+                             f'reconciliation stopped while the workflow was {run_status}', now)
+            runtime.metrics.emit('ReconcileActive', outcome=run_status)
             logger.info('workflow still active: check=%s attempt=%s status=%s',
-                        identity['check_run_id'], attempt_id, status)
+                        identity['check_run_id'], attempt_id, run_status)
             return
-        # A terminal run that never completed the check is not a confirmed import.
-        summary = (f'{UNREPORTED_SUMMARY}\n\nWorkflow run: {run_url}\n'
-                   f'Conclusion: `{conclusion or "unknown"}`')
-        _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                       UNREPORTED_TITLE, summary, now, attempt, 'watch')
+        # A terminal run that did not report may still have written the check
+        # without GitHub recording the step. Never restore or rewrite it here.
+        _fail_closed(runtime, identity, import_key, delivery_key, attempt_id,
+                     'the workflow run is terminal without a visible reported outcome', now)
         return
-    if mode in {'dispatch', 'claim'}:
-        snapshot = check.pr_snapshot(repository, number)
-        if snapshot is None or snapshot['head_sha'] != identity['head_sha']:
-            runtime.store.set_import(import_key, 'failed', 'no workflow run and the PR moved',
-                                     now=now, attempt_id=attempt_id)
-            _finish(runtime, delivery_key, 'failed', 'no workflow run and the PR moved', now)
-            runtime.metrics.emit('ReconcileExhausted', outcome='stale')
-            return
-        state = check.discover(repository, number)
-        if (state['state'] not in {'available', 'imported'} or state['run_id'] != identity['run_id'] or
-                state['workspace'] != identity['workspace']):
-            _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                           'Import selection changed',
-                           'The check no longer pins an importable execution. Refresh the check '
-                           'and click the current action if evidence is still available.',
-                           now, attempt, 'selection')
-            return
-        if not runtime.store.set_import(import_key, 'retry', 'ready to re-dispatch', now=now,
-                                        attempt_id=attempt_id):
-            _finish(runtime, delivery_key, 'skipped', 'superseded import attempt', now)
-            runtime.metrics.emit('ReconcileFenced', outcome=mode)
-            return
-        if attempt >= runtime.settings.max_dispatch_attempts:
-            # Every bounded dispatch attempt has failed without leaving a run.
-            # Restore the action as an explicit unknown outcome, not a failure.
-            _restore_owned(runtime, message, check, identity, import_key, delivery_key,
-                           attempt_id, 'Import dispatch outcome unknown',
-                           UNKNOWN_DISPATCH_SUMMARY, now, attempt, 'dispatch')
-            return
-        sender = (payload.get('sender') or {}).get('login')
-        try:
-            permission = check.permission_of(repository, sender)
-        except PermanentError:
-            permission = None
-        if not isinstance(sender, str) or permission not in check.MAINTAINERS:
-            # The click-time permission gate is not durable. Re-check the same
-            # requester before creating another Actions run under that sender.
-            _restore_owned(runtime, message, check, identity, import_key, delivery_key,
-                           attempt_id, 'Import permission changed',
-                           'The maintainer who requested this import no longer has repository '
-                           'write permission. Refresh the check and click **Import latest data** '
-                           'again if it is still available.',
-                           now, attempt, 'permission')
-            return
-        # Read the secret before replacing the owner. A failed secrets read must
-        # leave the existing attempt and its recovery path intact.
-        secret = runtime.dispatch_secret()
-        new_attempt = _new_attempt()
-        if not runtime.store.claim_import(import_key, new_attempt, now=now,
-                                          lease_seconds=runtime.settings.lease_seconds):
-            _finish(runtime, delivery_key, 'skipped', 'another attempt owns reconciliation', now)
-            runtime.metrics.emit('DeliveryDuplicate', outcome='reconcile')
-            return
-        _dispatch_claimed(message, runtime, check, delivery_key, identity, state,
-                          sender, import_key,
-                          secret, new_attempt, next_attempt=attempt + 1)
-        return
-    # A watch with neither an active nor a terminal run: the accepted run never
-    # started, or was replaced before GitHub created it.
-    _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id,
-                   UNREPORTED_TITLE, UNREPORTED_SUMMARY, now, attempt, 'watch')
+    # No visible run cannot distinguish a lost dispatch response from a run
+    # GitHub has not exposed yet. Fail closed and leave the check untouched.
+    _fail_closed(runtime, identity, import_key, delivery_key, attempt_id,
+                 'no workflow run is visible for this attempt', now)
 
 
-def _restore_owned(runtime, message, check, identity, import_key, delivery_key, attempt_id, title,
-                   summary, now, attempt, mode):
-    """Restore the action only while this attempt still owns the import state."""
-    if not runtime.store.set_import(import_key, 'recovering', 'restoring the check action',
+def _settle_completed(runtime, import_key, delivery_key, attempt_id, reason, now):
+    if not runtime.store.set_import(import_key, 'completed', reason, now=now,
+                                    attempt_id=attempt_id,
+                                    expect=UNRESOLVED_IMPORT + ('restore_ready',)):
+        _finish(runtime, delivery_key, 'skipped', 'a concurrent consumer settled the import', now)
+        runtime.metrics.emit('ReconcileFenced')
+        return False
+    _finish(runtime, delivery_key, 'completed', reason, now)
+    return True
+
+
+def _restore_no_dispatch(runtime, message, check, identity, import_key, delivery_key, attempt_id,
+                         title, summary, now, attempt, mode):
+    """Restore in place only when no dispatch request can have been accepted.
+
+    The claim PATCH or the dispatch call failed before any workflow existed, so
+    no reporter can write this check. The durable ``restore_safe`` marker makes
+    a later retry (including a redelivered click) resume this same restoration;
+    a watch or a reconciliation never sets it.
+    """
+    repository = identity['repository']
+    live = _live_check(check, repository, identity['check_run_id'])
+    if not _check_matches(check, live, identity, attempt_id):
+        _finish(runtime, delivery_key, 'skipped', 'the check is no longer this selection', now)
+        runtime.metrics.emit('ReconcileFenced', outcome=mode)
+        return False
+    if _reported(live):
+        _settle_completed(runtime, import_key, delivery_key, attempt_id,
+                          'the check already has an outcome', now)
+        runtime.metrics.emit('ReconcileSettled', outcome=mode)
+        return False
+    if not runtime.store.set_import(import_key, 'restore_ready', 'restoring a failed dispatch',
                                     now=now, lease_seconds=runtime.settings.lease_seconds,
-                                    attempt_id=attempt_id):
+                                    attempt_id=attempt_id, restore_safe=True,
+                                    expect=('processing', 'unknown', 'restore_ready')):
         _finish(runtime, delivery_key, 'skipped', 'superseded import attempt', now)
         runtime.metrics.emit('ReconcileFenced', outcome=mode)
         return False
     try:
         check.restore_action(identity, title, summary)
     except (PermanentError, TransientError) as error:
-        runtime.store.set_import(import_key, 'recovering',
+        runtime.store.set_import(import_key, 'restore_ready',
                                  f'could not restore the check action: {error}', now=now,
                                  lease_seconds=runtime.settings.lease_seconds,
-                                 attempt_id=attempt_id)
-        _finish(runtime, delivery_key, 'unknown', 'could not restore the check action', now)
+                                 attempt_id=attempt_id, restore_safe=True,
+                                 expect=('restore_ready',))
         runtime.metrics.emit('RecoveryRestoreFailed', outcome=mode)
         logger.error('could not restore the check action: check=%s attempt=%s reason=%s',
                      identity['check_run_id'], attempt_id, error)
         if attempt < runtime.settings.max_dispatch_attempts:
             try:
                 _schedule(runtime, message, 'restore', attempt + 1, attempt_id, now, now)
-            except TransientError as schedule_error:
-                logger.error('could not schedule action restoration: check=%s reason=%s',
-                             identity['check_run_id'], schedule_error)
+            except TransientError:
+                # Keep the current delivery retryable under the same owner;
+                # acknowledging it would end restoration with attempts left.
+                logger.error('could not schedule action restoration: check=%s',
+                             identity['check_run_id'])
+                raise
+            _finish(runtime, delivery_key, 'unknown', 'restore retry scheduled', now)
+        else:
+            _finish(runtime, delivery_key, 'unknown', 'could not restore the check action', now)
         return False
-    runtime.store.set_import(import_key, 'failed', 'check action restored for a retry', now=now,
-                             attempt_id=attempt_id)
+    if not runtime.store.set_import(import_key, 'failed', 'check action restored for a retry',
+                                    now=now, attempt_id=attempt_id, expect=('restore_ready',)):
+        # The restore itself is idempotent, but an unconfirmed terminal write
+        # must not be reported as success. Keep the message retryable.
+        raise TransientError('could not acknowledge the restored import attempt')
     _finish(runtime, delivery_key, 'failed', 'check action restored for a retry', now)
     runtime.metrics.emit('RecoveryRestored', outcome=mode)
-    logger.warning('restored the import action after an unconfirmed outcome: check=%s attempt=%s',
-                   identity['check_run_id'], attempt_id)
+    logger.warning('restored the import action after a provably undelivered dispatch: '
+                   'check=%s attempt=%s', identity['check_run_id'], attempt_id)
     return True
+
+
+def _check_matches(check, live, identity, attempt_id):
+    if live is None:
+        return False
+    if (live.get('id') != identity['check_run_id'] or
+            live.get('name') != check.CHECK_NAME or
+            (live.get('app') or {}).get('slug') != check.app_slug() or
+            not same_selection(live.get('external_id'), identity['external_id'])):
+        return False
+    parsed = parse_external_id(live.get('external_id'))
+    return parsed is not None and parsed.get('attempt') == attempt_id
 
 
 def find_dispatch_run(check, repository, workflow, dispatched_after, check_run_id, attempt_id=None):

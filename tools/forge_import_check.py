@@ -44,6 +44,9 @@ MAINTAINERS = {'admin', 'maintain', 'write'}
 TARGET_IDENTITY = frozenset({'repository', 'pr_number', 'check_run_id', 'head_sha', 'run_id',
                              'workspace', 'attempt_id'})
 SELECTION_KEYS = ('repository', 'number', 'head', 'run_id', 'workspace')
+# Baseline checks left behind by the retired in-place refresh path. An immutable
+# publisher never writes an old action, and a click on one must not dispatch.
+SUPERSEDED_TITLES = frozenset({'Superseded'})
 
 
 class InputFile:
@@ -285,39 +288,71 @@ def published_checks(repository, head_sha):
             if (check.get('app') or {}).get('slug') == app_slug() and check.get('name') == CHECK_NAME]
 
 
-def superseded_payload():
-    return {'status': 'completed', 'conclusion': 'neutral', 'completed_at': timestamp(),
-            'output': {'title': 'Superseded',
-                       'summary': 'A newer Forge evidence check replaced this one. Use the latest check.'}}
+def same_publication(check, payload):
+    """True when a completed check already has the exact identity and conclusion.
+
+    GitHub has no conditional check-run update, and a click may PATCH the check
+    to an attempt-owned ``in_progress`` state at any moment. The publisher
+    therefore never updates an existing check run. It treats an equivalent
+    completed check as published and otherwise creates a new, immutable one.
+    The body text may become stale after a duplicate report comment; that is
+    deliberately preferred to overwriting an import claim or a reported
+    outcome. Enabled publications use action_required and disabled publications
+    use neutral, so the conclusion captures readiness without relying on the
+    write-only actions field being returned by GitHub.
+    """
+    return (check.get('status') == payload['status'] and
+            check.get('conclusion') == payload['conclusion'] and
+            check.get('external_id') == payload['external_id'])
+
+
+def latest_action_check(checks, selection_external_id):
+    """Return the newest clickable check for one pinned selection, if any.
+
+    Immutable publication can leave older action-bearing checks behind when the
+    selection changes and later moves back, or when a run reports. Only the
+    newest non-superseded check for the current selection is authoritative; a
+    click on an older one must not dispatch a second workflow.
+    """
+    candidates = [check for check in checks
+                  if check.get('status') == 'completed'
+                  and check.get('conclusion') == 'action_required'
+                  and (check.get('output') or {}).get('title') not in SUPERSEDED_TITLES
+                  and same_selection(check.get('external_id'), selection_external_id)]
+    return max(candidates, key=lambda check: check.get('id') or 0) if candidates else None
 
 
 def publish_check(repository, number, action_enabled=True):
-    """Create, update, or supersede the check run for the PR's current head."""
+    """Create the immutable check run for the PR's current head.
+
+    Existing check runs are read but never written. An in-flight import keeps
+    ownership of its selection; a completed check with the same identity and
+    conclusion already represents the current publication. Any other state is
+    published as a fresh check run, which also gives a deliberate reimport a
+    new check-run ID and therefore a new durable import key.
+    """
     state = discover(repository, number)
     if state['state'] in {'closed', 'fork'}:
         return {'published': False, 'state': state['state']}
-    head, desired = state['head_sha'], check_external_id(state)
+    head = state['head_sha']
+    content = check_payload(state, action_enabled)
     checks = published_checks(repository, head)
     # An in-flight import owns the check even though its external ID carries an
     # attempt fence. Match the pinned selection, not the exact attempt string.
-    current = next((check for check in checks
-                    if same_selection(check.get('external_id'), desired)), None)
-    if current is not None and current.get('status') in {'in_progress', 'queued'}:
-        # The import workflow owns this check until it reports an outcome.
+    matching = [check for check in checks
+                if same_selection(check.get('external_id'), content['external_id'])]
+    active = [check for check in matching
+              if check.get('status') in {'in_progress', 'queued'}]
+    if active:
+        current = max(active, key=lambda check: check.get('id') or 0)
         return {'published': False, 'state': 'importing', 'check_run_id': current['id']}
-    content = check_payload(state, action_enabled)
-    if current is not None:
-        check = github('PATCH', f"repos/{repository}/check-runs/{current['id']}", content)
-    else:
-        check = github('POST', f'repos/{repository}/check-runs', content)
-    for stale in checks:
-        if stale.get('id') == check.get('id') or stale.get('status') != 'completed':
-            continue
-        # Two open PRs can share a commit. Never supersede another PR's check.
-        pinned = parse_external_id(stale.get('external_id'))
-        if pinned is None or (pinned['repository'], pinned['number']) != (repository, number):
-            continue
-        github('PATCH', f'repos/{repository}/check-runs/{stale["id"]}', superseded_payload())
+    completed = [check for check in matching
+                 if check.get('status') == 'completed' and same_publication(check, content)]
+    if completed:
+        current = max(completed, key=lambda check: check.get('id') or 0)
+        return {'published': False, 'state': state['state'],
+                'check_run_id': current['id'], 'head_sha': head}
+    check = github('POST', f'repos/{repository}/check-runs', content)
     return {'published': True, 'state': state['state'], 'check_run_id': check['id'], 'head_sha': head}
 
 
@@ -408,6 +443,8 @@ def event_identity(payload):
         raise ValueError('check run is not the configured Forge evidence check')
     if check.get('status') != 'completed':
         raise ValueError('the import action requires a completed check run')
+    if (check.get('output') or {}).get('title') in SUPERSEDED_TITLES:
+        raise ValueError('the check was retired by a newer check')
     repository = repository_name((payload.get('repository') or {}).get('full_name'))
     pulls = check.get('pull_requests') or []
     if len(pulls) != 1:
@@ -509,6 +546,11 @@ def handle_event(payload, delivery=None):
             or not same_selection(live.get('external_id'), identity['external_id'])):
         return {'status': 'stale_check', 'http_status': 409,
                 'reason': 'the check run no longer matches this selection'}
+    latest = latest_action_check(published_checks(repository, identity['head_sha']),
+                                 identity['external_id'])
+    if latest is not None and latest.get('id') != identity['check_run_id']:
+        return {'status': 'stale_check', 'http_status': 409,
+                'reason': 'a newer check carries this import action'}
     if live.get('status') in {'in_progress', 'queued'}:
         return {'status': 'already_importing', 'http_status': 202,
                 'reason': 'this import was already requested'}
@@ -568,6 +610,8 @@ def report_outcome(expected, plan, summary, run_url,
         raise ValueError('the requested check run ID does not identify that check')
     if check.get('name') != CHECK_NAME or (check.get('app') or {}).get('slug') != app_slug():
         raise ValueError('refusing to update a check run owned by another app')
+    if (check.get('output') or {}).get('title') in SUPERSEDED_TITLES:
+        raise ValueError('the originating check was retired by a newer check')
     # The live check must still carry the signed repo, PR, head, run, and
     # workspace selection. This runs even when preparation failed and no plan
     # exists, so a failure is never reported to an arbitrary cross-PR check.

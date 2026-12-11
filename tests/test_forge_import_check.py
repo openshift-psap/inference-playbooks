@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from test_forge_evidence import forge_report
+from forge_import_webhook.errors import TransientError
 import forge_import_check as check
 
 
@@ -17,6 +18,7 @@ RUN = 'd' * 32
 OTHER_RUN = 'e' * 32
 WORKSPACE = 'forge-sandbox'
 ATTEMPT = 'a1b2c3d4e5f60718'
+OTHER_ATTEMPT = 'b1b2c3d4e5f60718'
 SLUG = 'psap-forge-evidence'
 CHECK_ID = 900
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,12 +56,14 @@ class Api:
         self.comments = comments if comments is not None else [report_comment()]
         self.tree = tree if tree is not None else {'sha': HEAD, 'truncated': False, 'tree': []}
         self.permissions = permissions if permissions is not None else {'maintainer': 'write'}
+        self.login = 'maintainer'
         self.checks = {HEAD: []} if checks is None else checks
         self.by_id = {}
         self.calls = []
         self.dispatches = []
         self.dispatch_error = None
         self.next_id = CHECK_ID + 1
+        self.on_checks = None
 
     def install(self, monkeypatch):
         monkeypatch.setattr(check, 'github', self)
@@ -67,6 +71,8 @@ class Api:
 
     def __call__(self, method, endpoint, payload=None, paginate=False):
         self.calls.append((method, endpoint, copy.deepcopy(payload)))
+        if endpoint == 'user':
+            return {'login': self.login}
         if endpoint == f'repos/{REPOSITORY}/pulls/34':
             return copy.deepcopy(self.pr)
         if endpoint.startswith(f'repos/{REPOSITORY}/issues/34/comments'):
@@ -80,10 +86,21 @@ class Api:
             return {'permission': self.permissions[login]}
         if endpoint.startswith(f'repos/{REPOSITORY}/commits/') and endpoint.split('?')[0].endswith('check-runs'):
             head = endpoint.split('?')[0].split('/')[4]
-            return [copy.deepcopy(item) for item in self.checks.get(head, [])]
+            items = [copy.deepcopy(item) for item in self.checks.get(head, [])]
+            for item in items:
+                self.by_id[item['id']] = copy.deepcopy(item)
+            if self.on_checks is not None:
+                self.on_checks()
+            return items
+        if endpoint.endswith('/dispatches'):
+            if self.dispatch_error is not None:
+                raise self.dispatch_error
+            self.dispatches.append(copy.deepcopy(payload))
+            return None
         if endpoint == f'repos/{REPOSITORY}/check-runs':
             assert method == 'POST'
-            value = {'id': self.next_id, 'check_run_url_repository': REPOSITORY, **payload}
+            value = {'id': self.next_id, 'check_run_url_repository': REPOSITORY,
+                     'app': {'slug': SLUG}, **payload}
             self.next_id += 1
             self.by_id[value['id']] = copy.deepcopy(value)
             self.checks.setdefault(payload['head_sha'], []).append(copy.deepcopy(value))
@@ -104,11 +121,6 @@ class Api:
             if payload.get('conclusion'):
                 value['status'] = 'completed'
             return copy.deepcopy(value)
-        if endpoint.endswith('/dispatches'):
-            if self.dispatch_error is not None:
-                raise self.dispatch_error
-            self.dispatches.append(copy.deepcopy(payload))
-            return None
         pytest.fail('unexpected GitHub request: ' + endpoint)
 
     def mutations(self):
@@ -136,9 +148,15 @@ def patched(api):
 
 
 def existing_check(external_id, status='completed', check_id=CHECK_ID, **extra):
-    return {'id': check_id, 'name': check.CHECK_NAME, 'head_sha': HEAD,
-            'app': {'slug': SLUG}, 'external_id': external_id, 'status': status,
-            'check_run_url_repository': REPOSITORY, **extra}
+    value = {'id': check_id, 'name': check.CHECK_NAME, 'head_sha': HEAD,
+             'app': {'slug': SLUG}, 'external_id': external_id, 'status': status,
+             'check_run_url_repository': REPOSITORY, **extra}
+    # GitHub reports the requested actions on an action-required check. Include
+    # them so the fixture matches what the publisher actually reads.
+    if value.get('conclusion') == 'action_required' and 'actions' not in extra:
+        value['actions'] = [{'label': 'Import latest data',
+                             'identifier': check.ACTION_IDENTIFIER}]
+    return value
 
 
 def pinned_external_id(tag=None, head=HEAD):
@@ -215,6 +233,32 @@ def test_the_action_is_opt_in_and_defaults_off(api):
     assert 'Import Forge evidence into open PR' in body['output']['summary']
 
 
+def test_turning_the_action_on_or_off_publishes_a_distinct_check(api):
+    # The opt-in is part of the immutable publication identity. An off check is
+    # neutral and button-less; enabling the action must create a new actionable
+    # check, not PATCH the old one.
+    off = check.publish_check(REPOSITORY, 34, action_enabled=False)
+    assert off['published'] is True
+    assert 'actions' not in api.by_id[off['check_run_id']]
+    again = check.publish_check(REPOSITORY, 34, action_enabled=False)
+    assert again['published'] is False and again['check_run_id'] == off['check_run_id']
+    assert len(published(api)) == 1
+
+    on = check.publish_check(REPOSITORY, 34, action_enabled=True)
+    assert on['published'] is True and on['check_run_id'] != off['check_run_id']
+    assert api.by_id[on['check_run_id']]['conclusion'] == 'action_required'
+    assert api.by_id[on['check_run_id']]['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
+    assert api.by_id[off['check_run_id']]['conclusion'] == 'neutral'
+    assert 'actions' not in api.by_id[off['check_run_id']]
+    # Disabling the opt-in again reuses the existing neutral publication rather
+    # than creating a duplicate; old action checks may remain visible because
+    # GitHub has no API to remove a button.
+    disabled = check.publish_check(REPOSITORY, 34, action_enabled=False)
+    assert disabled['published'] is False and disabled['check_run_id'] == off['check_run_id']
+    assert patched(api) == []
+    assert len(published(api)) == 2
+
+
 def test_already_imported_evidence_keeps_the_action_for_a_deliberate_reimport(api):
     api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
         {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/result.json'}]}
@@ -241,37 +285,127 @@ def test_truncated_tree_stays_available(api):
     assert check.publish_check(REPOSITORY, 34)['state'] == 'available'
 
 
-def test_import_transition_reuses_the_existing_check(api):
-    api.checks[HEAD] = [existing_check(pinned_external_id())]
+def test_import_transition_publishes_a_fresh_action_check(api):
+    old = existing_check(pinned_external_id(), conclusion='action_required')
+    api.checks[HEAD] = [old]
     api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
         {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-guidellm/result.json'}]}
     result = check.publish_check(REPOSITORY, 34, action_enabled=True)
     assert result['state'] == 'imported'
-    assert not published(api)
-    body = patched(api)[0]
+    assert result['published'] is True and result['check_run_id'] != CHECK_ID
+    body = published(api)[0]
     assert body['external_id'] == check.external_id(
         REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
+    # The published action check is immutable: the old action is not rewritten.
+    assert patched(api) == []
+    assert api.by_id[CHECK_ID]['external_id'] == pinned_external_id()
+    assert api.by_id[CHECK_ID]['conclusion'] == 'action_required'
 
 
-def test_repeat_publish_updates_the_same_check(api):
-    api.checks[HEAD] = [existing_check(pinned_external_id())]
+def test_repeat_publish_is_a_no_op(api):
+    api.checks[HEAD] = [existing_check(pinned_external_id(), conclusion='action_required')]
+    # The REST check-run response does not promise the write-only actions field.
+    api.checks[HEAD][0].pop('actions', None)
     result = check.publish_check(REPOSITORY, 34)
-    assert result['published'] is True
-    assert not published(api)
-    body = patched(api)[0]
-    assert body['external_id'] == pinned_external_id()
-    assert body['conclusion'] == 'action_required'
+    assert result['published'] is False
+    assert result['check_run_id'] == CHECK_ID
+    assert api.mutations() == []
 
 
-def test_refresh_supersedes_a_previous_selection(api):
-    api.checks[HEAD] = [existing_check(check.external_id(REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}'))]
-    check.publish_check(REPOSITORY, 34)
+def test_refresh_creates_a_new_selection_check_without_mutating_the_old_one(api):
+    api.checks[HEAD] = [existing_check(check.external_id(
+        REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}'), conclusion='action_required')]
+    result = check.publish_check(REPOSITORY, 34)
     created = published(api)[0]
     assert created['external_id'] == pinned_external_id()
-    superseded = patched(api)
-    assert len(superseded) == 1
-    assert superseded[0]['conclusion'] == 'neutral'
-    assert 'actions' not in superseded[0]
+    assert result['check_run_id'] != CHECK_ID
+    assert patched(api) == []
+    assert api.by_id[CHECK_ID]['external_id'] == check.external_id(
+        REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}')
+
+
+def test_publisher_never_overwrites_a_claim_made_after_its_snapshot(api):
+    old = existing_check(pinned_external_id(), conclusion='action_required')
+    api.checks[HEAD] = [old]
+    api.by_id[CHECK_ID] = copy.deepcopy(old)
+
+    def claim_after_snapshot():
+        api.by_id[CHECK_ID].update({'status': 'in_progress',
+                                    'external_id': attempted_external_id()})
+        api.checks[HEAD][0].update({'status': 'in_progress',
+                                    'external_id': attempted_external_id()})
+
+    api.on_checks = claim_after_snapshot
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
+    # The publisher saw an actionable check and wrote nothing. A click that
+    # claimed it in between is untouched, so no second dispatch is unlocked.
+    assert api.mutations() == []
+    assert result['check_run_id'] == CHECK_ID
+    assert api.by_id[CHECK_ID]['status'] == 'in_progress'
+    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id()
+
+
+def test_publisher_does_not_clobber_a_claim_when_the_selection_changes(api):
+    new = report_comment(comment_id=124, run_id=OTHER_RUN)
+    new['created_at'] = '2026-10-17T00:00:00Z'
+    api.comments = [report_comment(), new]
+    old = existing_check(check.external_id(REPOSITORY, 34, HEAD, f'{RUN}.{WORKSPACE}'),
+                         conclusion='action_required')
+    api.checks[HEAD] = [old]
+    api.by_id[CHECK_ID] = copy.deepcopy(old)
+
+    def claim_after_snapshot():
+        api.by_id[CHECK_ID].update({'status': 'in_progress',
+                                    'external_id': attempted_external_id(attempt=OTHER_ATTEMPT)})
+
+    api.on_checks = claim_after_snapshot
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
+    assert result['published'] is True and result['check_run_id'] != CHECK_ID
+    assert api.by_id[CHECK_ID]['status'] == 'in_progress'
+    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id(attempt=OTHER_ATTEMPT)
+    assert patched(api) == []
+
+
+def test_published_outcome_gets_a_fresh_action_check_for_a_reimport(api):
+    old = existing_check(attempted_external_id(), conclusion='success')
+    api.checks[HEAD] = [old]
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
+    assert result['published'] is True and result['check_run_id'] != CHECK_ID
+    fresh = api.by_id[result['check_run_id']]
+    assert fresh['conclusion'] == 'action_required'
+    assert fresh['external_id'] == pinned_external_id()
+    # The old success and its button-less summary are preserved.
+    assert api.by_id[CHECK_ID]['conclusion'] == 'success'
+    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id()
+    assert patched(api) == []
+
+
+def test_completed_import_gets_a_fresh_imported_action_check(api):
+    old = existing_check(attempted_external_id(), conclusion='success',
+                         output={'title': 'Evidence imported', 'summary': 'done'})
+    api.checks[HEAD] = [old]
+    api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
+        {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-guidellm/result.json'}]}
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
+    assert result['state'] == 'imported'
+    assert result['published'] is True and result['check_run_id'] != CHECK_ID
+    fresh = api.by_id[result['check_run_id']]
+    assert fresh['conclusion'] == 'action_required'
+    assert fresh['external_id'] == check.external_id(
+        REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
+    # The successful import outcome and its click identity are preserved.
+    assert api.by_id[CHECK_ID]['conclusion'] == 'success'
+    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id()
+    assert patched(api) == []
+
+
+def test_retryable_failure_outcome_gets_a_fresh_action_check(api):
+    old = existing_check(attempted_external_id(), conclusion='failure')
+    api.checks[HEAD] = [old]
+    result = check.publish_check(REPOSITORY, 34, action_enabled=True)
+    assert result['published'] is True and result['check_run_id'] != CHECK_ID
+    assert api.by_id[result['check_run_id']]['conclusion'] == 'action_required'
+    assert api.by_id[CHECK_ID]['conclusion'] == 'failure'
 
 
 def test_refresh_does_not_clobber_an_in_progress_import(api):
@@ -646,6 +780,14 @@ def test_report_refuses_another_apps_check(reporting):
         check.report_outcome(target(), plan(), '', 'url', 'success', 'publish', 'success')
 
 
+def test_report_refuses_a_retired_check(reporting):
+    reporting.by_id[CHECK_ID]['output'] = {'title': 'Superseded',
+                                           'summary': 'use the newer check'}
+    with pytest.raises(ValueError, match='retired'):
+        check.report_outcome(target(), plan(), '', 'url', 'success', 'publish', 'success')
+    assert reporting.mutations() == []
+
+
 @pytest.mark.parametrize('value', [None, {}, {'repository': REPOSITORY}])
 def test_report_requires_a_complete_authenticated_target(reporting, value):
     with pytest.raises(ValueError, match='authenticated outcome target'):
@@ -728,11 +870,15 @@ def test_publish_treats_an_attempt_owned_check_as_the_same_selection(api):
     assert api.mutations() == []
 
 
-def test_publish_refreshes_a_completed_attempt_owned_check(api):
-    api.checks[HEAD] = [existing_check(attempted_external_id(), status='completed')]
+def test_publish_preserves_a_completed_attempt_owned_check(api):
+    api.checks[HEAD] = [existing_check(attempted_external_id(), status='completed',
+                                       conclusion='success')]
     result = check.publish_check(REPOSITORY, 34)
     assert result['published'] is True
-    assert api.by_id[CHECK_ID]['external_id'] == pinned_external_id()
+    assert result['check_run_id'] != CHECK_ID
+    assert patched(api) == []
+    assert api.by_id[CHECK_ID]['conclusion'] == 'success'
+    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id()
 
 
 def test_import_workflow_preserves_trust_and_reports_to_the_check():
@@ -784,6 +930,16 @@ def test_import_workflow_preserves_trust_and_reports_to_the_check():
     assert steps.index(upload) < steps.index(publish)
     assert 'checkout' not in upload['with']['path']
     assert document['concurrency']['cancel-in-progress'] is False
+
+
+def test_a_retired_check_action_cannot_be_clicked(api):
+    payload = payload_for()
+    payload['check_run']['output'] = {'title': 'Superseded',
+                                      'summary': 'use the newer check'}
+    result = check.handle_event(payload)
+    assert result['status'] == 'rejected' and result['http_status'] == 400
+    assert 'retired' in result['reason']
+    assert api.mutations() == []
 
 
 def test_manual_import_cannot_target_a_check_from_a_raw_input():

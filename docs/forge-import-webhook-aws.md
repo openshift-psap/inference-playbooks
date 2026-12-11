@@ -46,12 +46,16 @@ Worker Lambda  (512 MB, 60 s, unreserved; SQS max concurrency 5,
   - PATCH check to in_progress under a new attempt owner, then dispatch
     benchmark-import-pr.yml with the short-lived HMAC attestation
   - ambiguous claim or dispatch transport outcome: mark unknown, queue a
-    delayed reconciliation under the same owner, match the run by
-    `(check <id>) attempt <owner>` display title, then adopt, restore, or
-    re-dispatch under a fresh owner
-  - accepted dispatch: queue a bounded post-dispatch watch that restores the
-    action if the run is canceled or replaced before it reports
-  - permanent rejection: restore the action button and record the failure
+    delayed reconciliation under the same owner, and match the run by
+    `(check <id>) attempt <owner>` display title; an attempt that cannot be
+    proven to have produced no report is left unresolved with the check
+    untouched (no in-place rewrite, no blind re-dispatch)
+  - accepted dispatch: persist `dispatched` plus `watch_pending`, enqueue a
+    bounded post-dispatch watch, and clear the pending flag only after the
+    handoff; a lost handoff retries the watch without dispatching again
+  - pre-dispatch failure only: restore the action button under a durable
+    `restore_safe` marker and record the failure; a failed restore enqueue keeps
+    the delivery retryable under the same owner
         |
         v
 Trusted Actions workflow on refs/heads/main
@@ -401,14 +405,14 @@ appears only after approval. Do not weaken the import job's protection to avoid
 that. If reviewers are required for the import job, approve the run within the
 15-minute attestation lifetime. A later approval starts the workflow, but
 `verify-dispatch` rejects the expired attestation, so the reporting token and the
-check report are skipped, and the final watch may already have observed the
-waiting run and scheduled no further recovery. That can leave the check showing
-the import as in progress even though nothing was imported. Cancel the stale run,
-then use the manual `Import Forge evidence into open PR` workflow with the PR
-number and report comment ID: it needs no attestation, while another button click
-is refused until the check is no longer in progress. A pushed import commit is
-what makes the publisher create a fresh check, so dispatch the import promptly
-after approval.
+check report are skipped. The watch then finds a terminal run without a reported
+outcome and fails closed: the check keeps showing the import as in progress and
+no automatic recovery path exists in this version. Cancel the stale run, then
+use the manual `Import Forge evidence into open PR` workflow with the PR number
+and report comment ID: it needs no attestation, while another button click is
+refused until a fresh check is published. A pushed import commit is what makes
+the publisher create a fresh check, so dispatch the import promptly after
+approval.
 
 ## Sequencing
 
@@ -511,8 +515,14 @@ Order matters: stop creating and receiving clicks before changing resources.
   and matched on the title, not on dispatch inputs. The watch is bounded by
   `MAX_DISPATCH_ATTEMPTS`/`RECONCILE_DELAY_SECONDS`; a run still active or
   waiting for approval at the last check is recorded as unknown and left alone.
-  Cancellation after that bound, a dispatch with no run at all after all
-  retries, or an action that cannot be restored still needs a maintainer to
-  inspect the PR's Actions runs and retry manually.
+  Cancellation after that bound, a dispatch with no visible run after all
+  retries, or an attempt that cannot be proven undelivered stays unresolved with
+  the check untouched. A maintainer must inspect the PR's Actions runs and use
+  the manual import workflow; no automatic recovery is provided here.
+- **Open issues.** The terminal/no-run recovery gap (issues 2 and 4 in the
+  recovery review) remains open, and cross-check concurrency for one head is not
+  prevented because no per-head execution owner is added. The CLI
+  `handle-event` path still has no durable store, so this AWS receiver/worker is
+  the only durable production path.
 - CloudWatch alarms have no actions until an approved SNS topic is supplied.
 - Cost figures are estimates for low volume, not a billing guarantee.
