@@ -1,10 +1,15 @@
 """GitHub OIDC deployment workflow and identity-role contract."""
 import fnmatch
 import importlib.util
+import os
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
+
+from forge_import_webhook.settings import WorkerSettings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +28,85 @@ DEPLOY_PATHS = {
     '.github/workflows/deploy-forge-import-webhook.yml',
 }
 ENVIRONMENT = 'forge-import-webhook-production'
+
+# A complete, legit worker environment with placeholder identifiers only;
+# no secret values. Isolated from the process environment so each settings
+# test controls every variable it asserts on.
+WORKER_ENV = {
+    'GITHUB_REPOSITORY': 'openshift-psap/inference-playbooks',
+    'FORGE_INGEST_APP_SLUG': 'psap-playbooks-evidence',
+    'GITHUB_APP_CLIENT_ID': 'Iv1.example0000',
+    'APP_CREDENTIALS_SECRET_ARN': (
+        'arn:aws:secretsmanager:us-east-1:123456789012:'
+        'secret:forge-import-webhook-app-aaaa'),
+    'DISPATCH_SECRET_ARN': (
+        'arn:aws:secretsmanager:us-east-1:123456789012:'
+        'secret:forge-import-webhook-dispatch-bbbb'),
+    'QUEUE_URL': ('https://sqs.us-east-1.amazonaws.com/123456789012/'
+                  'forge-import-webhook-production-imports'),
+    'IDEMPOTENCY_TABLE': 'forge-import-webhook-production-idempotency',
+    'IMPORT_WORKFLOW': 'benchmark-import-pr.yml',
+    'MLFLOW_TRACKING_URI': 'https://mlflow.example.com',
+}
+
+WORKER_ENV_NAMES = (
+    'GITHUB_REPOSITORY', 'FORGE_INGEST_APP_SLUG', 'GITHUB_APP_CLIENT_ID',
+    'GITHUB_INSTALLATION_ID', 'APP_CREDENTIALS_SECRET_ARN',
+    'DISPATCH_SECRET_ARN', 'QUEUE_URL', 'IDEMPOTENCY_TABLE',
+    'IMPORT_WORKFLOW', 'DISPATCH_REF', 'MLFLOW_TRACKING_URI',
+    'MLFLOW_WORKSPACE', 'MAX_PAYLOAD_BYTES', 'MAX_DISPATCH_ATTEMPTS',
+    'RECONCILE_DELAY_SECONDS', 'DELIVERY_TTL_SECONDS', 'SERVICE_VERSION',
+    'LOG_LEVEL', 'IMPORT_BUTTON_ENABLED',
+)
+
+# The workflow steps under test are executed verbatim under bash with a
+# stubbed ``aws``; no network, live AWS account, or credentials are used.
+STUB_AWS = '''#!/usr/bin/env bash
+aws() { printf '%s\\n' "$*"; }
+'''
+
+STUB_STS = '''#!/usr/bin/env bash
+aws() {
+  case "$*" in
+    *get-caller-identity*)
+      printf '%s\\t%s\\n' "$STS_ACCOUNT" "$STS_ARN"
+      ;;
+    *)
+      echo "::error::unexpected aws call: $*" >&2
+      return 1
+      ;;
+  esac
+}
+'''
+
+DEPLOY_ENV = {
+    'GITHUB_REPOSITORY': 'openshift-psap/inference-playbooks',
+    'APP_CLIENT_ID': 'Iv1.example0000',
+    'INSTALLATION_ID': '12345678',
+    'APP_SECRET_ARN': ('arn:aws:secretsmanager:us-east-1:123456789012:'
+                       'secret:forge-import-webhook-app-aaaa'),
+    'MLFLOW_TRACKING_URI': 'https://mlflow.example.com',
+    'MLFLOW_WORKSPACE': 'default',
+    'ARTIFACT_BUCKET': 'forge-import-webhook-artifacts-123456789012-us-east-1',
+    'CODE_SHA': '0123456789abcdef0123456789abcdef01234567',
+    'LAMBDA_BOUNDARY_ARN': ('arn:aws:iam::123456789012:policy/'
+                            'forge-import-identity-lambda-boundary'),
+    'AWS_REGION': 'us-east-1',
+    'CFN_ROLE_ARN': ('arn:aws:iam::123456789012:role/'
+                     'forge-import-identity-cfn-execution'),
+}
+
+
+def run_deploy_step(name, *, cwd, env, harness):
+    """Execute one parsed deploy step's real bash script with the harness."""
+    document = workflow()
+    script = next(step['run'] for step in document['jobs']['deploy']['steps']
+                  if step.get('name') == name)
+    return subprocess.run(
+        ['bash', '-c', harness + script],
+        cwd=str(cwd),
+        env={'PATH': os.environ['PATH'], **env},
+        capture_output=True, text=True)
 
 
 def load_yaml(path):
@@ -64,6 +148,16 @@ def actions(statement):
 def statements(role):
     for policy in role['Properties']['Policies']:
         yield from policy['PolicyDocument']['Statement']
+
+
+@pytest.fixture
+def worker_env(monkeypatch):
+    """Isolate the worker settings environment; returns monkeypatch."""
+    for name in WORKER_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in WORKER_ENV.items():
+        monkeypatch.setenv(name, value)
+    return monkeypatch
 
 
 def test_workflow_triggers_only_on_main_pushes_to_deploy_inputs():
@@ -433,6 +527,205 @@ def test_worker_processes_one_queue_record_per_invocation():
     # A batch shares the function timeout, so one slow import would let the
     # records behind it expire before they are handled.
     assert mapping['Properties']['BatchSize'] == 1
+
+
+def test_worker_settings_accept_the_deployed_delivery_ttl(worker_env):
+    # Regression: the stack template pins DELIVERY_TTL_SECONDS to 30 days.
+    # The shared _integer cap used to reject both the deployed value and the
+    # built-in default, so from_env raised before the worker could process a
+    # single SQS record.
+    service = load_yaml(SERVICE)
+    deployed = service['Resources']['WorkerFunction']['Properties'][
+        'Environment']['Variables']['DELIVERY_TTL_SECONDS']
+    assert deployed == '2592000'
+    assert WorkerSettings.from_env().delivery_ttl_seconds == 2_592_000
+    worker_env.setenv('DELIVERY_TTL_SECONDS', deployed)
+    assert WorkerSettings.from_env().delivery_ttl_seconds == 2_592_000
+
+
+def test_worker_settings_bound_the_delivery_ttl_range(worker_env):
+    # One hour is the smallest useful claim TTL; one year is the largest the
+    # worker may claim durability for.
+    for value in ('3599', '31536001', 'not-an-integer'):
+        worker_env.setenv('DELIVERY_TTL_SECONDS', value)
+        with pytest.raises(ValueError, match='DELIVERY_TTL_SECONDS'):
+            WorkerSettings.from_env()
+
+
+def test_app_secret_parameter_matches_the_permissions_boundary():
+    # The boundary only allows secrets named <service stack>-*, whose default
+    # is forge-import-webhook. A correctly shaped foreign ARN would pass a
+    # loose parameter pattern and fail at the first credential read, so the
+    # parameter enforces the ARN shape and prefix.
+    pattern = load_yaml(SERVICE)['Parameters']['AppCredentialsSecretArn'][
+        'AllowedPattern']
+    assert ':secret:forge-import-webhook-' in pattern
+    assert '[0-9]{12}' in pattern
+
+    identity = load_yaml(IDENTITY)
+    boundary = identity['Resources']['LambdaPermissionsBoundary']
+    secret_reads = [statement
+                    for statement in boundary['Properties']['PolicyDocument']['Statement']
+                    if 'secretsmanager:GetSecretValue' in actions(statement)]
+    assert len(secret_reads) == 1
+    assert secret_reads[0]['Resource'] == [
+        'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:'
+        '${AWS::AccountId}:secret:${ServiceStackName}-*']
+    assert identity['Parameters']['ServiceStackName']['Default'] == (
+        'forge-import-webhook')
+
+
+def test_workflow_matches_the_app_secret_with_the_deployed_identity():
+    deploy_steps = workflow()['jobs']['deploy']['steps']
+    names = [step.get('name', '') for step in deploy_steps]
+    preflight = names.index(
+        'Refuse an App secret outside the deployment identity')
+    first_deploy = next(index for index, step in enumerate(deploy_steps)
+                        if 'aws cloudformation deploy' in step.get('run', ''))
+    # The identity comparison must run after the role is assumed and before
+    # any stack is deployed.
+    assert preflight < first_deploy
+    script = deploy_steps[preflight]['run']
+    assert 'aws sts get-caller-identity' in script
+    assert "'[Account, Arn]'" in script
+    # A secret ARN splits into seven colon-separated fields; the service is
+    # secretsmanager, the resource is secret:<name>, and the name must carry
+    # the boundary's prefix.
+    assert '-ne 7' in script
+    assert 'secretsmanager' in script
+    assert 'forge-import-webhook-*)' in script
+    # The template pattern accepts any aws* partition, so the secret
+    # partition must also match the assumed identity's, not only its account.
+    assert 'identity_parts' in script
+    assert 'deployment partition' in script
+    # Only the ARN shape, account, region, partition, and prefix are
+    # compared; the deployment role never reads the secret value.
+    assert 'get-secret-value' not in WORKFLOW.read_text()
+
+
+def test_preflight_rejects_foreign_identities_before_any_deploy():
+    # Execute the real preflight bash with a stubbed STS identity. A secret
+    # ARN from another account, region, partition, or name prefix must be
+    # refused before the artifact stack deploys.
+    name = 'Refuse an App secret outside the deployment identity'
+    valid = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:forge-import-webhook-app-AbC123'
+    cases = [
+        # (label, secret ARN, region, STS account, STS Arn, exit code)
+        ('matching identity', valid, 'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/forge-import-identity-github-deploy', 0),
+        ('foreign partition', 'arn:aws-us-gov:secretsmanager:us-east-1:123456789012:secret:forge-import-webhook-app',
+         'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/x', 1),
+        ('identity in another partition', valid, 'us-east-1', '123456789012',
+         'arn:aws-us-gov:iam::123456789012:role/x', 1),
+        ('bogus partition', 'arn:awsfoo:secretsmanager:us-east-1:123456789012:secret:forge-import-webhook-app',
+         'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/x', 1),
+        ('foreign account', 'arn:aws:secretsmanager:us-east-1:111111111111:secret:forge-import-webhook-app',
+         'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/x', 1),
+        ('foreign region', 'arn:aws:secretsmanager:eu-west-1:123456789012:secret:forge-import-webhook-app',
+         'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/x', 1),
+        ('foreign prefix', 'arn:aws:secretsmanager:us-east-1:123456789012:secret:other-service-app',
+         'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/x', 1),
+        ('malformed field count', 'arn:aws:secretsmanager:us-east-1:123456789012:forge-import-webhook-app',
+         'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/x', 1),
+        ('wrong service', 'arn:aws:ssm:us-east-1:123456789012:secret:forge-import-webhook-app',
+         'us-east-1', '123456789012',
+         'arn:aws:iam::123456789012:role/x', 1),
+    ]
+    for label, arn, region, account, identity, expected in cases:
+        result = run_deploy_step(name, cwd=ROOT, harness=STUB_STS, env={
+            'APP_SECRET_ARN': arn,
+            'AWS_REGION': region,
+            'STS_ACCOUNT': account,
+            'STS_ARN': identity,
+        })
+        assert result.returncode == expected, (
+            f'{label}: rc={result.returncode}\n{result.stdout}{result.stderr}')
+
+
+def test_service_stack_always_passes_the_reviewed_readiness_explicitly():
+    # CloudFormation treats a parameter omitted on an existing stack as
+    # UsePreviousValue, so a reviewed template-default change would never
+    # apply. Every deployment must pass ImportButtonEnabled explicitly: the
+    # override when valid, otherwise the reviewed default read from the
+    # watched template with a safe loader — no duplicated hardcode, no
+    # unsafe YAML load.
+    scripts = '\n'.join(step.get('run', '') for step in steps(workflow()))
+    assert 'parameters+=(ImportButtonEnabled="$button")' in scripts
+    assert 'FORGE_IMPORT_BUTTON_ENABLED must be true or false' in scripts
+    assert 'the template ImportButtonEnabled default must be true or false' in scripts
+    assert 'yaml.SafeLoader' in scripts
+    assert 'Loader=TemplateLoader' in scripts
+    assert 'yaml.unsafe_load' not in scripts
+    assert 'yaml.full_load' not in scripts
+    assert 'FullLoader' not in scripts
+    # No duplicated default: the literal values come only from the override
+    # variable or the parsed template.
+    assert 'ImportButtonEnabled=false' not in scripts
+    assert 'ImportButtonEnabled=true' not in scripts
+    # The parser pin matches the repository's pinned requirements.
+    requirements = (ROOT / 'tools' / 'requirements.txt').read_text()
+    assert 'PyYAML==6.0.2' in requirements
+    parser_steps = [step for step in steps(workflow())
+                    if 'PyYAML==6.0.2' in step.get('run', '')]
+    assert len(parser_steps) == 1
+    parameter = load_yaml(SERVICE)['Parameters']['ImportButtonEnabled']
+    assert parameter['Default'] == 'false'
+    assert parameter['AllowedValues'] == ['false', 'true']
+
+
+def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):
+    # Execute the real service-stack bash with a stubbed aws and capture the
+    # actual --parameter-overrides. An existing-stack update must carry an
+    # explicit ImportButtonEnabled for both the reviewed template default
+    # and the override; a reviewed default transition must apply without
+    # the variable.
+    name = 'Deploy or update the service stack'
+
+    def overrides(result):
+        assert result.returncode == 0, result.stdout + result.stderr
+        deploy = next(line for line in result.stdout.splitlines()
+                      if 'cloudformation deploy' in line
+                      and '--stack-name forge-import-webhook ' in line + ' ')
+        return deploy
+
+    # Variable unset: the reviewed template default ('false') is passed
+    # explicitly, read from the real watched template.
+    result = run_deploy_step(name, cwd=ROOT, harness=STUB_AWS, env={
+        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': ''})
+    assert 'ImportButtonEnabled=false' in overrides(result)
+
+    # Explicit override wins over the template default.
+    result = run_deploy_step(name, cwd=ROOT, harness=STUB_AWS, env={
+        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': 'true'})
+    assert 'ImportButtonEnabled=true' in overrides(result)
+
+    # A reviewed default transition (false -> true) merged to main applies
+    # on the existing-stack update with the variable still unset.
+    template_dir = tmp_path / 'infra' / 'forge-import-webhook'
+    template_dir.mkdir(parents=True)
+    (template_dir / 'template.yaml').write_text(
+        "Parameters:\n"
+        "  ImportButtonEnabled:\n"
+        "    Type: String\n"
+        "    Default: 'true'\n"
+        "    AllowedValues: ['false', 'true']\n")
+    result = run_deploy_step(name, cwd=tmp_path, harness=STUB_AWS, env={
+        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': ''})
+    assert 'ImportButtonEnabled=true' in overrides(result)
+
+    # An invalid override is refused before any deploy call. GitHub Actions
+    # workflow commands travel on stdout.
+    result = run_deploy_step(name, cwd=ROOT, harness=STUB_AWS, env={
+        **DEPLOY_ENV, 'IMPORT_BUTTON_ENABLED': 'yes'})
+    assert result.returncode == 1
+    assert 'FORGE_IMPORT_BUTTON_ENABLED must be true or false' in result.stdout
+    assert 'cloudformation deploy' not in result.stdout
 
 
 

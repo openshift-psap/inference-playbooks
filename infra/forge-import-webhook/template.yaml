@@ -59,10 +59,18 @@ Parameters:
     Description: Installation ID; leave empty to discover it from the repository.
   AppCredentialsSecretArn:
     Type: String
-    AllowedPattern: 'arn:aws[a-z-]*:secretsmanager:[^\s]+'
+    # The Lambda permissions boundary only allows secrets named
+    # forge-import-webhook-* in the deployment account and region, so the
+    # parameter enforces the partition, region, 12-digit account, and name
+    # prefix. The deployment workflow additionally compares the account and
+    # region against the assumed deployment identity before deploying.
+    AllowedPattern: '^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:forge-import-webhook-[A-Za-z0-9/_+=.@-]+$'
     Description: >-
-      Pre-created secret containing JSON keys client_id and private_key for the
-      evidence App. The private key is never placed in the function environment.
+      Pre-created secret in the deployment account and region, named with the
+      forge-import-webhook- prefix so the Lambda permissions boundary covers
+      it. It must contain JSON keys client_id and private_key; the private key
+      is never placed in the function environment and the deployment role
+      never reads its value.
   MlflowTrackingUri:
     Type: String
     AllowedPattern: 'https://[^\s]+'
@@ -129,7 +137,12 @@ Parameters:
     Type: String
     Default: 'false'
     AllowedValues: ['false', 'true']
-    Description: Allow recovery to publish a fresh action under the repository readiness decision.
+    Description: >-
+      Allow recovery to publish a fresh action under the repository readiness
+      decision. Enabling readiness is a reviewed change to this default merged
+      to main, which redeploys the stack; the FORGE_IMPORT_BUTTON_ENABLED
+      environment variable is an explicit override and must stay consistent
+      with the reviewed default.
   ReconcileDelaySeconds:
     Type: Number
     Default: 120

@@ -109,7 +109,11 @@ class WorkerSettings:
             max_payload_bytes=_integer('MAX_PAYLOAD_BYTES', 200_000, maximum=262_144),
             max_dispatch_attempts=_integer('MAX_DISPATCH_ATTEMPTS', 3, maximum=5),
             reconcile_delay_seconds=_integer('RECONCILE_DELAY_SECONDS', 120, maximum=900),
-            delivery_ttl_seconds=_integer('DELIVERY_TTL_SECONDS', 2_592_000, minimum=3600),
+            # The deployed delivery claim TTL is 30 days (2_592_000 seconds,
+            # matching the stack template), which the shared 1_000_000 cap in
+            # _integer would reject. Bound the claim TTL at 365 days instead.
+            delivery_ttl_seconds=_integer('DELIVERY_TTL_SECONDS', 2_592_000,
+                                          minimum=3600, maximum=31_536_000),
             service_version=_version(),
             log_level=_log_level(),
             action_enabled=os.environ.get('IMPORT_BUTTON_ENABLED') == 'true',

@@ -177,10 +177,12 @@ protected `forge-import-webhook-production` environment, which requires a
 reviewer and allows deployment only from `main`. After approval it:
 
 1. assumes `FORGE_WEBHOOK_DEPLOY_ROLE_ARN` with OIDC;
-2. deploys `forge-import-webhook-artifacts` with the CloudFormation execution
+2. refuses an App credentials secret whose account, region, partition, or
+   name prefix does not match the assumed deployment identity;
+3. deploys `forge-import-webhook-artifacts` with the CloudFormation execution
    role;
-3. uploads the content-addressed zip to the retained artifact bucket;
-4. deploys or updates `forge-import-webhook`, passing the package SHA as both
+4. uploads the content-addressed zip to the retained artifact bucket;
+5. deploys or updates `forge-import-webhook`, passing the package SHA as both
    `LambdaCodeKey` and `ServiceVersion`.
 
 The environment approval is a deployment authorization, not a manual CLI
@@ -326,12 +328,17 @@ webhook secrets in variables; the App credentials secret and the generated
 dispatch secret stay in Secrets Manager and the protected `forge-evidence`
 environment.
 
-The App credentials secret must already exist in the same region and should be
-named with the `forge-import-webhook-` prefix so the Lambda permissions boundary
-covers it. It is secret material, not a stack deployment; create and populate it
-through the approved secret-management process, never by printing the key. The
-workflow receives only its ARN. An approved operator or secret pipeline
-prepares:
+The App credentials secret must already exist in the deployment account and
+region and must be named with the `forge-import-webhook-` prefix so the Lambda
+permissions boundary covers it. The stack parameter pattern enforces the ARN
+shape and that prefix, and the deployment workflow compares the ARN's
+account, region, and partition with the assumed deployment identity before it
+deploys any stack. A correctly named secret passes these checks without
+granting the deployment role access to its value. It is secret material, not
+a stack deployment;
+create and populate it through the approved secret-management process, never
+by printing the key. The workflow receives only its ARN. An approved operator
+or secret pipeline prepares:
 
 ```json
 {"client_id": "<client id>", "private_key": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"}
@@ -423,28 +430,46 @@ and click the fresh check. The command never approves or renews an old run.
    baseline identity roles and the reviewed artifact/alarm/boundary update
    above are applied. Future identity changes require the approved
    administrative process before service deployment.
-2. Configure the protected `forge-import-webhook-production` environment with
-   required reviewers, a `main`-only deployment branch policy, and the variables
-   listed above. The role, region, and boundary variables are set; the App and
-   MLflow values remain to be supplied.
-3. Merge the trusted workflow changes and this service to `main` through the
+2. **App credentials secret:** create and populate the App credentials secret
+   through the approved secret-management process in the deployment account
+   and region, named with the `forge-import-webhook-` prefix, and record its
+   ARN. Never print the key. The deployment preflight requires this ARN, so
+   the secret exists before the merge, not after the first deployment.
+3. **Environment:** configure the protected `forge-import-webhook-production`
+   environment with required reviewers, a `main`-only deployment branch
+   policy, and every required variable from the table above — including the
+   App secret ARN, the App client ID, the installation ID, and the MLflow
+   values. The deploy job refuses to start while any required variable is
+   empty, so all of them are supplied before the first deployment.
+4. Merge the trusted workflow changes and this service to `main` through the
    normal PR process. The dispatch ref for the import is `main`; an older
    `benchmark-import-pr.yml` rejects the attestation inputs.
-4. The path-filtered deployment workflow builds the package, waits for
+5. The path-filtered deployment workflow builds the package, waits for
    environment approval, deploys the artifact bucket, uploads the zip, and
    deploys the service stack.
-5. Create and populate the App credentials secret through the approved
-   secret-management process; confirm its ARN is in the environment variable.
 6. Update the App permissions, event subscription, webhook URL, and secret;
    approve the installation change.
 7. Set the environment dispatch secret and `FORGE_IMPORT_ADMISSION_URL`.
-8. Enable `FORGE_IMPORT_BUTTON_ENABLED` only after the service and admission
-   URL are configured. The publisher reads the repository variable directly;
-   the approved main-only deployment also applies it as `ImportButtonEnabled`
-   for accepting clicks and publishing successor checks. If initial deployment
-   occurred with readiness off, apply the enabled setting in an approved
-   deployment of the current main revision before testing clicks. Publish a check by
-   triggering `forge-import-check.yml` on an approved open PR, or wait for a
+8. Enable readiness only after the service and admission URL are configured.
+   Changing `FORGE_IMPORT_BUTTON_ENABLED` alone deploys nothing: the
+   deployment workflow has no `workflow_dispatch` and runs only on a `main`
+   push to the watched paths above. The approved enablement is a reviewed
+   change to the stack's `ImportButtonEnabled` default in
+   `infra/forge-import-webhook/template.yaml` (a watched path) from `false`
+   to `true`, merged to `main` like any other change; that merge is the
+   deployment trigger, and the approved main-only deployment applies the
+   enabled value for accepting clicks and publishing successor checks. Every
+   deployment passes `ImportButtonEnabled` explicitly: the variable when it
+   is set and valid, otherwise the reviewed template default read from the
+   watched template itself — CloudFormation keeps the previous stack
+   parameter when one is omitted on an existing stack, so an explicit value
+   is what makes a reviewed default change apply. Setting
+   `FORGE_IMPORT_BUTTON_ENABLED` is an explicit override of that default, and
+   the publisher reads the variable directly to decide whether to show the
+   button: set it to `true` only after the enabled deployment has completed,
+   so the button cannot appear while the worker still rejects clicks, and
+   keep it consistent with the reviewed template value. To test a click,
+   trigger `forge-import-check.yml` on an approved open PR, or wait for a
    normal PR event.
 9. Run the live verification below on the explicitly selected test PR.
 
@@ -474,26 +499,59 @@ and click the fresh check. The command never approves or renews an old run.
 
 ## Rollback
 
-Order matters: stop creating and receiving clicks before changing resources.
+Order matters: stop creating and receiving clicks, stop and drain queued
+dispatches, and let every accepted execution settle before changing
+credentials or resources.
 
-1. Disable the button path first:
+1. Stop new clicks first:
    - disable `forge-import-check.yml` on `main` so no new action checks are
      published; and
-   - set the App webhook to inactive (or remove the `check_run` subscription)
-     so existing buttons cannot reach the service.
-2. Drain accepted workflows, then remove `FORGE_IMPORT_DISPATCH_SECRET`
-   and `FORGE_IMPORT_ADMISSION_URL` from `forge-evidence` and revert the App
-   permission, event, and webhook changes.
-3. Revert the offending application change through a reviewed PR. Because the
+   - remove the App webhook's `check_run` event subscription so existing
+     buttons cannot reach the service, while keeping the webhook itself and
+     its `issue_comment` subscription active. Step 3 settles owned PRs with
+     maintainer recovery comments, which arrive through that subscription;
+     deactivating the webhook entirely would strand them until it is
+     re-enabled, so only remove the subscription that carries new clicks.
+2. Stop queued dispatches. A click accepted before step 1 can still sit in
+   the import queue or be retrying, and the worker dispatches queued records
+   when it processes them, even when no workflow is currently active. If
+   readiness is enabled, merge the reviewed readiness-off change — the
+   `ImportButtonEnabled` default in `infra/forge-import-webhook/template.yaml`
+   back to `false`, with `FORGE_IMPORT_BUTTON_ENABLED` set to `false` or left
+   unset so it does not override the reviewed default — to `main`. The
+   watched-path push redeploys the stack and the worker's disabled gate then
+   consumes queued dispatch records without dispatching them, so the queue
+   drains on its own; do not purge or reset it. Clicks dispatched before that
+   redeploy lands are in-flight work for step 3.
+3. Drain and settle in-flight work. Wait for active and approval-waiting
+   `benchmark-import-pr.yml` runs to finish or be cancelled, and for bounded
+   watch handoffs to settle. A zero queue depth alone does not prove no PR
+   remains owned: the owner is the execution record in the DynamoDB
+   idempotency table, which outlives queue consumption. Confirm all three
+   with read-only queries: the import queue depth is zero with no in-flight
+   queued retries, consistent reads of the execution records show no PR row
+   still in `claiming`, `sending`, `dispatched`, or `uncertain`, and every
+   dispatched workflow run is terminal. A run that cannot be settled is
+   closed with the maintainer recovery comment while the webhook is still
+   active from step 1. Draining active workflows alone is not enough, and
+   neither a visibility-timeout wait nor a queue purge unlocks an owned PR.
+4. Remove the workflow credentials last. Only after steps 2 and 3 are
+   complete, remove `FORGE_IMPORT_DISPATCH_SECRET` and
+   `FORGE_IMPORT_ADMISSION_URL` from `forge-evidence` and revert the App
+   permission, event, and webhook changes. Keep these credentials in place
+   until then: an in-flight run needs them to verify its attestation and to
+   admit, and removing them early leaves a dispatched run unable to report
+   while its PR remains owned.
+5. Revert the offending application change through a reviewed PR. Because the
    deployment workflow triggers on the same paths, the revert republishes the
    prior package and updates the stack through the same environment gate. A
    template revert is a stack update, not a delete.
-4. Decommissioning the stacks is a separate, explicitly approved administrative
+6. Decommissioning the stacks is a separate, explicitly approved administrative
    operation, not part of the deployment workflow. The two generated secrets,
    the DynamoDB table, and the artifact bucket are retained by policy
    (`DeletionPolicy: Retain`). Review or export the audit data before deleting
    any retained resource. Do not delete retained secrets or tables silently.
-5. The manual `benchmark-import-pr.yml` dispatch path remains available and is
+7. The manual `benchmark-import-pr.yml` dispatch path remains available and is
    unaffected.
 
 ## Remaining gaps
