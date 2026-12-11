@@ -157,7 +157,9 @@ by `created_at` and ID wins, the MLflow link origin/path and workspace must be
 approved, and a malformed latest report blocks the check instead of falling
 back to an older run. Repeated reports for the same parent run are the same
 execution; the check pins the run ID, not the comment ID, and the newest
-comment for that run is used only as the human-readable report link.
+comment for that run supplies the report link. A button-disabled check also
+uses that comment ID for the manual workflow instructions, so a different
+selected comment creates a fresh check without changing the execution pin.
 
 ## Execution ownership and recovery
 
@@ -208,8 +210,23 @@ admission, or whose ID GitHub returned, must be reconciled against that run;
 missing or unreadable run data cannot release it. After recovery, use the
 **Import latest data** button on the fresh check, if readiness is enabled.
 If delivery to the service failed during an outage, retry with a new comment
-after the service recovers. The independent manual import workflow remains
-available.
+after the service recovers.
+
+### Use the manual fallback
+
+Manual dispatch uses the same per-PR Actions concurrency group as button
+imports. If the original run is active or waiting for approval, let it finish
+or cancel it before starting the manual fallback. The manual workflow does not
+update the original check or release an abandoned App execution. A manual
+no-op makes no commit and leaves the old check and unavailable action as they
+were. Use the recovery comment above to get a fresh action for an abandoned
+AWS-owned attempt. The check is not a required merge gate.
+
+The legacy CLI handler leaves no AWS execution record. Switching to the AWS
+worker or posting a recovery comment cannot recover a check stranded by the
+CLI. If a CLI-dispatched run is active or may still be awaiting approval, do
+not reset the check. Confirm the run's state first; once no such run is active,
+the manual workflow is available without modifying the legacy check.
 
 ## Attestation contract
 

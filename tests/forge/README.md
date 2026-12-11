@@ -68,12 +68,15 @@ files. Matching evidence makes no commit; this requires MLflow access but no
 GPU rerun. A receipt alone does not establish the selected experiment's results.
 Evidence-only commits or unrelated tooling merges
 do not require another GPU run. The original tested SHA is preserved. Failures
-and delivery details appear in the Actions run summary. When the click path is
-used, the same outcome also updates the originating check run's conclusion and
-summary; the check reports publication, no-op, patch-ready, or failure without
-blocking merge. GitHub does not document a way to remove an action button from a
-completed check, so an old button can remain visible; clicking it revalidates
-live state before doing anything.
+and delivery details appear in the Actions run summary. When an App-dispatched
+run is admitted and its report step succeeds, it updates the originating check
+with publication, no-op, patch-ready, or failure. Approval after the 15-minute
+attestation expires prevents admission and skips the report; cancellation can
+also leave the check in progress. Once the run is terminal, follow the
+[maintainer recovery procedure](../../docs/forge-import-check.md#recover-an-abandoned-action).
+The check does not block merges. GitHub does not document a way to remove an
+action button from a completed check, so an old button can remain visible;
+clicking it revalidates live state before doing anything.
 
 This is an explicit maintainer action, not an automatic reaction to a Forge
 comment. Required pre-merge evidence coverage policy is a separate gate.

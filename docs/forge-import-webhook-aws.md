@@ -73,7 +73,7 @@ shell out to `gh`. `boto3` comes from the Python 3.12 Lambda runtime.
 | Secrets Manager: webhook | GitHub webhook HMAC | generated, retained |
 | Secrets Manager: dispatch | Attestation HMAC | generated, retained |
 | IAM roles | Least privilege per function | no wildcard actions, no VPC |
-| 4 CloudWatch alarms | Receiver errors, worker errors, queue age, DLQ depth | optional SNS actions |
+| 6 CloudWatch alarms | Receiver and worker errors, webhook failures, worker retries, queue age, DLQ depth | optional SNS actions |
 
 The stack does **not** create a VPC, NAT gateway, KMS key, provisioned
 concurrency, or an internet-facing load balancer. Lambda reaches GitHub and
@@ -242,8 +242,10 @@ limitation:
   as a residual broadening, not least privilege.
 - Artifact-bucket management is limited to the exact retained bucket. The
   deploy role can upload only under the artifact prefix; the execution role
-  reads only the packaged objects under that same prefix, which CloudFormation
-  needs for the Lambda code URL, and has no object-write access.
+  has direct identity-policy permissions to read packaged objects under that
+  prefix for the Lambda code URL, but no direct object-write grant. The
+  execution role can manage the bucket policy with `s3:PutBucketPolicy`, which
+  can grant object-write access subject to external policy restrictions.
 
 Because the OIDC subject is environment-scoped and contains no `ref`, the
 `forge-import-webhook-production` environment branch policy is what makes the
@@ -284,6 +286,12 @@ positive and negative cases: own stack versus another stack, exact execution
 role versus another role, exact function/queue/table/bucket/API names versus
 other names, and role creation with versus without the required boundary.
 `tests/test_forge_deploy_workflow.py` keeps these contracts in CI.
+
+The source execution policy now includes the exact
+`forge-import-webhook-receiver-webhook-failed` and
+`forge-import-webhook-worker-record-retry` alarm ARNs. The approved identity
+update is pending; have an IAM administrator apply and validate it through the
+reviewed administrative process before approving the service deployment.
 
 Do not grant the runtime Lambda roles deployment permissions. The deploy roles
 are separate from the execution roles created by the service stack.
@@ -406,10 +414,10 @@ and click the fresh check. The command never approves or renews an old run.
 
 ## Sequencing
 
-1. **Identity prerequisite (applied):** the existing
+1. **Identity prerequisite:** the existing
    `token.actions.githubusercontent.com` OIDC provider is reused, and the
-   reviewed identity roles are applied. Future changes go through the template
-   and the approved administrative process, not a local stack deployment.
+   baseline identity roles are applied. The exact alarm permissions above
+   still need the approved identity update before service deployment.
 2. Configure the protected `forge-import-webhook-production` environment with
    required reviewers, a `main`-only deployment branch policy, and the variables
    listed above. The role, region, and boundary variables are set; the App and

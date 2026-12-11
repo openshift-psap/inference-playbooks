@@ -269,6 +269,37 @@ def test_turning_the_action_on_or_off_publishes_a_distinct_check(api):
     assert len(published(api)) == 3
 
 
+@pytest.mark.parametrize('imported', [False, True])
+@pytest.mark.parametrize('action_enabled', [False, True])
+def test_report_comment_deletion_refreshes_only_manual_import_instructions(
+        api, imported, action_enabled):
+    surviving = report_comment(comment_id=123)
+    deleted = report_comment(comment_id=124)
+    deleted['created_at'] = '2026-10-17T00:00:00Z'
+    api.comments = [surviving, deleted]
+    if imported:
+        api.tree['tree'] = [
+            {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/result.json'}]
+    original = check.publish_check(REPOSITORY, 34, action_enabled=action_enabled)
+    old_id = original['check_run_id']
+    assert api.by_id[old_id]['details_url'] == deleted['html_url']
+
+    api.comments = [surviving]
+    refreshed = check.publish_check(REPOSITORY, 34, action_enabled=action_enabled)
+    again = check.publish_check(REPOSITORY, 34, action_enabled=action_enabled)
+    assert not again['published'] and again['check_run_id'] == refreshed['check_run_id']
+    if action_enabled:
+        assert not refreshed['published'] and refreshed['check_run_id'] == old_id
+    else:
+        assert refreshed['published'] and refreshed['check_run_id'] != old_id
+        fresh = api.by_id[refreshed['check_run_id']]
+        assert fresh['details_url'] == surviving['html_url']
+        assert 'issue comment #123' in fresh['output']['summary']
+        assert 'issue comment #124' not in fresh['output']['summary']
+    assert api.by_id[old_id]['details_url'] == deleted['html_url']
+    assert all(method == 'POST' for method, _ in api.mutations())
+
+
 def test_already_imported_evidence_keeps_the_action_for_a_deliberate_reimport(api):
     api.tree = {'sha': HEAD, 'truncated': False, 'tree': [
         {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/result.json'}]}
@@ -876,9 +907,10 @@ def test_external_id_roundtrip_and_rejection():
         assert check.parse_external_id(invalid) is None
 
 
-def test_publish_treats_an_attempt_owned_check_as_the_same_selection(api):
+@pytest.mark.parametrize('action_enabled', [False, True])
+def test_publish_treats_an_attempt_owned_check_as_the_same_selection(api, action_enabled):
     api.checks[HEAD] = [existing_check(attempted_external_id(), status='in_progress')]
-    result = check.publish_check(REPOSITORY, 34)
+    result = check.publish_check(REPOSITORY, 34, action_enabled=action_enabled)
     assert result == {'published': False, 'state': 'importing', 'check_run_id': CHECK_ID}
     assert api.mutations() == []
 

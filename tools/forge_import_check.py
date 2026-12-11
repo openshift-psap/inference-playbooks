@@ -210,7 +210,8 @@ def discover(repository, number):
         raise ValueError('selected Forge report is missing from the PR comment list')
     state = {**snapshot, 'repository': repository, 'state': 'available', 'run_id': run_id,
              'comment_id': comment_id, 'workspace': selected_workspace,
-             'report_url': report.get('html_url')}
+             'report_url': (report.get('html_url') or
+                            f'https://github.com/{repository}/pull/{number}#issuecomment-{comment_id}')}
     if evidence_present(repository, snapshot['head_sha'], run_id):
         state['state'] = 'imported'
     return state
@@ -298,20 +299,22 @@ def same_publication(check, payload):
     to an attempt-owned ``in_progress`` state at any moment. The publisher
     therefore never updates an existing check run. It treats an equivalent
     completed check as published and otherwise creates a new, immutable one.
-    The body text may become stale after a duplicate report comment; that is
-    deliberately preferred to overwriting an import claim or a reported
-    outcome. Enabled publications use action_required and disabled publications
-    use neutral, so the conclusion captures readiness without relying on the
-    write-only actions field being returned by GitHub.
+    Enabled actions pin the execution; their human-readable report link can
+    become stale. Disabled checks supply the exact comment ID for manual
+    dispatch, so their report link must still match. The conclusion captures
+    readiness because GitHub reads do not include the actions field.
     """
     current = parse_external_id(check.get('external_id'))
     desired = parse_external_id(payload['external_id'])
-    return (current is not None and desired is not None and
-            current['attempt'] is None and
+    if current is None or desired is None:
+        return False
+    manual_import = desired['run_id'] is not None and payload['conclusion'] == 'neutral'
+    return (current['attempt'] is None and
             all(current[key] == desired[key] for key in (*SELECTION_KEYS, 'tag')) and
             (desired['generation'] is None or current['generation'] == desired['generation']) and
             check.get('status') == payload['status'] and
-            check.get('conclusion') == payload['conclusion'])
+            check.get('conclusion') == payload['conclusion'] and
+            (not manual_import or check.get('details_url') == payload.get('details_url')))
 
 
 def latest_selection_check(checks, selection_external_id):
@@ -341,10 +344,9 @@ def publish_check(repository, number, action_enabled=True, predecessor=None):
     """Create the immutable check run for the PR's current head.
 
     Existing check runs are read but never written. An in-flight import keeps
-    ownership of its selection; a completed check with the same identity and
-    conclusion already represents the current publication. Any other state is
-    published as a fresh check run, which also gives a deliberate reimport a
-    new check-run ID and therefore a new durable import key.
+    ownership of its selection, and an equivalent completed check represents
+    the current publication. Any other state is published as a fresh check
+    run, which also gives a deliberate reimport a new check-run ID.
     """
     state = discover(repository, number)
     if state['state'] in {'closed', 'fork'}:

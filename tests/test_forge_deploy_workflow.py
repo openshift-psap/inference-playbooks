@@ -395,7 +395,7 @@ def test_execution_role_uses_exact_service_resource_names():
                         else [statement['Resource']]))
 
 
-def test_alarm_names_are_fixed_by_the_stack():
+def test_execution_role_covers_exactly_the_stack_alarms():
     service = load_yaml(SERVICE)
     expected = {
         'ReceiverErrorsAlarm': '${AWS::StackName}-receiver-errors',
@@ -405,8 +405,25 @@ def test_alarm_names_are_fixed_by_the_stack():
         'QueueAgeAlarm': '${AWS::StackName}-queue-age',
         'DeadLetterAlarm': '${AWS::StackName}-dlq-not-empty',
     }
-    for resource, name in expected.items():
-        assert service['Resources'][resource]['Properties']['AlarmName'] == name
+    alarms = {name: resource['Properties']['AlarmName']
+              for name, resource in service['Resources'].items()
+              if resource['Type'] == 'AWS::CloudWatch::Alarm'}
+    assert alarms == expected
+
+    identity = load_yaml(IDENTITY)
+    execution = identity['Resources']['CloudFormationExecutionRole']
+    alarm_arns = {
+        'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:'
+        + name.replace('${AWS::StackName}', '${ServiceStackName}')
+        for name in alarms.values()
+    }
+    for action in ('cloudwatch:PutMetricAlarm', 'cloudwatch:DeleteAlarms',
+                   'cloudwatch:DescribeAlarms'):
+        allowed = [statement for statement in statements(execution)
+                   if statement['Effect'] == 'Allow'
+                   and any(fnmatch.fnmatchcase(action, pattern) for pattern in actions(statement))]
+        assert len(allowed) == 1
+        assert set(allowed[0]['Resource']) == alarm_arns
 
 
 def test_worker_processes_one_queue_record_per_invocation():
