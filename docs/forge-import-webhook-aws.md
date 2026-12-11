@@ -1,9 +1,11 @@
 # Forge import webhook on AWS
 
-**Status: deployable assets are in review. Nothing in this document has been
-deployed, and the live App webhook, secrets, and end-to-end click are not yet
-verified. Do not apply the mutating steps below until the repository owner
-approves the deployment runbook.**
+**Status (2026-12-11): the bootstrap is deployed, but the first importer service
+attempt ended in `ROLLBACK_FAILED`. See the [importer recovery
+proposal](importer-service-recovery.md) for current resource inventory, candidate
+IAM corrections, and approval boundaries. Service recovery and an end-to-end
+click are not verified. Earlier provisioning snapshots below are historical;
+do not apply mutating steps without separate approval.**
 
 This directory is the reference hosting for the GitHub App webhook behind the
 **Import latest data** check action. The check contract is
@@ -501,7 +503,8 @@ command that is logged.
    integrations, and Lambda invocation permissions for those three routes.
    This is a first deployment; there is no existing API to migrate.
 
-**Status as of 2026-12-11.** Steps 1–3 are complete and the step 4 API ID
+**Historical snapshot before run 48859781044 (superseded by the
+[recovery record](importer-service-recovery.md)).** Steps 1–3 are complete and the step 4 API ID
 change is prepared in `infra/forge-import-webhook/template.yaml`, but the
 service deployment remains gated. The five required service variables in the
 table above (`FORGE_WEBHOOK_APP_SECRET_ARN`, `FORGE_WEBHOOK_APP_CLIENT_ID`,
@@ -723,6 +726,11 @@ credentials or resources.
    unaffected.
 
 ## Remaining gaps
+
+The provisioning bullets below describe the earlier pre-service snapshot.
+For the failed service attempt and resources now present, use the
+[current recovery record](importer-service-recovery.md); do not recreate
+fixed-name retained resources from this older checklist.
 
 - The bootstrap stack reached `UPDATE_COMPLETE`: the artifact bucket, TLS
   policy, and API `7zohb6zkd9` are created and retained (the first attempt
