@@ -6,6 +6,7 @@ import argparse
 import copy
 from contextlib import chdir, contextmanager, nullcontext
 import importlib.util
+from ipaddress import ip_address
 import json
 import os
 import re
@@ -201,6 +202,7 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
     """Observe the existing Forge flow; retain its deployment/benchmark/finalizers."""
     original_write, original_workload = phase._write_launch_manifest, phase._run_workload
     original_status_endpoint = phase.wait_recipe._status_endpoint
+    guidellm_host_aliases = []
 
     def status_endpoint(primary):
         status = primary.get('status', {})
@@ -226,11 +228,37 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
                 if is_internal_service_address(address)
             ))
             if len(internal_urls) == 1:
-                # Benchmark Jobs run in-cluster, so use the service-scoped
-                # internal route instead of RHOAI 3.6's public status.url.
-                status = {**status, 'address': {'url': internal_urls[0]}}
+                # Keep the public listener hostname for TLS SNI and HTTP routing,
+                # but resolve it to the reported in-cluster gateway Service. The
+                # internal status URL's host is not accepted by this Gateway.
+                public_url = status.get('url')
+                internal = urlparse(internal_urls[0])
+                public = urlparse(public_url) if isinstance(public_url, str) else None
+                service_match = re.fullmatch(
+                    r'([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)\.'
+                    r'([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)\.svc(?:\.cluster\.local)?',
+                    internal.hostname or '',
+                )
+                if (public and public.scheme == 'https' and public.hostname
+                        and public.port in (None, 443) and internal.scheme == 'https'
+                        and internal.port in (None, 443) and service_match):
+                    service_name, service_namespace = service_match.groups()
+                    service = json_load(oc('get', 'service', service_name, '-n', service_namespace, '-o', 'json'))
+                    gateway_ip = service.get('spec', {}).get('clusterIP')
+                    gateway_ports = {item.get('port') for item in service.get('spec', {}).get('ports', [])}
+                    if not gateway_ip or gateway_ip == 'None' or 443 not in gateway_ports:
+                        raise ValueError('reported internal gateway Service has no ClusterIP HTTPS listener')
+                    ip_address(gateway_ip)
+                    guidellm_host_aliases[:] = [{'ip': gateway_ip, 'hostnames': [public.hostname]}]
+                    status = {**status, 'address': {'url': public_url}}
+                else:
+                    # Retain the controller-reported internal URL if this
+                    # cluster does not expose the paired public Gateway address.
+                    guidellm_host_aliases.clear()
+                    status = {**status, 'address': {'url': internal_urls[0]}}
                 primary = {**primary, 'status': status}
             elif not internal_urls and not status.get('address') and status.get('url'):
+                guidellm_host_aliases.clear()
                 # Fall back to status.url only when no internal route is reported.
                 status = {**status, 'address': {'url': status['url']}}
                 primary = {**primary, 'status': status}
@@ -283,6 +311,18 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
         return next(iter(found), '')
 
     original_guidellm = phase.run_guidellm_benchmark.run
+    original_guidellm_renderer = phase.run_guidellm_benchmark.render_guidellm_shared_volume_job_from_parts
+
+    def guidellm_renderer(**kwargs):
+        job = original_guidellm_renderer(**kwargs)
+        endpoint_host = urlparse(kwargs.get('endpoint_url', '')).hostname
+        aliases = [alias for alias in guidellm_host_aliases if endpoint_host in alias['hostnames']]
+        if aliases:
+            job['spec']['template']['spec']['hostAliases'] = aliases
+        return job
+
+    phase.run_guidellm_benchmark.render_guidellm_shared_volume_job_from_parts = guidellm_renderer
+
     def guidellm(**kwargs):
         definition = WORKLOADS[request['workload']]['definition']
         progress.update('benchmarking', detail=f'GuideLLM concurrency windows: {definition["rates"]}; {definition["max_seconds"]}s per window.')
