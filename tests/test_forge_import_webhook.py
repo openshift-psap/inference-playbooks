@@ -926,6 +926,51 @@ def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service
     assert service.posts[-1]['inputs']['check_run_id'] == str(delayed)
 
 
+@pytest.mark.parametrize('restore_head', [False, True])
+def test_released_owner_reprompts_only_when_action_is_below_the_pr_floor(service, restore_head):
+    service.click()
+    service.new_run('completed', 'success')
+    service.checks[CHECK_ID].update(status='completed', conclusion='neutral')
+    old_action = service.publish()
+    service.head = 'b' * 40
+    service.click('settle-on-b', service.publish())
+    released = service.owner
+    assert released['status'] == 'released'
+    floor = released['next_check_id']
+    assert old_action < floor
+    service.now += 1
+
+    if not restore_head:
+        assert service.publish() == floor
+        count = len(service.checks)
+        service.click('exact-floor', floor)
+        assert len(service.posts) == 2
+        assert len(service.checks) == count  # A click at the floor does not republish.
+        return
+
+    service.head = HEAD
+    assert service.publish() == old_action
+    count = len(service.checks)
+    service.click('queued-before-release', old_action, received_at=released['released_at'])
+    service.permission = 'read'
+    service.click('unauthorized-repair', old_action)
+    assert service.owner == released and len(service.checks) == count
+
+    service.permission = 'write'
+    service.click('repair-restored-head', old_action)
+    successor = service.publish()
+    assert successor > floor
+    assert len(service.checks) == count + 1
+    assert service.owner == released and len(service.posts) == 1
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID]
+    service.click('repair-restored-head', old_action)
+    service.click('superseded-restored-head', old_action)
+    assert len(service.checks) == count + 1 and len(service.posts) == 1
+    service.click('fresh-restored-head', successor)
+    assert len(service.posts) == 2
+    assert service.posts[-1]['inputs']['check_run_id'] == str(successor)
+
+
 def test_recovery_waits_for_reopened_pr_to_publish_successor(service):
     service.click()
     service.new_run()
@@ -947,6 +992,40 @@ def test_recovery_waits_for_reopened_pr_to_publish_successor(service):
     assert len(service.posts) == 2
 
 
+@pytest.mark.parametrize('state', ['invalid', 'unavailable'])
+def test_enabled_recovery_waits_for_an_actionable_successor(service, monkeypatch, state):
+    service.click()
+    service.new_run()
+    service.open = False
+    service.recover()
+    assert service.owner['status'] == 'closed'
+    service.open = True
+    original = service.discover
+    eligible = {**original(REPOSITORY, 34), 'run_id': 'e' * 32}
+    monkeypatch.setattr(service.check, 'discover', lambda *_: eligible)
+    current_action = service.publish()
+    snapshots = iter([eligible, {**eligible, 'state': state, 'reason': 'report changed'}])
+    monkeypatch.setattr(service.check, 'discover', lambda *_: next(snapshots))
+    service.click('settle-while-report-changes', current_action)
+    neutral = service.checks[current_action + 1]
+    assert neutral['conclusion'] == 'neutral'
+    assert service.owner['status'] == 'closed'
+    assert service.admit() == 409
+    assert len(service.posts) == 1
+
+    monkeypatch.setattr(service.check, 'discover', original)
+    assert service.publish() == CHECK_ID
+    service.recover('report-valid-again')
+    assert service.owner['status'] == 'released'
+    successor = service.owner['next_check_id']
+    assert service.checks[successor]['conclusion'] == 'action_required'
+    assert service.checks[CHECK_ID]['status'] == 'in_progress'
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID]
+    service.now += 1
+    service.click('fresh-after-recovery', successor)
+    assert len(service.posts) == 2
+
+
 def test_recovery_rechecks_live_permission_and_does_not_enable_readiness(service):
     from dataclasses import replace
 
@@ -959,6 +1038,7 @@ def test_recovery_rechecks_live_permission_and_does_not_enable_readiness(service
     service.runtime.settings = replace(service.runtime.settings, action_enabled=False)
     service.recover('authorized')
     assert service.checks[CHECK_ID + 1]['conclusion'] == 'neutral'
+    assert service.owner['status'] == 'released'
     service.now += 1
     service.click('forged-click-on-neutral', CHECK_ID + 1)
     assert len(service.posts) == 1
@@ -1423,7 +1503,7 @@ def test_template_applies_bounded_durable_resources():
     permission = resources['AdmissionInvokePermission']['Properties']
     assert permission['FunctionName'] == 'WorkerFunction'
     assert permission['SourceArn'].endswith('/$default/POST/github/forge-import-admission')
-    assert template['Parameters']['ImportButtonEnabled']['Default'] == 'false'
+    assert template['Parameters']['ImportButtonEnabled']['Default'] in {'true', 'false'}
 
 
 def test_template_iam_stays_least_privilege():

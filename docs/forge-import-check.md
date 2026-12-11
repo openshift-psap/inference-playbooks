@@ -190,10 +190,15 @@ selected comment creates a fresh check without changing the execution pin.
   Publication always uses the current head and latest trusted report. A new
   maintainer click deliberately reimports; identical evidence still makes no
   commit. The original check is never rewritten by recovery or the publisher,
-  including when the workflow report PATCH was accepted but its step failed. If
-  the PR closes before replacement publication, admission remains closed and
-  the owner is retained. After reopening, a fresh recovery comment for the
-  original check can finish publication and release it.
+  including when the workflow report PATCH was accepted but its step failed.
+  If the PR closes before replacement publication, or the button is enabled
+  and no importable report remains, admission stays closed and the owner is
+  retained. Once the PR is open with an eligible report, a fresh recovery
+  comment for the original check can finish publication and release it.
+- Returning to an earlier head or report can reveal a button older than the
+  PR's release fence. A fresh authorized click on that selection's newest
+  action refreshes the check without dispatching. Click the replacement to
+  start another import.
 
 ### Recover an abandoned action
 
@@ -331,8 +336,9 @@ deliveries, conditional DynamoDB claims and expression contracts, attempt-owner
 fencing, durable watch-handoff retry without a second dispatch, active run
 retention, signed recovery, terminal-state and expired-admission recovery,
 late reports after the final watch, successor creation racing a later
-settlement, closed-PR recovery and reopening, recovery racing a stale
-outcome read, partial SQS batch failures,
+settlement, actions below the release fence on a restored head,
+closed-PR recovery and reopening, recovery interrupted by report changes,
+recovery racing a stale outcome read, partial SQS batch failures,
 App JWT/token minting, attestation binding and expiry, outcome reporting,
 workflow trust contracts, and the template's no-VPC, no-provisioned-concurrency,
 retention, and least-privilege constraints.

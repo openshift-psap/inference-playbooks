@@ -353,6 +353,19 @@ def test_repeat_publish_is_a_no_op(api):
     assert api.mutations() == []
 
 
+def test_floor_aware_publication_replaces_only_an_equivalent_check_below_the_floor(api):
+    original = existing_check(pinned_external_id(), conclusion='action_required')
+    api.checks[HEAD] = [original]
+    minimum = CHECK_ID + 1
+
+    repaired = check.publish_check(REPOSITORY, 34, minimum_check_id=minimum)
+    assert repaired['published'] is True and repaired['check_run_id'] == minimum
+    reused = check.publish_check(REPOSITORY, 34, minimum_check_id=minimum)
+    assert reused['published'] is False and reused['check_run_id'] == minimum
+    assert api.by_id[CHECK_ID] == original
+    assert api.mutations() == [('POST', f'repos/{REPOSITORY}/check-runs')]
+
+
 def test_refresh_creates_a_new_selection_check_without_mutating_the_old_one(api):
     api.checks[HEAD] = [existing_check(check.external_id(
         REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}'), conclusion='action_required')]

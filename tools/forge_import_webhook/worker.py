@@ -186,6 +186,15 @@ def _dispatch(message, runtime, check):
         # in the same delivery. Unreported runs still require recovery.
         return (_finish_reported(runtime, check, key, current)
                 or 'another click already owns this PR')
+    if current:
+        if received_at <= current['released_at']:
+            return 'this click predates the last release'
+        minimum_check_id = max(current['check_id'] + 1, current['next_check_id'])
+        if live['id'] < minimum_check_id:
+            # A restored head or selection can still show an action older than
+            # the PR-wide floor. Publish immutably and require a new click.
+            check.publish_check(repository, number, minimum_check_id=minimum_check_id)
+            return 'below-fence action refreshed; no workflow dispatched'
     dispatch_secret = runtime.dispatch_secret()
     owner = {'attempt_id': secrets.token_hex(8), 'status': 'claiming',
              'check_id': live['id'], 'selection': identity['external_id']}
@@ -334,6 +343,8 @@ def _finish_closed(runtime, check, key, owner):
     next_check_id = published.get('check_run_id')
     if next_check_id is None:
         return 'no successor can be published yet; execution remains closed'
+    if runtime.settings.action_enabled and published['state'] not in {'available', 'imported'}:
+        return 'no actionable successor yet; execution remains closed'
     if not runtime.store.advance_execution(key, owner, 'released', released_at=int(runtime.clock()),
                                             next_check_id=next_check_id):
         return 'replacement already settled'

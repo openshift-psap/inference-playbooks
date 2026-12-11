@@ -345,13 +345,15 @@ def latest_action_check(checks, selection_external_id):
     return None
 
 
-def publish_check(repository, number, action_enabled=True, predecessor=None):
+def publish_check(repository, number, action_enabled=True, predecessor=None, *, minimum_check_id=0):
     """Create the immutable check run for the PR's current head.
 
     Existing check runs are read but never written. An in-flight import keeps
     ownership of its selection, and an equivalent completed check represents
     the current publication. Any other state is published as a fresh check
-    run, which also gives a deliberate reimport a new check-run ID.
+    run, which also gives a deliberate reimport a new check-run ID. The
+    durable worker can exclude older publications when repairing a button
+    that predates the PR's release fence.
     """
     state = discover(repository, number)
     if state['state'] in {'closed', 'fork'}:
@@ -377,7 +379,7 @@ def publish_check(repository, number, action_enabled=True, predecessor=None):
         current = latest_selection_check(checks, content['external_id'])
         if current and current.get('status') in {'in_progress', 'queued'}:
             return {'published': False, 'state': 'importing', 'check_run_id': current['id']}
-    if current and same_publication(current, content):
+    if current and current['id'] >= minimum_check_id and same_publication(current, content):
         return {'published': False, 'state': state['state'],
                 'check_run_id': current['id'], 'head_sha': head}
     check = github('POST', f'repos/{repository}/check-runs', content)
