@@ -1,0 +1,24 @@
+{
+  "forge_revision": "6a6165c63b480b58955b98d6a213716e4d92e87a",
+  "harness_image": "ghcr.io/vllm-project/guidellm@sha256:15372f9f3f407366495470706b7a07f64addcce5d134a49cab64149b44ab1233",
+  "inputs": {
+    "hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml": "sha256:d5ea515d8a947aad80e3971c067b1493345848edd53cd8df7b64782d513f4eaf",
+    "models/nemotron-3.5-super-vl-120b-a12b/model.yaml": "sha256:19bfc0a4d61692a9f3c4d8bce86d7466df559b024f6666163fe872861384f1da",
+    "models/nemotron-3.5-super-vl-120b-a12b/recipes/nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k/config/kustomization.yaml": "sha256:6a06d8249f560541ee0bfba2e6b1b362a98917d6447c30bccda1d65c3f36f5f1",
+    "models/nemotron-3.5-super-vl-120b-a12b/recipes/nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k/config/model-pvc.yaml": "sha256:ac0f061fb448bbe5703e3a2b3635c1b6763272b5327e6dceb3841b1f93455d05",
+    "models/nemotron-3.5-super-vl-120b-a12b/recipes/nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k/manifests/rhoai-3.6/llminferenceservice.yaml": "sha256:7b9c143ae89720c31c35988f81ae04c4a76c11c6f50d086a37d2673cca256d59",
+    "models/nemotron-3.5-super-vl-120b-a12b/recipes/nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k/platforms/rhoai-3.6.yaml": "sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "models/nemotron-3.5-super-vl-120b-a12b/recipes/nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k/recipe.yaml": "sha256:122b5eb1c93830f77937117bbfb0f19e8cfa9c477ef6fb04c404609330b37046"
+  },
+  "manifest_path": "models/nemotron-3.5-super-vl-120b-a12b/recipes/nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k/manifests/rhoai-3.6/llminferenceservice.yaml",
+  "platform": {
+    "stack": "rhoai",
+    "version": "3.6"
+  },
+  "recipe_path": "models/nemotron-3.5-super-vl-120b-a12b/recipes/nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k/recipe.yaml",
+  "run_id": "contributor-93b898f7cf544cbcb6f0392bd1fdbb4c",
+  "runner_mode": "macos-arm64",
+  "schema_version": 1,
+  "tested_revision": "d83ea756ed939e8548bcd4b8b9a665a7dcae3bd3",
+  "workload": "guidellm-8k1k"
+}

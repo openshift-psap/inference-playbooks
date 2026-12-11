@@ -71,5 +71,8 @@ deployment:
       access_modes: [ReadWriteOnce]
     why: The contributor runner requires a pre-populated PVC for LLMInferenceService model weights.
   status:
-    state: needs-verification
-    note: Awaiting a fresh RHOAI 3.6 deployment and GuideLLM run with this exact configuration.
+    state: verified
+    date: 2026-12-12
+    method: Full GuideLLM 8k/1k contributor sweep on Janus with RHOAI 3.6, H200 TP2.
+benchmark_runs:
+- results/contributor-93b898f7cf544cbcb6f0392bd1fdbb4c-guidellm/run.yaml
