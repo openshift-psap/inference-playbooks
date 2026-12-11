@@ -59,8 +59,8 @@ cannot admit private evidence. See [private image workflow](docs/private-images.
 
 Template-rendered RHOAI recipes may instead declare `image_selection: controller`
 to omit the serving image and use the installed LLMInferenceService runtime.
-This binding prohibits explicit image/visibility/usage/engine metadata and leaves
-the catalog engine unresolved. It is not supported for standalone or pinned
+This binding prohibits explicit image/visibility/usage/engine metadata and uses
+the release index for the catalog engine. It is not supported for standalone or pinned
 manifests. Benchmark runtime provenance and privacy requirements still apply.
 
 Use fully qualified container image references; never use a short image name.

@@ -28,3 +28,7 @@ releases:
   - {version: 3.5.1, vllm_version: 0.24.0}
   - {version: 3.6.0-ea1, vllm_version: 0.26.0}
   - {version: 3.6.0-ea2, vllm_version: 0.28.0}
+  - version: 3.6.0
+    alias: "3.6"
+    vllm_version: 0.31.0
+    source: https://github.com/neuralmagic/nm-vllm-ent/tree/v0.31.0%2Brhaiv.8

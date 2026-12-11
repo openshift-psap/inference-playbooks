@@ -20,15 +20,21 @@ def load_engine_index(repo: Path) -> dict:
     Draft202012Validator(schema).validate(index)
     versions = set()
     for entry in index["releases"]:
-        if entry["version"] in versions:
-            raise ValueError(f"duplicate release component mapping: {entry['version']}")
-        versions.add(entry["version"])
+        for key in ("version", "alias"):
+            if key in entry:
+                if entry[key] in versions:
+                    raise ValueError(f"duplicate release component mapping: {entry[key]}")
+                versions.add(entry[key])
     return index
 
 
+def release_entry(index: dict, release: str) -> dict:
+    """Match only a maintained release or an explicitly indexed alias."""
+    return next((row for row in index["releases"] if release in (row["version"], row.get("alias"))), {})
+
+
 def release_vllm_version(index: dict, release: str) -> str | None:
-    """Exact release lookup; no implicit patch version or carry-forward."""
-    return next((entry["vllm_version"] for entry in index["releases"] if entry["version"] == release), None)
+    return release_entry(index, release).get("vllm_version")
 
 
 def effective_image_metadata(serving: dict, overrides: dict) -> tuple[str, dict, dict | None]:
@@ -44,27 +50,27 @@ def resolve_engine(serving: dict, overrides: dict, platform: dict, index: dict) 
     """
     image, usage, declaration = effective_image_metadata(serving, overrides)
     selected = binding(serving, overrides)
-    if selected.get('image_selection') == 'controller':
-        return dict(state="unknown" if platform.get("stack") == "rhoai" else "error",
-                    image=None, version=None, source=None,
-                    reason=("Controller-selected runtime; engine is determined at execution"
-                            if platform.get("stack") == "rhoai" else "Controller image selection requires RHOAI"))
+    controller = selected.get('image_selection') == 'controller'
+    if controller and platform.get("stack") != "rhoai":
+        return dict(state="error", image=None, version=None, source=None, reason="Controller image selection requires RHOAI")
     private = selected.get('image_visibility') == 'private'
-    mapped = None
-    if not private and usage.get("kind") == "default" and platform.get("stack") == "rhoai" and usage.get("variant") in index["variants"]:
-        mapped = release_vllm_version(index, platform.get("version", ""))
+    row = {}
+    default = usage.get("kind") == "default" and usage.get("variant") in index["variants"]
+    if not private and platform.get("stack") == "rhoai" and (controller or default):
+        row = release_entry(index, platform.get("version", ""))
+    mapped = row.get("vllm_version")
     if declaration and (declaration.get('image_env') != selected['image_env'] if private else declaration.get('image') != image):
         return dict(state="error", image=image, version=None, source=None, reason="engine declaration image differs from effective image")
-    if declaration and mapped and normalize_version(declaration["version"]) != mapped:
+    if declaration and mapped and normalize_version(declaration["version"].split("+", 1)[0]) != mapped:
         return dict(state="error", image=image, version=None, source=None, reason="default runtime declaration conflicts with release index; identify a custom image if using a different engine")
-    if not usage:
+    if not usage and not controller:
         return dict(state="unknown", image=image, version=None, source=None, reason="image_usage must identify default or custom image")
     if declaration:
         return dict(state="resolved", image=image, version=normalize_version(declaration["version"]),
                     source="declaration", evidence=declaration["source"], reason=None)
     if mapped:
         return dict(state="resolved", image=image, version=mapped, source="release-index",
-                    evidence=dict(index["source"]), reason=None)
+                    evidence=row.get("source", index["source"]), reason=None)
     reason = "custom image requires image-bound serving.engine or platform engine metadata" if usage.get("kind") == "custom" else "no release mapping for the declared default runtime and variant"
     return dict(state="unknown", image=image, version=None, source=None, reason=reason)
 
