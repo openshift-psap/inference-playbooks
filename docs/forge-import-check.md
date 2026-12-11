@@ -40,8 +40,8 @@ until the owner approves that runbook.
 | Command | Purpose |
 | --- | --- |
 | `publish --repository R --pr-number N` | Resolve live PR state and publish an immutable App-owned check run with or without the action. An exact completed publication is a no-op; any other state creates a fresh check run. |
-| `handle-event --payload F --signature S --delivery D` | Verify the webhook HMAC, revalidate the click against live GitHub state, mark the check in progress, then dispatch the import workflow. |
-| `verify-dispatch --attestation T ...` | Required check-side verification of the dispatch attestation; prints the authorized requester login and, with `--github-output`, exports the attested repository, PR, check run, head, run, and workspace as bounded step outputs. |
+| `handle-event --payload F --signature S --delivery D` | Standalone legacy handler. It has no durable PR owner and cannot admit a run to the production workflow. |
+| `verify-dispatch --attestation T ...` | Verify the dispatch attestation, obtain durable admission for the Actions run, and export the authenticated requester and pinned selection as bounded step outputs. |
 | `report --repository R --pr-number N --check-run-id I ...` | Report the import outcome only to the live check whose signed identity matches the attested repository, PR, head, run, and workspace. |
 
 `publish` uses only the App token. The handler uses an App token with Checks
@@ -54,9 +54,9 @@ AWS Lambda handlers used by the reference deployment:
 
 | Module | Purpose |
 | --- | --- |
-| `receiver.py` | Verify the raw webhook HMAC, bound and validate the click, and enqueue it. |
-| `worker.py` | Claim the delivery, revalidate live state, dispatch the attested import under a per-attempt owner, and reconcile ambiguous or unreported attempts with bounded SQS delays. An attempt it cannot prove was lost is left unresolved with the check untouched. |
-| `store.py` | DynamoDB delivery claims, per-check import attempts with an opaque owner fence, and leases. |
+| `receiver.py` | Verify the raw App webhook HMAC and enqueue validated clicks and new PR recovery commands. |
+| `worker.py` | Revalidate live GitHub state, own a PR execution, dispatch, admit the Actions run, watch for a terminal outcome, and publish a fresh check when the execution settles. |
+| `store.py` | Expiring delivery claims and one durable, non-expiring execution record per repository and PR. |
 | `github_app.py` | App JWT, cached downscoped installation token, and a `urllib` REST client. |
 
 The worker injects that REST client into `forge_import_check` instead of
@@ -74,8 +74,8 @@ tooling. It mints a repository-scoped App token with:
 
 ### `.github/workflows/benchmark-import-pr.yml`
 
-The existing maintainer import workflow now accepts optional `check_run_id` and
-`import_attestation` inputs. A manual `workflow_dispatch` without an attestation
+The existing maintainer import workflow accepts optional `check_run_id`,
+`attempt_id`, and `import_attestation` inputs. A manual `workflow_dispatch` without App inputs
 still prepares, publishes, and writes the Actions summary, but it mints no
 Checks-write token and writes no check outcome; `inputs.check_run_id` alone is
 never a reporting target.
@@ -89,7 +89,10 @@ The attested path adds three guards before `prepare`:
    reuse an attestation. The verified claims are the only source of the
    selected head SHA, run ID, and workspace; they are exported as step outputs
    and passed to `prepare` as `--expected-head-sha`, `--expected-run-id`, and
-   `--expected-workspace`, never taken from raw workflow inputs.
+   `--expected-workspace`, never taken from raw workflow inputs. The trusted
+   workflow must also reserve its actual numeric Actions run ID with the webhook
+   service before outputs are exported. The App path cannot be re-run in
+   Actions; a retry requires a fresh button click.
 2. The requester's live repository permission is re-read with
    `repos/{repo}/collaborators/{login}/permission` and must still be `write`,
    `maintain`, or `admin`. The webhook service checked the same permission, but
@@ -104,7 +107,7 @@ The job still runs only on `refs/heads/main`, in the protected
 `forge-evidence` environment, with the existing concurrency group. The evidence
 App token for publication is minted only after `prepare` succeeds and is
 limited to Contents and Pull requests write. The separate Checks-write token
-and the outcome report are gated on successful attestation verification and use
+and the outcome report are gated on successful attestation verification and admission and use
 only the verified step outputs, never raw inputs. `report` re-reads the live
 check, requires App and name ownership, and matches its external ID to the
 attested repository, PR, head, run, and workspace even when preparation failed
@@ -134,16 +137,19 @@ availability, not recipe validity.
 The action is opt-in. `forge-import-check.yml` publishes it only when the
 repository variable `FORGE_IMPORT_BUTTON_ENABLED` is `true`; otherwise the check
 still reports the selected execution but directs maintainers to the manual
-dispatch. Enable the variable only after the webhook service is deployed and its
-secrets are configured. A check published before the variable was enabled can
-retain a visible button because GitHub does not document how to remove one.
+dispatch. Successor checks use the same readiness decision captured at deployment
+(`ImportButtonEnabled`, default `false`). Keep it aligned with the repository
+variable through the [approved runbook](forge-import-webhook-aws.md#sequencing).
+Older checks can retain visible buttons, but cannot dispatch once superseded.
 
 Check identity is
 `forge-import/v1:<repo>:<pr>:<tag>:<head>`, where `<tag>` is
 `<run-id>.<workspace>` for an actionable check, `imported.<run-id>.<workspace>`
-for already-imported evidence, and `none` when nothing is actionable. The
-reported outcome replaces the body of the check that was clicked, so it always
-describes the execution that was actually selected.
+for already-imported evidence, and `none` when nothing is actionable. A claim
+adds `:<attempt-id>` to the clicked check. A successor adds
+`:ready-<previous-attempt-id>` to its own check, so a retried publication can
+find a creation whose response was lost. The workflow reports only on the
+original clicked check. The successor links to that check.
 
 Selection uses `forge_report_selection.selected_run`: only
 `psap-forge-bot[bot]` reports count, only an explicit success counts, the latest
@@ -153,88 +159,57 @@ back to an older run. Repeated reports for the same parent run are the same
 execution; the check pins the run ID, not the comment ID, and the newest
 comment for that run is used only as the human-readable report link.
 
-## Race and idempotency behavior
+## Execution ownership and recovery
 
-- **PR head advanced after publish:** the handler refreshes the check for the
-  new head and refuses the stale click (`409`). The action moves to the new
-  check; it never imports against a different head.
-- **Latest selection changed before the click:** the handler refreshes, then
-  refuses with `409`. It does not silently switch to the newer execution.
-- **Duplicate webhook deliveries:** the service records an `X-GitHub-Delivery`
-  claim in DynamoDB before work. A replay loses the conditional claim and stops.
-  The worker also PATCHes the check to `in_progress` and re-reads it before
-  dispatching; a concurrent delivery sees the live state and does not dispatch
-  again.
-- **Attempt ownership and fencing:** every dispatch claim records a random
-  16-hex-character attempt owner on the import item and in the check's external
-  ID, the attestation, the workflow run title, and the reconciliation message.
-  State writes and outcome reports are conditional on that owner, so an older
-  worker, reconciler, or workflow run cannot overwrite a newer claim or a check
-  that already reported. The owner is opaque and does not authorize anything by
-  itself; the signed attestation remains the credential.
-- **Claim PATCH or confirmation GET fails before dispatch:** the worker cannot
-  know whether the check landed in `in_progress`. It marks the import `unknown`
-  and queues a delayed `claim` reconciliation under the same owner instead of
-  leaving the check stuck or blindly dispatching twice. Reconciliation looks for
-  a workflow run for that exact attempt. A visible active run is adopted, but a
-  terminal run, an empty listing, or an exhausted dispatch window is not proof
-  that no report was written. Those cases keep the attempt `unknown` and leave
-  the check untouched; the worker never PATCHes an attempt-owned check from a
-  later observation.
-- **Accepted but canceled or replaced run:** after a successful dispatch the
-  worker records `dispatched` plus `watch_pending`, enqueues a bounded `watch`,
-  and clears `watch_pending` only after the handoff. If the workflow was accepted
-  and then canceled or replaced by the PR's concurrency group before it started,
-  no report arrives. The watch finds a terminal run without a reported outcome
-  (or no run at all) and fails closed: the durable attempt stays `unknown`, the
-  check keeps its action, and an operator must inspect this PR's Actions runs.
-  No automatic recovery path exists in this version (see the open issues below).
-- **Lost watch handoff:** a send failure raises and leaves the delivery
-  retryable. Redelivery, or a fresh click, retries only the pending watch for the
-  accepted attempt; it never dispatches a second workflow.
-- **Ambiguous dispatch outcome:** if the Actions dispatch write times out or
-  returns a transport failure, the outcome may be unknown. The worker marks the
-  import `unknown`, queues a delayed reconciliation, and matches a recent
-  `workflow_dispatch` run by its `(check <id>) attempt <owner>` display title.
-  Because a lost response and a not-yet-visible run are indistinguishable, an
-  exhausted window fails closed and leaves the check untouched rather than
-  importing twice or overwriting a possible report.
-- **Genuinely running or approval-waiting workflow:** a timeout never unlocks
-  the check by itself. The watch is bounded (`MAX_DISPATCH_ATTEMPTS`); after the
-  last scheduled check an active or approval-waiting run is left alone, the
-  attempt is recorded as `unknown`, and no further watch is scheduled. Canceling
-  that run afterwards does not restore the action, and another click is refused
-  while the check still shows the import in progress. The supported fallback is
-  the manual `Import Forge evidence into open PR` workflow with this PR number
-  and report comment ID: it is unpinned, needs no attestation, and does not
-  rewrite the stuck check. If it pushes an import commit, the synchronize
-  publisher creates a fresh check for the new head; if it proves a no-op, the
-  old check stays, which is harmless because the check is never a required merge
-  gate.
-- **Permanent dispatch rejection or pre-dispatch failure:** a 4xx from the
-  dispatch API, a missing dispatch secret, or a claim PATCH that failed before
-  any workflow existed cannot have produced a report. Only those cases restore
-  the action in place, guarded by a durable `restore_safe` marker, and record
-  `failed`. A failed follow-up enqueue keeps the delivery retryable under the
-  same owner; a lost terminal acknowledgement raises instead of claiming a
-  settlement it did not write.
-- **Concurrent imports for one head:** the workflow concurrency group
-  `forge-open-pr-<number>` serializes runs, and the per-check import claim stops
-  duplicate deliveries of the same check. Two distinct action-bearing checks for
-  one head can still both dispatch; preventing that needs a per-head execution
-  owner with a supported way to recover an abandoned owner, which this version
-  does not add. Treat that cross-check concurrency as an open residual.
-- **PR closed or head transferred:** no import is dispatched. Fork heads are
-  not checked at all because the base repository cannot create a check run for
-  them.
-- **Publish races on the check:** the publisher never updates an existing check
-  run. It treats an active in-progress claim as owning the selection, treats an
-  exact completed publication (same identity, conclusion, and whether the action
-  is attached) as a no-op, and otherwise POSTs a fresh check run. A deliberate
-  reimport therefore gets a new check-run ID and a new durable import key. Older
-  action-bearing checks can remain visible because GitHub cannot remove a
-  button, but only the newest non-retired check for the pinned selection may
-  dispatch; a click on an older one is refused.
+- The worker revalidates the open PR, current head and selected run, sender
+  permission, and the newest App-owned action. Stale clicks never change the
+  selection or refresh the check. The normal readiness-gated publisher handles
+  PR and Forge report changes.
+- One conditional DynamoDB write consumes the clicked check and reserves the
+  entire PR, across check IDs and head changes. A separate conditional write
+  authorizes the dispatch POST. No delivery retry repeats that POST for the same
+  owner. Only delivery records have TTL. An active execution has no lease that
+  can expire and release it.
+- The worker asks GitHub for the dispatched run ID. Following a lost response,
+  it uses the admitted ID, if any, or follows all pages of a listing scoped to
+  this workflow and matches the exact attempt title, event, branch and workflow.
+  Incomplete reads fail closed. A bounded watch observes terminal reported
+  runs; a lost queue handoff retries only the watch.
+- Once an attempt is closed, the worker creates or finds a fresh check before
+  releasing the PR. It records the successor's ID and release time so older
+  checks and clicks already queued before release cannot start an import.
+  Publication always uses the current head and latest trusted report. A new
+  maintainer click deliberately reimports; identical evidence still makes no
+  commit. The original check is never rewritten by recovery or the publisher,
+  including when the workflow report PATCH was accepted but its step failed.
+
+### Recover an abandoned action
+
+On the PR, post a new comment containing `/recover-forge-import <check-id>`,
+where `<check-id>` is the numeric ID in the original check's details URL, or
+the `(check <id>)` value in its Actions run title. Use the original check that
+started the import, even if the PR head has moved. The App receives the signed
+`issue_comment` event and checks the authenticated author's current `write`,
+`maintain`, or `admin` permission and the exact check's durable ownership.
+Edited comments are ignored. The command does not cancel a run or dispatch
+an import.
+
+Recovery can close a claim that never reserved its dispatch, including a claim
+PATCH with no confirmation; it can also close a positively terminal run even
+if the run never reported. An active or approval-waiting run remains owned:
+allow it to finish or cancel it and submit a new recovery comment once Actions
+shows it completed. Late approval cannot renew an expired attestation.
+
+If the dispatch response was lost and no matching run is visible in a complete
+listing, wait out the 15-minute authorization and submit a fresh recovery
+comment. The conditional close revokes the old run's admission; it does not
+assume GitHub never accepted the dispatch. A run that already obtained
+admission, or whose ID GitHub returned, must be reconciled against that run;
+missing or unreadable run data cannot release it. After recovery, use the
+**Import latest data** button on the fresh check, if readiness is enabled.
+If delivery to the service failed during an outage, retry with a new comment
+after the service recovers. The independent manual import workflow remains
+available.
 
 ## Attestation contract
 
@@ -282,40 +257,14 @@ needs:
 
 - repository permissions: Checks write and Actions write, in addition to the
   Contents/Pull requests/Issues permissions already used by evidence workflows;
-- a **check_run** event subscription and a webhook URL served by the receiver;
+- **check_run** and **issue_comment** subscriptions and the receiver's webhook URL;
 - a webhook secret that matches the deployed `WebhookSecret`;
 - an approved installation covering this repository.
 
 The same `FORGE_IMPORT_DISPATCH_SECRET` must exist in the service and in the
-protected `forge-evidence` environment. `FORGE_INGEST_APP_SLUG` is
+protected `forge-evidence` environment, which also needs the deployed
+`FORGE_IMPORT_ADMISSION_URL`. `FORGE_INGEST_APP_SLUG` is
 `psap-playbooks-evidence`.
-
-A custom host may instead wrap the CLI handler:
-
-```sh
-GH_TOKEN="***REDACTED_SECRET_ASSIGNMENT***" \
-FORGE_INGEST_APP_SLUG=psap-playbooks-evidence \
-FORGE_IMPORT_WEBHOOK_SECRET=... \
-FORGE_IMPORT_DISPATCH_SECRET=... \
-MLFLOW_TRACKING_URI=... MLFLOW_WORKSPACE=... \
-python3 tools/forge_import_check.py handle-event \
-  --payload - --signature "$X_HUB_SIGNATURE_256" --delivery "$X_GITHUB_DELIVERY"
-```
-
-The wrapper must pass the exact raw request body on stdin for `--payload -`;
-do not re-serialize or reformat the JSON, because the signature covers the
-original bytes.
-
-A custom host must set `GH_TOKEN`, reject any event other than `check_run`,
-return the tool's `http_status`, avoid logging webhook bodies, and verify the
-signature over the exact raw body. The provided AWS worker additionally adds
-durable deduplication, leases, attempt ownership, and bounded dispatch
-reconciliation. The CLI handler has no durable store: if it crashes or its
-confirmation GET fails after the check is marked `in_progress`, a webhook
-redelivery cannot recover the check, so an operator must reset that check run
-through the App Checks API (or use the AWS worker) before the action can be
-retried. That CLI durability gap remains open; the AWS receiver/worker is the
-supported production path.
 
 ## Deliberate limitations
 
@@ -328,19 +277,12 @@ supported production path.
   current check.
 - The check never launches benchmarks, imports a run older than the latest
   trusted success, or promotes maturity.
-- Recovery is bounded, not an unlimited poll. A dispatch that fails transiently
-  is reconciled at `RECONCILE_DELAY_SECONDS`, doubling up to
-  `MAX_DISPATCH_ATTEMPTS`. An attempt that cannot be proven to have produced no
-  report - a canceled run, an empty run listing, or an expired approval window -
-  is left unresolved with the check untouched rather than being rewritten. No
-  automatic recovery is provided in this version.
-- **Open issues.** The terminal/no-run recovery gap (issues 2 and 4 in the
-  recovery review) is not solved here: a check whose import neither reported nor
-  provably failed needs a maintainer to inspect the PR's Actions runs and use the
-  manual workflow. Cross-check concurrency for one head is also unresolved
-  because no per-head execution owner is added. The CLI `handle-event` path still
-  has no durable store, so a crash after marking the check `in_progress` cannot
-  be recovered by a redelivery; the AWS receiver/worker is the production path.
+- The watch makes at most `MAX_DISPATCH_ATTEMPTS` observations. A known run
+  deleted before settlement remains locked if the API cannot confirm its
+  terminal state. The manual import workflow is available in that case.
+- GitHub does not offer idempotency keys for creating checks. A lost creation
+  response followed by a stale listing can leave duplicate successor checks;
+  only the current action can claim the PR and the claim is atomic.
 - The action is optional and not a required status check. Adding it to branch
   protection would make a neutral evidence state block merges unrelated to
   evidence, which this design intentionally avoids.
@@ -358,9 +300,9 @@ reimport, action on/off toggles, newest-check gating, in-progress protection,
 raw and base64 webhook signature verification, event validation, server-side
 permission checks, stale head and stale selection races, duplicate reports and
 deliveries, conditional DynamoDB claims and expression contracts, attempt-owner
-fencing, terminal-state fencing, durable watch-handoff retry without a second
-dispatch, pre-dispatch-only action restoration and its enqueue failure, active
-run retention, fail-closed unresolved attempts, partial SQS batch failures,
+fencing, durable watch-handoff retry without a second dispatch, active run
+retention, signed recovery, terminal-state and expired-admission recovery,
+recovery racing a stale outcome read, partial SQS batch failures,
 App JWT/token minting, attestation binding and expiry, outcome reporting,
 workflow trust contracts, and the template's no-VPC, no-provisioned-concurrency,
 retention, and least-privilege constraints.

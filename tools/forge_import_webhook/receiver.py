@@ -45,13 +45,18 @@ def handler(event, context=None):
         envelope.verify_signature(raw, envelope.header(event, 'X-Hub-Signature-256'),
                                   runtime.webhook_secret())
         payload = envelope.parse_payload(raw)
-        if envelope.header(event, 'X-GitHub-Event') != 'check_run':
-            return _response(204)
-        if not envelope.is_import_click(payload):
+        kind = envelope.header(event, 'X-GitHub-Event')
+        if kind == 'check_run' and envelope.is_import_click(payload):
+            envelope.validate_click(payload, runtime.settings.repository)
+            stage = 'dispatch'
+        elif kind == 'issue_comment':
+            envelope.recovery_request(payload, runtime.settings.repository)
+            stage = 'recover'
+        else:
             return _response(204)
         delivery = envelope.delivery_id(event)
-        envelope.validate_click(payload, runtime.settings.repository)
-        runtime.queue.send(envelope.message(payload, delivery, runtime.clock()))
+        message = envelope.message(payload, delivery, runtime.clock())
+        runtime.queue.send({**message, 'event': kind, 'stage': stage})
     except Rejected as error:
         if error.status == 204:
             return _response(204)
@@ -67,6 +72,5 @@ def handler(event, context=None):
         logger.exception('unexpected webhook failure')
         return _response(500, {'status': 'unavailable'})
     runtime.metrics.emit('WebhookAccepted')
-    logger.info('webhook accepted: delivery=%s check_run=%s pr=%s', delivery,
-                payload['check_run']['id'], payload['check_run']['pull_requests'][0]['number'])
+    logger.info('webhook accepted: delivery=%s stage=%s', delivery, stage)
     return _response(202, {'status': 'accepted'})

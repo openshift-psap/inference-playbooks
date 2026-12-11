@@ -61,7 +61,7 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Resolve the maintainer who requested the import
         id: requester
-        if: ${{ inputs.import_attestation != '' }}
+        if: ${{ inputs.import_attestation != '' || inputs.check_run_id != 0 || inputs.attempt_id != '' }}
         env:
           FORGE_IMPORT_DISPATCH_SECRET: ${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}
           ATTESTATION: ${{ inputs.import_attestation }}
@@ -71,9 +71,12 @@ jobs:
           CHECK_RUN_ID: ${{ inputs.check_run_id }}
           ATTEMPT_ID: ${{ inputs.attempt_id }}
           DISPATCHER: ${{ github.triggering_actor }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ADMISSION_URL: ${{ vars.FORGE_IMPORT_ADMISSION_URL }}
         run: |
-          if [[ "$CHECK_RUN_ID" == "0" || -z "$FORGE_IMPORT_DISPATCH_SECRET" || -z "$ATTEMPT_ID" ]]; then
-            echo "A check-action import needs --check-run-id, --attempt-id, and the dispatch secret." >&2
+          if [[ "$RUN_ATTEMPT" != "1" || "$CHECK_RUN_ID" == "0" || -z "$ATTESTATION" || -z "$ATTEMPT_ID" ]]; then
+            echo "An App import requires its first workflow run and signed dispatch. Use a fresh check action for a retry." >&2
             exit 1
           fi
           actor=$(python3 trusted/tools/forge_import_check.py verify-dispatch \
@@ -81,6 +84,7 @@ jobs:
             --pr-number "$PR_NUMBER" --comment-id "$COMMENT_ID" \
             --check-run-id "$CHECK_RUN_ID" --attempt-id "$ATTEMPT_ID" \
             --dispatcher "$DISPATCHER" \
+            --admission-url "$ADMISSION_URL" --workflow-run-id "$RUN_ID" \
             --github-output "$GITHUB_OUTPUT")
           echo "Authenticated import selection for $actor." >&2
       - name: Re-check the requesting maintainer's live permission

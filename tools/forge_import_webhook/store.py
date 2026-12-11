@@ -1,37 +1,12 @@
-"""Durable, conditional idempotency and leases backed by DynamoDB.
-
-Two item kinds share one table:
-
-``delivery#<id>``
-    A webhook delivery may be processed at most once. A transient failure sets
-    ``retry`` so the SQS redelivery can reclaim it.
-
-``import#<repo>#<pr>#<head>#<check>``
-    At most one dispatch per pinned check execution. Concurrent duplicate
-    deliveries lose the conditional claim and stop. Expired leases (including an
-    abandoned ``restore_ready`` state) and previously failed attempts are
-    reclaimable; completed and skipped imports are not.
-    Each claim stores an opaque attempt owner so a superseded attempt cannot
-    overwrite the state or check outcome of its replacement.
-
-Every status transition may name the statuses it is allowed to replace. A
-delayed watch or restore can therefore never reopen a terminal state that
-another consumer already wrote for the same attempt. An unresolved attempt that
-cannot be proven terminal is kept ``unknown`` and the check is left untouched;
-the service does not rewrite an attempt-owned check from a later observation.
-"""
+"""Durable delivery deduplication and repository/PR execution ownership."""
 import re
 import time
-from hashlib import sha256
 
 from .errors import TransientError
 
 
 DELIVERY_CLAIM = ('attribute_not_exists(pk) OR #status = :retry OR '
                   '(#status = :processing AND delivery_lease_expires_at < :now)')
-IMPORT_CLAIM = ('attribute_not_exists(pk) OR #status IN (:retry, :failed) OR '
-                '((#status = :processing OR #status = :unknown OR #status = :restore_ready) '
-                'AND lease_expires_at < :now)')
 NAMES = {'#status': 'status'}
 DELIVERY_LEASE_SECONDS = 300
 PLACEHOLDER = re.compile(r'[:#][A-Za-z0-9_]+')
@@ -101,9 +76,8 @@ class DurableStore:
         return f'delivery#{delivery}'
 
     @staticmethod
-    def import_key(repository, number, head, check_run_id):
-        value = f'{repository}|{number}|{head}|{check_run_id}'.encode()
-        return 'import#' + sha256(value).hexdigest()[:40]
+    def execution_key(repository, number):
+        return f'execution#{repository}#{number}'
 
     def claim_delivery(self, delivery, now=None, lease_seconds=DELIVERY_LEASE_SECONDS):
         now = int(now if now is not None else self._clock())
@@ -129,51 +103,50 @@ class DurableStore:
         value = self._get(self.delivery_key(delivery))
         return value.get('status') if value else None
 
-    def claim_import(self, key, attempt_id, now=None, lease_seconds=900):
-        now = int(now if now is not None else self._clock())
+    def claim_execution(self, key, identity, attempt_id, delivery, received_at):
+        # One atomic write consumes this check and owns the whole PR. Keep the
+        # check high-water mark and release time indefinitely, including when
+        # idle. DynamoDB TTL applies only to independent delivery rows.
         return self._update(
             key,
-            'SET #status = :processing, attempt_id = :attempt, updated_at = :now, '
-            'expires_at = :ttl, lease_expires_at = :lease, '
-            'attempt = if_not_exists(attempt, :zero) + :one',
-            {':processing': 'processing', ':retry': 'retry', ':failed': 'failed',
-             ':unknown': 'unknown', ':restore_ready': 'restore_ready',
-             ':attempt': attempt_id, ':now': now, ':ttl': now + self._ttl,
-             ':lease': now + lease_seconds, ':zero': 0, ':one': 1},
-            IMPORT_CLAIM)
+            'SET #status = :claiming, attempt_id = :attempt, check_id = :check, '
+            'selection = :selection, delivery_id = :delivery, clicked_at = :clicked '
+            'REMOVE admitted_run, dispatched_run, attestation_deadline, dispatch_at, watch_pending',
+            {':claiming': 'claiming', ':released': 'released', ':attempt': attempt_id,
+             ':check': identity['check_run_id'], ':selection': identity['external_id'],
+             ':delivery': delivery, ':clicked': received_at},
+            'attribute_not_exists(pk) OR (#status = :released AND '
+            'check_id < :check AND next_check_id <= :check AND released_at < :clicked)')
 
-    def set_import(self, key, status, reason='', run_url='', now=None, lease_seconds=0,
-                   attempt_id=None, watch_pending=None, expect=None, restore_safe=None):
-        """Conditionally move an import item to ``status``.
-
-        ``expect`` bounds the statuses this write may replace. Callers must pass
-        it for any transition that could race another consumer of the same
-        attempt; without it a delayed watch could reopen a terminal state.
-        """
-        now = int(now if now is not None else self._clock())
-        condition = 'attribute_exists(pk)'
-        expression = ('SET #status = :status, reason = :reason, run_url = :run_url, '
-                      'lease_expires_at = :lease, updated_at = :now, expires_at = :ttl')
-        values = {':status': status, ':reason': reason[:500], ':run_url': run_url[:500],
-                  ':lease': now + lease_seconds, ':now': now, ':ttl': now + self._ttl}
-        if attempt_id is not None:
-            condition += ' AND attempt_id = :attempt'
-            values[':attempt'] = attempt_id
-        if expect:
-            names = ', '.join(f':expect{index}' for index in range(len(expect)))
-            condition += f' AND #status IN ({names})'
-            for index, current in enumerate(expect):
-                values[f':expect{index}'] = current
-        if watch_pending is not None:
-            expression += ', watch_pending = :watch_pending'
-            values[':watch_pending'] = watch_pending
-        if restore_safe is not None:
-            expression += ', restore_safe = :restore_safe'
-            values[':restore_safe'] = restore_safe
-        return self._update(key, expression, values, condition)
-
-    def import_state(self, key):
+    def execution_state(self, key):
         return self._get(key)
+
+    def advance_execution(self, key, owner, status, **fields):
+        """Compare owner, phase and admission together before crossing a fence."""
+        values = {':attempt': owner['attempt_id'], ':previous': owner['status'],
+                  ':status': status}
+        condition = 'attempt_id = :attempt AND #status = :previous'
+        if owner.get('admitted_run') is None:
+            condition += ' AND attribute_not_exists(admitted_run)'
+        else:
+            condition += ' AND admitted_run = :admitted'
+            values[':admitted'] = owner['admitted_run']
+        setters = ['#status = :status']
+        for name, value in fields.items():
+            setters.append(f'{name} = :new_{name}')
+            values[f':new_{name}'] = value
+        return self._update(key, 'SET ' + ', '.join(setters), values, condition)
+
+    def admit_execution(self, key, check_id, attempt_id, run_id, now):
+        return self._update(
+            key, 'SET admitted_run = :run',
+            {':check': check_id, ':attempt': attempt_id, ':run': run_id, ':now': now,
+             ':sending': 'sending', ':dispatched': 'dispatched', ':uncertain': 'uncertain'},
+            'check_id = :check AND attempt_id = :attempt '
+            'AND #status IN (:sending, :dispatched, :uncertain) '
+            'AND attestation_deadline >= :now '
+            'AND (attribute_not_exists(dispatched_run) OR dispatched_run = :run) '
+            'AND (attribute_not_exists(admitted_run) OR admitted_run = :run)')
 
     def _get(self, key):
         try:

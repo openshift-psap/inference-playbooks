@@ -18,7 +18,9 @@ import secrets
 import subprocess
 import sys
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.error import URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from forge_report_selection import selected_run
 
@@ -36,7 +38,8 @@ REPOSITORY = r'[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*'
 ATTEMPT_ID = r'[a-f0-9]{16}'
 EXTERNAL_ID = re.compile(
     rf'forge-import/v1:(?P<repository>{REPOSITORY}):(?P<number>[1-9][0-9]*):'
-    rf'(?P<tag>[a-z0-9.-]+):(?P<head>{SHA})(?::(?P<attempt>{ATTEMPT_ID}))?')
+    rf'(?P<tag>[a-z0-9.-]+):(?P<head>{SHA})'
+    rf'(?::(?:(?P<attempt>{ATTEMPT_ID})|ready-(?P<generation>{ATTEMPT_ID})))?')
 RUN_ID = r'[a-f0-9]{32}'
 WORKSPACE_ID = r'[a-z0-9][a-z0-9-]*'
 RUN = re.compile(rf'(?P<run_id>{RUN_ID})\.(?P<workspace>{WORKSPACE_ID})')
@@ -301,9 +304,20 @@ def same_publication(check, payload):
     use neutral, so the conclusion captures readiness without relying on the
     write-only actions field being returned by GitHub.
     """
-    return (check.get('status') == payload['status'] and
-            check.get('conclusion') == payload['conclusion'] and
-            check.get('external_id') == payload['external_id'])
+    current = parse_external_id(check.get('external_id'))
+    desired = parse_external_id(payload['external_id'])
+    return (current is not None and desired is not None and
+            current['attempt'] is None and
+            all(current[key] == desired[key] for key in (*SELECTION_KEYS, 'tag')) and
+            (desired['generation'] is None or current['generation'] == desired['generation']) and
+            check.get('status') == payload['status'] and
+            check.get('conclusion') == payload['conclusion'])
+
+
+def latest_selection_check(checks, selection_external_id):
+    return max((check for check in checks
+                if same_selection(check.get('external_id'), selection_external_id)),
+               key=lambda check: check.get('id') or 0, default=None)
 
 
 def latest_action_check(checks, selection_external_id):
@@ -314,15 +328,16 @@ def latest_action_check(checks, selection_external_id):
     newest non-superseded check for the current selection is authoritative; a
     click on an older one must not dispatch a second workflow.
     """
-    candidates = [check for check in checks
-                  if check.get('status') == 'completed'
-                  and check.get('conclusion') == 'action_required'
-                  and (check.get('output') or {}).get('title') not in SUPERSEDED_TITLES
-                  and same_selection(check.get('external_id'), selection_external_id)]
-    return max(candidates, key=lambda check: check.get('id') or 0) if candidates else None
+    current = latest_selection_check(checks, selection_external_id)
+    if (current and current.get('status') == 'completed'
+            and current.get('conclusion') == 'action_required'
+            and parse_external_id(current.get('external_id'))['attempt'] is None
+            and (current.get('output') or {}).get('title') not in SUPERSEDED_TITLES):
+        return current
+    return None
 
 
-def publish_check(repository, number, action_enabled=True):
+def publish_check(repository, number, action_enabled=True, predecessor=None):
     """Create the immutable check run for the PR's current head.
 
     Existing check runs are read but never written. An in-flight import keeps
@@ -336,20 +351,26 @@ def publish_check(repository, number, action_enabled=True):
         return {'published': False, 'state': state['state']}
     head = state['head_sha']
     content = check_payload(state, action_enabled)
+    after_check_id, generation = predecessor or (0, None)
+    if generation:
+        content['external_id'] += f':ready-{generation}'
+        content['output']['summary'] += (
+            f'\n[Previous attempt](https://github.com/{repository}/runs/{after_check_id}).\n')
     checks = published_checks(repository, head)
     # An in-flight import owns the check even though its external ID carries an
     # attempt fence. Match the pinned selection, not the exact attempt string.
-    matching = [check for check in checks
-                if same_selection(check.get('external_id'), content['external_id'])]
-    active = [check for check in matching
-              if check.get('status') in {'in_progress', 'queued'}]
-    if active:
-        current = max(active, key=lambda check: check.get('id') or 0)
-        return {'published': False, 'state': 'importing', 'check_run_id': current['id']}
-    completed = [check for check in matching
-                 if check.get('status') == 'completed' and same_publication(check, content)]
-    if completed:
-        current = max(completed, key=lambda check: check.get('id') or 0)
+    if generation:
+        # Reconcile an accepted creation if the worker lost the response.
+        # An action already visible before this settlement is not permission
+        # to re-use its delivery as a deliberate reimport.
+        current = max((check for check in checks if (check.get('id') or 0) > after_check_id
+                       and same_publication(check, content)), key=lambda check: check['id'],
+                      default=None)
+    else:
+        current = latest_selection_check(checks, content['external_id'])
+        if current and current.get('status') in {'in_progress', 'queued'}:
+            return {'published': False, 'state': 'importing', 'check_run_id': current['id']}
+    if current and same_publication(current, content):
         return {'published': False, 'state': state['state'],
                 'check_run_id': current['id'], 'head_sha': head}
     check = github('POST', f'repos/{repository}/check-runs', content)
@@ -482,9 +503,9 @@ def importing_payload(identity, state, attempt_id=None):
 
 
 def dispatch_import(repository, identity, requester, comment_id, delivery, secret=None,
-                    attempt_id=None):
+                    attempt_id=None, issued_at=None, return_run_details=False):
     attempt_id = attempt_id or secrets.token_hex(8)
-    issued_at = int(utcnow().timestamp())
+    issued_at = int(utcnow().timestamp()) if issued_at is None else issued_at
     claims = {'version': 1, 'repository': repository, 'pr_number': identity['number'],
               'comment_id': comment_id, 'run_id': identity['run_id'],
               'workspace': identity['workspace'], 'head_sha': identity['head_sha'],
@@ -496,13 +517,44 @@ def dispatch_import(repository, identity, requester, comment_id, delivery, secre
     secret = secret or os.environ.get('FORGE_IMPORT_DISPATCH_SECRET', '')
     if not secret:
         raise ValueError('FORGE_IMPORT_DISPATCH_SECRET is not configured')
-    github('POST', f'repos/{repository}/actions/workflows/{IMPORT_WORKFLOW}/dispatches', {
+    request = {
         'ref': DISPATCH_REF,
         'inputs': {'pr_number': str(identity['number']), 'report_comment_id': str(comment_id),
                    'check_run_id': str(identity['check_run_id']),
                    'attempt_id': attempt_id,
-                   'import_attestation': attest(claims, secret)}})
-    return claims
+                   'import_attestation': attest(claims, secret)}}
+    if return_run_details:
+        request['return_run_details'] = True
+    result = github('POST', f'repos/{repository}/actions/workflows/{IMPORT_WORKFLOW}/dispatches',
+                    request)
+    return result if return_run_details else claims
+
+
+class NoAdmissionRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def admit_dispatch(url, run_id, claims, secret):
+    """Sign the run identity only after verifying the dispatch's attestation."""
+    endpoint = urlsplit(url)
+    if (endpoint.scheme != 'https' or not endpoint.hostname or endpoint.username
+            or endpoint.password or endpoint.fragment or endpoint.query
+            or endpoint.path != '/github/forge-import-admission' or not run_id or run_id < 1):
+        raise ValueError('configure FORGE_IMPORT_ADMISSION_URL and the workflow run ID')
+    request = {'repository': claims['repository'], 'pr_number': claims['pr_number'],
+               'check_id': claims['check_run_id'], 'attempt_id': claims['attempt_id'],
+               'run_id': run_id}
+    body = json.dumps(request, separators=(',', ':')).encode()
+    signature = 'sha256=' + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    request = Request(url, data=body, method='POST', headers={
+        'Content-Type': 'application/json', 'X-Forge-Admission-Signature': signature})
+    try:
+        with build_opener(NoAdmissionRedirect()).open(request, timeout=10) as response:
+            if response.status != 204:
+                raise ValueError('the webhook did not admit this import run')
+    except (URLError, OSError, TimeoutError):
+        raise ValueError('the webhook did not admit this import run; see the recovery runbook') from None
 
 
 def restore_action(identity, title, summary):
@@ -546,8 +598,8 @@ def handle_event(payload, delivery=None):
             or not same_selection(live.get('external_id'), identity['external_id'])):
         return {'status': 'stale_check', 'http_status': 409,
                 'reason': 'the check run no longer matches this selection'}
-    latest = latest_action_check(published_checks(repository, identity['head_sha']),
-                                 identity['external_id'])
+    latest = latest_selection_check(published_checks(repository, identity['head_sha']),
+                                    identity['external_id'])
     if latest is not None and latest.get('id') != identity['check_run_id']:
         return {'status': 'stale_check', 'http_status': 409,
                 'reason': 'a newer check carries this import action'}
@@ -706,6 +758,8 @@ def main():
     verify.add_argument('--check-run-id', required=True, type=int)
     verify.add_argument('--attempt-id', required=True)
     verify.add_argument('--dispatcher', required=True)
+    verify.add_argument('--admission-url')
+    verify.add_argument('--workflow-run-id', type=int)
     verify.add_argument('--github-output', help='append the authenticated selection to this step-output file')
 
     report = commands.add_parser('report', help='report an import outcome on the originating check')
@@ -742,6 +796,8 @@ def main():
             'repository': repository_name(args.repository), 'pr_number': args.pr_number,
             'comment_id': args.comment_id, 'check_run_id': args.check_run_id,
             'attempt_id': args.attempt_id, 'dispatcher': args.dispatcher})
+        if args.admission_url is not None or args.workflow_run_id is not None:
+            admit_dispatch(args.admission_url or '', args.workflow_run_id, claims, secret)
         # The attested selection is the only source of the preparation pins.
         # Raw workflow inputs must never supply the head, run, or workspace.
         if args.github_output:

@@ -109,7 +109,9 @@ class GitHubApi:
             method, url, headers, body, self._timeout)
         if 200 <= status < 300:
             return status, response_headers, response_body
-        raise _classify(status, response_headers)(f'GitHub API returned HTTP {status}')
+        error = _classify(status, response_headers)(f'GitHub API returned HTTP {status}')
+        error.http_status = status
+        raise error
 
     def request(self, method, endpoint, payload=None, paginate=False):
         url = f'{self._base_url}/{endpoint.lstrip("/")}'
@@ -117,9 +119,15 @@ class GitHubApi:
             _, _, body = self._send(method, url, payload)
             return self._decode(body)
         pages, seen = [], 0
+        workflow_runs = '/actions/workflows/' in endpoint and '/runs?' in endpoint
         while url and seen < self._max_pages:
             _, headers, body = self._send(method, url, payload if seen == 0 else None)
-            pages.append(self._decode(body))
+            page = self._decode(body)
+            if workflow_runs and (not isinstance(page, dict)
+                                  or not isinstance(page.get('workflow_runs'), list)
+                                  or not isinstance(page.get('total_count'), int)):
+                raise TransientError('GitHub returned an incomplete workflow run page')
+            pages.append(page)
             url, seen = _next_link(headers), seen + 1
         if url:
             # Never return a truncated listing as if it were complete: the
@@ -132,6 +140,9 @@ class GitHubApi:
                 items.extend(page.get('workflow_runs', []))
             elif isinstance(page, list):
                 items.extend(page)
+        if workflow_runs and (len(items) >= 1000
+                              or any(page['total_count'] > len(items) for page in pages)):
+            raise TransientError('GitHub returned a truncated workflow run listing')
         return items
 
     @staticmethod

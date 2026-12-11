@@ -572,8 +572,12 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     prepare_step = next(step for step in steps if step.get('id') == 'prepare')
     authorize = next(step for step in steps if step.get('id') == 'authorize')
     assert steps.index(requester) < steps.index(authorize) < steps.index(prepare_step)
-    assert requester['if'] == "${{ inputs.import_attestation != '' }}"
+    assert requester['if'] == (
+        "${{ inputs.import_attestation != '' || inputs.check_run_id != 0 || inputs.attempt_id != '' }}")
     assert 'forge_import_check.py verify-dispatch' in requester['run']
+    assert '--admission-url "$ADMISSION_URL" --workflow-run-id "$RUN_ID"' in requester['run']
+    assert '"$RUN_ATTEMPT" != "1"' in requester['run']
+    assert requester['env']['ADMISSION_URL'] == '${{ vars.FORGE_IMPORT_ADMISSION_URL }}'
     assert requester['env']['FORGE_IMPORT_DISPATCH_SECRET'] == '${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}'
     assert 'DISPATCH_SECRET' not in requester['env']
     assert 'collaborators/$ACTOR/permission' in authorize['run']

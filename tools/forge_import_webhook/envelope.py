@@ -15,6 +15,30 @@ from .errors import Rejected
 DELIVERY = re.compile(r'[A-Za-z0-9-]{8,64}')
 SHA = re.compile(r'[a-f0-9]{40}')
 LOGIN = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}')
+ATTEMPT = re.compile(r'[a-f0-9]{16}')
+RECOVERY = re.compile(r'/recover-forge-import ([1-9][0-9]{0,18})')
+
+
+def positive_id(value):
+    return type(value) is int and value > 0
+
+
+def recovery_request(payload, repository):
+    """Recognize a newly created maintainer command on a PR, never an edit."""
+    issue = payload.get('issue') or {}
+    comment = payload.get('comment') or {}
+    sender = payload.get('sender') or {}
+    author = comment.get('user') or {}
+    command = RECOVERY.fullmatch(str(comment.get('body', '')).strip())
+    if (payload.get('action') != 'created' or not command or not issue.get('pull_request')
+            or (payload.get('repository') or {}).get('full_name') != repository):
+        raise Rejected(204, 'not a Forge import recovery request')
+    if (sender.get('type') != 'User' or sender.get('login') != author.get('login')
+            or not LOGIN.fullmatch(str(sender.get('login')))
+            or not positive_id(sender.get('id')) or sender['id'] != author.get('id')
+            or not positive_id(issue.get('number')) or not positive_id(comment.get('id'))):
+        raise Rejected(400, 'invalid recovery sender or pull request')
+    return repository, issue['number'], int(command[1])
 
 
 def header(event, name):
@@ -102,19 +126,3 @@ def message(payload, delivery, received_at=None):
         'event': 'check_run',
         'payload': payload,
     }
-
-
-def reconcile_message(payload, delivery, attempt, now=None, mode='dispatch', attempt_id=None):
-    message = {
-        'v': 1,
-        'delivery': delivery,
-        'stage': 'reconcile',
-        'attempt': int(attempt),
-        'mode': mode,
-        'dispatch_after': int(now if now is not None else time.time()),
-        'event': 'check_run',
-        'payload': payload,
-    }
-    if attempt_id is not None:
-        message['attempt_id'] = attempt_id
-    return message

@@ -20,7 +20,7 @@ click and dispatches the trusted import workflow.
 ## Architecture
 
 ```text
-GitHub App check_run webhook
+GitHub App check_run and issue_comment webhooks
         |
         v
 API Gateway HTTP API  POST /github/webhook      GET /health
@@ -29,8 +29,8 @@ API Gateway HTTP API  POST /github/webhook      GET /health
 Receiver Lambda  (256 MB, 10 s)
   - verify X-Hub-Signature-256 over the raw body (or decoded base64)
   - bound body size to 200 KB (below the 256 KB SQS message limit), event
-    type, action, repository, and check identity
-  - enqueue {delivery, received_at, event, payload}; never log the payload
+    type, action, repository, and click or recovery identity
+  - enqueue {delivery, received_at, event, stage, payload}; never log the payload
         |
         v
 SQS import queue  (visibility 360 s, 4-day retention, 5 receives -> DLQ)
@@ -40,27 +40,19 @@ Worker Lambda  (512 MB, 60 s, unreserved; SQS max concurrency 5,
                 partial batch failures)
   - DynamoDB delivery claim (duplicate/retry control)
   - live PR head, current selected run, requester permission, live check
-  - DynamoDB per-check import lease (one dispatch per pinned click; the 300 s
-    lease is shorter than the 360 s SQS visibility so a crashed invocation can
-    be reclaimed)
-  - PATCH check to in_progress under a new attempt owner, then dispatch
-    benchmark-import-pr.yml with the short-lived HMAC attestation
-  - ambiguous claim or dispatch transport outcome: mark unknown, queue a
-    delayed reconciliation under the same owner, and match the run by
-    `(check <id>) attempt <owner>` display title; an attempt that cannot be
-    proven to have produced no report is left unresolved with the check
-    untouched (no in-place rewrite, no blind re-dispatch)
-  - accepted dispatch: persist `dispatched` plus `watch_pending`, enqueue a
-    bounded post-dispatch watch, and clear the pending flag only after the
-    handoff; a lost handoff retries the watch without dispatching again
-  - pre-dispatch failure only: restore the action button under a durable
-    `restore_safe` marker and record the failure; a failed restore enqueue keeps
-    the delivery retryable under the same owner
+  - one non-expiring DynamoDB execution owner per repository and PR
+  - PATCH only the clicked check to in_progress, then reserve dispatch
+    of benchmark-import-pr.yml with a short-lived HMAC attestation
+  - persist the returned Actions run ID, or reconcile an ambiguous response
+    using a bounded watch and paginated, exact attempt lookup
+  - accept a signed run admission at POST /github/forge-import-admission
+  - reconcile a maintainer's recovery comment, create a successor check,
+    and release ownership without updating the original check
         |
         v
 Trusted Actions workflow on refs/heads/main
-  - re-verifies the attestation, dispatcher identity, live requester permission,
-    pinned comment, and exact prepared head
+  - verifies the attestation and dispatcher, reserves its numeric run ID,
+    then checks live requester permission, pinned comment and exact prepared head
   - imports evidence, commits or returns a patch, and reports on the check
 ```
 
@@ -73,11 +65,11 @@ shell out to `gh`. `boto3` comes from the Python 3.12 Lambda runtime.
 
 | Resource | Purpose | Bound |
 | --- | --- | --- |
-| API Gateway HTTP API + `$default` stage | Public HTTPS receiver | 5 rps / 20 burst on the webhook route |
+| API Gateway HTTP API + `$default` stage | Webhook receiver and signed run admission | 5 rps on each POST route; 20 webhook / 10 admission burst |
 | Receiver Lambda + log group | HMAC verification and enqueue | 256 MB, 10 s, reserved concurrency 4, 14-day logs |
 | Worker Lambda + log group | Validation, dispatch, reconciliation | 512 MB, 60 s, unreserved, 14-day logs |
 | SQS queue + DLQ | Durable delivery and retry visibility | 4-day retention, 5 receives, SQS-managed encryption |
-| DynamoDB table | Delivery dedup, import leases, TTL audit | on-demand, `pk` partition key, TTL |
+| DynamoDB table | Delivery dedup and PR execution ownership | on-demand, `pk` partition key, delivery TTL only |
 | Secrets Manager: webhook | GitHub webhook HMAC | generated, retained |
 | Secrets Manager: dispatch | Attestation HMAC | generated, retained |
 | IAM roles | Least privilege per function | no wildcard actions, no VPC |
@@ -134,7 +126,7 @@ tools/forge_import_webhook/
   worker.py                 # SQS handler
   envelope.py               # raw/base64 HMAC and click validation
   github_app.py             # App JWT, cached installation token, REST client
-  store.py                  # DynamoDB delivery claims and import leases
+  store.py                  # DynamoDB delivery claims and PR execution ownership
   queue.py                  # SQS producer and embedded metrics
   settings.py               # bounded environment parsing
   runtime.py                # container-cached dependency wiring
@@ -345,8 +337,11 @@ and all required environment variables are set:
 2. The path-filtered workflow builds the package, waits for environment
    approval, deploys the artifact stack, uploads the zip, and deploys the
    service stack.
-3. Read the `WebhookUrl` and secret ARNs from the stack outputs (not secret
-   values) to configure the App.
+3. Read `WebhookUrl`, `AdmissionUrl` and the secret ARNs from the stack outputs
+   (not secret values). The admission route adds a route-scoped API Gateway
+   invoke permission on the worker; the existing deployment policy covers
+   that permission and the new route/integration. Lambda IAM actions and
+   secret access are unchanged.
 
 No local `aws cloudformation deploy`, SAM deploy, or equivalent is a supported
 path for this stack.
@@ -359,7 +354,8 @@ In the App settings for `psap-playbooks-evidence`:
    Contents, Issues, and Pull requests permissions stay as they are for the
    evidence workflows; the worker's installation token is downscoped to
    Actions write, Checks write, and read-only Contents/Issues/Pull requests.
-2. Subscribe to **check_run** events.
+2. Subscribe to **check_run** and **issue_comment** events. `issue_comment`
+   uses the existing Issues read permission.
 3. Set the webhook URL to the `WebhookUrl` output and the webhook secret to the
    value in `WebhookSecretArn`. Read it in the Secrets Manager console and
    paste it directly into the App settings; do not print it.
@@ -367,8 +363,7 @@ In the App settings for `psap-playbooks-evidence`:
    requests it. Verify the installation includes this repository.
 
 GitHub sends a `ping` delivery after saving. The receiver verifies its signature
-and returns `204` for non-`check_run` events; confirm it appears as a successful
-recent delivery.
+and returns `204`; confirm it appears as a successful recent delivery.
 
 ### Workflow secret and variables (approval required)
 
@@ -395,6 +390,7 @@ deployments. Confirm these are already present for the evidence workflows:
 
 - variable `FORGE_INGEST_APP_SLUG=psap-playbooks-evidence`
 - variable `FORGE_INGEST_APP_CLIENT_ID`
+- variable `FORGE_IMPORT_ADMISSION_URL` set to the stack's `AdmissionUrl`
 - secret `FORGE_INGEST_APP_PRIVATE_KEY`
 - variables `MLFLOW_TRACKING_URI`, `MLFLOW_WORKSPACE`
 - secrets `MLFLOW_USERNAME`, `MLFLOW_PASSWORD`
@@ -403,16 +399,10 @@ Keep the `forge-evidence` environment restricted to `main`. The publisher job
 uses the same environment; if required reviewers are enabled, the check button
 appears only after approval. Do not weaken the import job's protection to avoid
 that. If reviewers are required for the import job, approve the run within the
-15-minute attestation lifetime. A later approval starts the workflow, but
-`verify-dispatch` rejects the expired attestation, so the reporting token and the
-check report are skipped. The watch then finds a terminal run without a reported
-outcome and fails closed: the check keeps showing the import as in progress and
-no automatic recovery path exists in this version. Cancel the stale run, then
-use the manual `Import Forge evidence into open PR` workflow with the PR number
-and report comment ID: it needs no attestation, while another button click is
-refused until a fresh check is published. A pushed import commit is what makes
-the publisher create a fresh check, so dispatch the import promptly after
-approval.
+15-minute attestation lifetime. A later approval starts the workflow, but the
+expired attestation cannot admit it or mint a reporting token. After the run
+terminates, use the [maintainer recovery comment](forge-import-check.md#recover-an-abandoned-action)
+and click the fresh check. The command never approves or renews an old run.
 
 ## Sequencing
 
@@ -434,9 +424,15 @@ approval.
    secret-management process; confirm its ARN is in the environment variable.
 6. Update the App permissions, event subscription, webhook URL, and secret;
    approve the installation change.
-7. Set the environment dispatch secret.
-8. Publish a check by triggering `forge-import-check.yml` on an approved open
-   PR, or wait for a normal PR event.
+7. Set the environment dispatch secret and `FORGE_IMPORT_ADMISSION_URL`.
+8. Enable `FORGE_IMPORT_BUTTON_ENABLED` only after the service and admission
+   URL are configured. The publisher reads the repository variable directly;
+   the approved main-only deployment also applies it as `ImportButtonEnabled`
+   for accepting clicks and publishing successor checks. If initial deployment
+   occurred with readiness off, apply the enabled setting in an approved
+   deployment of the current main revision before testing clicks. Publish a check by
+   triggering `forge-import-check.yml` on an approved open PR, or wait for a
+   normal PR event.
 9. Run the live verification below on the explicitly selected test PR.
 
 ## Live verification gates
@@ -450,13 +446,18 @@ approval.
   - creates exactly one `benchmark-import-pr.yml` run from `main`,
   - reports success, no-op, or patch delivery on the same check,
   - does not rerun a benchmark or change maturity.
-- A non-maintainer click imports nothing and refreshes the check.
-- Replaying the same delivery or clicking twice creates at most one dispatch.
-- Advancing the PR head after publish refuses the stale click and refreshes.
+- A non-maintainer click or recovery comment imports nothing and changes no check.
+- Replaying a delivery or clicking a different check while the PR is owned does
+  not dispatch a second run.
+- Advancing the PR head after publish refuses the stale click.
+- Cancel an approved test attempt before it can report. A maintainer's recovery
+  comment on the PR publishes a fresh action while preserving the original
+  check. The command dispatches nothing; the fresh button is usable only after
+  the worker releases ownership.
 - Logs contain delivery IDs and check IDs, not webhook bodies, tokens, or keys.
 - SQS has no stuck messages; the DLQ is empty; alarms are `OK`.
-- Inspect the DynamoDB table for `completed`/`skipped` delivery items and the
-  per-check import lease. Do not edit items by hand.
+- Inspect the DynamoDB table for delivery items and the `execution#<repo>#<pr>`
+  row. Only delivery items expire. Do not edit execution items by hand.
 
 ## Rollback
 
@@ -467,8 +468,9 @@ Order matters: stop creating and receiving clicks before changing resources.
      published; and
    - set the App webhook to inactive (or remove the `check_run` subscription)
      so existing buttons cannot reach the service.
-2. Remove `FORGE_IMPORT_DISPATCH_SECRET` from `forge-evidence` and revert the
-   App permission, event, and webhook changes.
+2. Drain accepted workflows, then remove `FORGE_IMPORT_DISPATCH_SECRET`
+   and `FORGE_IMPORT_ADMISSION_URL` from `forge-evidence` and revert the App
+   permission, event, and webhook changes.
 3. Revert the offending application change through a reviewed PR. Because the
    deployment workflow triggers on the same paths, the revert republishes the
    prior package and updates the stack through the same environment gate. A
@@ -508,21 +510,14 @@ Order matters: stop creating and receiving clicks before changing resources.
   App private key or webhook secret is stored as a variable.
 - `cfn-lint` and `sam` are not installed on this host; template validation used
   `aws cloudformation validate-template` and repository tests.
-- The reconciliation path correlates the actual attempt, not the check alone. It
-  relies on the workflow's run display title containing
-  `(check <check_run_id>) attempt <attempt_id>`. That title is set by `run-name`
-  in `benchmark-import-pr.yml`; the workflow-run API is queried by creation time
-  and matched on the title, not on dispatch inputs. The watch is bounded by
-  `MAX_DISPATCH_ATTEMPTS`/`RECONCILE_DELAY_SECONDS`; a run still active or
-  waiting for approval at the last check is recorded as unknown and left alone.
-  Cancellation after that bound, a dispatch with no visible run after all
-  retries, or an attempt that cannot be proven undelivered stays unresolved with
-  the check untouched. A maintainer must inspect the PR's Actions runs and use
-  the manual import workflow; no automatic recovery is provided here.
-- **Open issues.** The terminal/no-run recovery gap (issues 2 and 4 in the
-  recovery review) remains open, and cross-check concurrency for one head is not
-  prevented because no per-head execution owner is added. The CLI
-  `handle-event` path still has no durable store, so this AWS receiver/worker is
-  the only durable production path.
+- The watch is bounded by `MAX_DISPATCH_ATTEMPTS`/`RECONCILE_DELAY_SECONDS`.
+  After that, use the maintainer recovery comment to settle an abandoned
+  attempt. A run with a known numeric ID remains locked if its state cannot be
+  confirmed. The manual workflow remains available.
+- This is the first proposed production deployment. If upgrading a separate
+  installation that used the earlier per-check design, pause the button path
+  and drain its queue and App-dispatched runs before switching workflows and
+  workers. Legacy queue reconcilers cannot own new PR rows. Legacy run
+  workflows already queued against an old revision do not have admission.
 - CloudWatch alarms have no actions until an approved SNS topic is supplied.
 - Cost figures are estimates for low volume, not a billing guarantee.

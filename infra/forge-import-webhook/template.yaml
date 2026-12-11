@@ -124,7 +124,12 @@ Parameters:
     Default: 3
     MinValue: 1
     MaxValue: 5
-    Description: Maximum dispatch attempts, including reconciliation re-dispatches.
+    Description: Maximum automated watch observations per dispatch.
+  ImportButtonEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+    Description: Allow recovery to publish a fresh action under the repository readiness decision.
   ReconcileDelaySeconds:
     Type: Number
     Default: 120
@@ -327,7 +332,7 @@ Resources:
     DependsOn: WorkerLogGroup
     Properties:
       FunctionName: !Sub '${AWS::StackName}-worker'
-      Description: Validate the click, claim a lease, dispatch, and reconcile ambiguity.
+      Description: Own PR execution, admit trusted runs, and recover abandoned attempts.
       Runtime: python3.12
       Architectures: [x86_64]
       Handler: forge_import_webhook.worker.handler
@@ -353,7 +358,7 @@ Resources:
           MAX_PAYLOAD_BYTES: '200000'
           MAX_DISPATCH_ATTEMPTS: !Ref MaxDispatchAttempts
           RECONCILE_DELAY_SECONDS: !Ref ReconcileDelaySeconds
-          LEASE_SECONDS: '300'
+          IMPORT_BUTTON_ENABLED: !Ref ImportButtonEnabled
           DELIVERY_TTL_SECONDS: '2592000'
           SERVICE_VERSION: !Ref ServiceVersion
           LOG_LEVEL: INFO
@@ -405,6 +410,30 @@ Resources:
       RouteKey: 'GET /health'
       Target: !Sub 'integrations/${ReceiverIntegration}'
 
+  AdmissionIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt WorkerFunction.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 10000
+
+  AdmissionRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /github/forge-import-admission'
+      Target: !Sub 'integrations/${AdmissionIntegration}'
+
+  AdmissionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WorkerFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/POST/github/forge-import-admission'
+
   HttpApiStage:
     Type: AWS::ApiGatewayV2::Stage
     Properties:
@@ -421,6 +450,9 @@ Resources:
         'GET /health':
           ThrottlingBurstLimit: 5
           ThrottlingRateLimit: 2
+        'POST /github/forge-import-admission':
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
 
   ReceiverInvokePermission:
     Type: AWS::Lambda::Permission
@@ -543,6 +575,9 @@ Resources:
       AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
 
 Outputs:
+  AdmissionUrl:
+    Description: Set FORGE_IMPORT_ADMISSION_URL in the forge-evidence environment.
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/github/forge-import-admission'
   WebhookUrl:
     Description: GitHub App webhook URL (public HTTPS, no VPC).
     Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/github/webhook'

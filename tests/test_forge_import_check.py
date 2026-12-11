@@ -86,9 +86,10 @@ class Api:
             return {'permission': self.permissions[login]}
         if endpoint.startswith(f'repos/{REPOSITORY}/commits/') and endpoint.split('?')[0].endswith('check-runs'):
             head = endpoint.split('?')[0].split('/')[4]
-            items = [copy.deepcopy(item) for item in self.checks.get(head, [])]
-            for item in items:
-                self.by_id[item['id']] = copy.deepcopy(item)
+            items = []
+            for item in self.checks.get(head, []):
+                live = self.by_id.setdefault(item['id'], item)
+                items.append(self.read_check(live))
             if self.on_checks is not None:
                 self.on_checks()
             return items
@@ -102,8 +103,8 @@ class Api:
             value = {'id': self.next_id, 'check_run_url_repository': REPOSITORY,
                      'app': {'slug': SLUG}, **payload}
             self.next_id += 1
-            self.by_id[value['id']] = copy.deepcopy(value)
-            self.checks.setdefault(payload['head_sha'], []).append(copy.deepcopy(value))
+            self.by_id[value['id']] = value
+            self.checks.setdefault(payload['head_sha'], []).append(value)
             return copy.deepcopy(value)
         if endpoint.startswith(f'repos/{REPOSITORY}/check-runs/'):
             check_id = int(endpoint.rsplit('/', 1)[1])
@@ -114,7 +115,7 @@ class Api:
                             self.by_id[check_id] = item
             value = self.by_id[check_id]
             if method == 'GET':
-                return copy.deepcopy(value)
+                return self.read_check(value)
             assert method == 'PATCH'
             value.update(copy.deepcopy(payload))
             # GitHub completes a check when a PATCH supplies a conclusion.
@@ -122,6 +123,12 @@ class Api:
                 value['status'] = 'completed'
             return copy.deepcopy(value)
         pytest.fail('unexpected GitHub request: ' + endpoint)
+
+    @staticmethod
+    def read_check(value):
+        snapshot = copy.deepcopy(value)
+        snapshot.pop('actions', None)
+        return snapshot
 
     def mutations(self):
         return [(method, endpoint) for method, endpoint, _ in self.calls
@@ -151,8 +158,7 @@ def existing_check(external_id, status='completed', check_id=CHECK_ID, **extra):
     value = {'id': check_id, 'name': check.CHECK_NAME, 'head_sha': HEAD,
              'app': {'slug': SLUG}, 'external_id': external_id, 'status': status,
              'check_run_url_repository': REPOSITORY, **extra}
-    # GitHub reports the requested actions on an action-required check. Include
-    # them so the fixture matches what the publisher actually reads.
+    # Keep submitted actions in the fake backing store, but omit them on GET.
     if value.get('conclusion') == 'action_required' and 'actions' not in extra:
         value['actions'] = [{'label': 'Import latest data',
                              'identifier': check.ACTION_IDENTIFIER}]
@@ -250,13 +256,17 @@ def test_turning_the_action_on_or_off_publishes_a_distinct_check(api):
     assert api.by_id[on['check_run_id']]['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
     assert api.by_id[off['check_run_id']]['conclusion'] == 'neutral'
     assert 'actions' not in api.by_id[off['check_run_id']]
-    # Disabling the opt-in again reuses the existing neutral publication rather
-    # than creating a duplicate; old action checks may remain visible because
-    # GitHub has no API to remove a button.
+    # The latest publication must express the current readiness even if an
+    # older check with that conclusion still exists.
     disabled = check.publish_check(REPOSITORY, 34, action_enabled=False)
-    assert disabled['published'] is False and disabled['check_run_id'] == off['check_run_id']
+    assert disabled['published'] is True
+    assert api.by_id[disabled['check_run_id']]['conclusion'] == 'neutral'
+    assert check.latest_action_check(published(api), check.check_external_id({
+        'repository': REPOSITORY, 'number': 34, 'head_sha': HEAD, 'state': 'available',
+        'run_id': RUN, 'workspace': WORKSPACE,
+    })) is None
     assert patched(api) == []
-    assert len(published(api)) == 2
+    assert len(published(api)) == 3
 
 
 def test_already_imported_evidence_keeps_the_action_for_a_deliberate_reimport(api):
@@ -297,7 +307,7 @@ def test_import_transition_publishes_a_fresh_action_check(api):
     assert body['external_id'] == check.external_id(
         REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
     # The published action check is immutable: the old action is not rewritten.
-    assert patched(api) == []
+    assert api.mutations() == [('POST', f'repos/{REPOSITORY}/check-runs')]
     assert api.by_id[CHECK_ID]['external_id'] == pinned_external_id()
     assert api.by_id[CHECK_ID]['conclusion'] == 'action_required'
 
@@ -319,7 +329,7 @@ def test_refresh_creates_a_new_selection_check_without_mutating_the_old_one(api)
     created = published(api)[0]
     assert created['external_id'] == pinned_external_id()
     assert result['check_run_id'] != CHECK_ID
-    assert patched(api) == []
+    assert api.mutations() == [('POST', f'repos/{REPOSITORY}/check-runs')]
     assert api.by_id[CHECK_ID]['external_id'] == check.external_id(
         REPOSITORY, 34, HEAD, f'{OTHER_RUN}.{WORKSPACE}')
 
@@ -332,8 +342,6 @@ def test_publisher_never_overwrites_a_claim_made_after_its_snapshot(api):
     def claim_after_snapshot():
         api.by_id[CHECK_ID].update({'status': 'in_progress',
                                     'external_id': attempted_external_id()})
-        api.checks[HEAD][0].update({'status': 'in_progress',
-                                    'external_id': attempted_external_id()})
 
     api.on_checks = claim_after_snapshot
     result = check.publish_check(REPOSITORY, 34, action_enabled=True)
@@ -342,6 +350,9 @@ def test_publisher_never_overwrites_a_claim_made_after_its_snapshot(api):
     assert api.mutations() == []
     assert result['check_run_id'] == CHECK_ID
     assert api.by_id[CHECK_ID]['status'] == 'in_progress'
+    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id()
+    api.on_checks = None
+    assert check.publish_check(REPOSITORY, 34)['state'] == 'importing'
     assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id()
 
 
@@ -363,12 +374,14 @@ def test_publisher_does_not_clobber_a_claim_when_the_selection_changes(api):
     assert result['published'] is True and result['check_run_id'] != CHECK_ID
     assert api.by_id[CHECK_ID]['status'] == 'in_progress'
     assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id(attempt=OTHER_ATTEMPT)
-    assert patched(api) == []
+    assert api.mutations() == [('POST', f'repos/{REPOSITORY}/check-runs')]
 
 
 def test_published_outcome_gets_a_fresh_action_check_for_a_reimport(api):
-    old = existing_check(attempted_external_id(), conclusion='success')
-    api.checks[HEAD] = [old]
+    old = existing_check(pinned_external_id(), conclusion='action_required', check_id=CHECK_ID - 1)
+    outcome = existing_check(attempted_external_id(), conclusion='success')
+    api.checks[HEAD] = [old, outcome]
+    assert check.latest_action_check(api.checks[HEAD], pinned_external_id()) is None
     result = check.publish_check(REPOSITORY, 34, action_enabled=True)
     assert result['published'] is True and result['check_run_id'] != CHECK_ID
     fresh = api.by_id[result['check_run_id']]
@@ -377,7 +390,7 @@ def test_published_outcome_gets_a_fresh_action_check_for_a_reimport(api):
     # The old success and its button-less summary are preserved.
     assert api.by_id[CHECK_ID]['conclusion'] == 'success'
     assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id()
-    assert patched(api) == []
+    assert api.mutations() == [('POST', f'repos/{REPOSITORY}/check-runs')]
 
 
 def test_completed_import_gets_a_fresh_imported_action_check(api):
@@ -894,9 +907,14 @@ def test_import_workflow_preserves_trust_and_reports_to_the_check():
     requester = next(step for step in steps if step.get('id') == 'requester')
     prepare = next(step for step in steps if step.get('id') == 'prepare')
     authorize = next(step for step in steps if step.get('id') == 'authorize')
-    assert requester['if'] == "${{ inputs.import_attestation != '' }}"
+    assert "inputs.import_attestation != ''" in requester['if']
+    assert 'inputs.check_run_id != 0' in requester['if']
     assert steps.index(requester) < steps.index(authorize) < steps.index(prepare)
     assert '--github-output "$GITHUB_OUTPUT"' in requester['run']
+    assert '--admission-url "$ADMISSION_URL" --workflow-run-id "$RUN_ID"' in requester['run']
+    assert requester['env']['ADMISSION_URL'] == '${{ vars.FORGE_IMPORT_ADMISSION_URL }}'
+    assert requester['env']['RUN_ATTEMPT'] == '${{ github.run_attempt }}'
+    assert '"$RUN_ATTEMPT" != "1"' in requester['run']
     assert 'collaborators/$ACTOR/permission' in authorize['run']
     assert prepare['env']['ACTOR'] == '${{ steps.requester.outputs.actor || github.triggering_actor }}'
     for name in ('head_sha', 'run_id', 'workspace'):
@@ -949,7 +967,9 @@ def test_manual_import_cannot_target_a_check_from_a_raw_input():
     requester = next(step for step in steps if step.get('id') == 'requester')
     check_token = next(step for step in steps if step.get('id') == 'check-token')
     report = next(step for step in steps if step.get('name', '').startswith('Report the outcome'))
-    assert requester['if'] == "${{ inputs.import_attestation != '' }}"
+    assert "inputs.import_attestation != ''" in requester['if']
+    assert 'inputs.check_run_id != 0' in requester['if']
+    assert '"$ATTESTATION"' in requester['run']
     assert steps.index(requester) < steps.index(check_token) < steps.index(report)
     for step in (check_token, report):
         assert "steps.requester.outcome == 'success'" in step['if']

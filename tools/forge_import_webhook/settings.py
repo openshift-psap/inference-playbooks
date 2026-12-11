@@ -81,10 +81,10 @@ class WorkerSettings:
     max_payload_bytes: int
     max_dispatch_attempts: int
     reconcile_delay_seconds: int
-    lease_seconds: int
     delivery_ttl_seconds: int
     service_version: str
     log_level: str
+    action_enabled: bool = False
 
     @classmethod
     def from_env(cls):
@@ -109,8 +109,8 @@ class WorkerSettings:
             max_payload_bytes=_integer('MAX_PAYLOAD_BYTES', 200_000, maximum=262_144),
             max_dispatch_attempts=_integer('MAX_DISPATCH_ATTEMPTS', 3, maximum=5),
             reconcile_delay_seconds=_integer('RECONCILE_DELAY_SECONDS', 120, maximum=900),
-            lease_seconds=_integer('LEASE_SECONDS', 300, minimum=60, maximum=3600),
             delivery_ttl_seconds=_integer('DELIVERY_TTL_SECONDS', 2_592_000, minimum=3600),
             service_version=_version(),
             log_level=_log_level(),
+            action_enabled=os.environ.get('IMPORT_BUTTON_ENABLED') == 'true',
         )
