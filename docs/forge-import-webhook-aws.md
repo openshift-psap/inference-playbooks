@@ -281,23 +281,29 @@ limitation:
   `ArnLike` condition on `lambda:FunctionArn` to the worker function.
 - `cloudformation:GetTemplateSummary` has no resource type; it is a separate
   read-only statement in the deploy role, region-conditioned.
-- During bootstrap, API Gateway writes are limited to `POST /apis` with the
-  name `forge-import-webhook-webhook` and `aws:RequestTag/forge-import-managed`
-  set to `true`. The [V2 CreateApi request][create-api] carries tags inline,
-  the [CloudFormation API provider schema][provider-schema] declares
-  `tagOnCreate: true`, and the [V2 IAM reference][gateway-iam] supports request
-  tags on `POST /apis` without a separate tagging grant for `CreateApi`.
-  Pre-binding reads cover CloudFormation readback before the API ID is
-  known. The root API read keeps its pre-binding wildcard but requires the
-  `aws:ResourceTag/forge-import-managed=true` condition, which the V2
-  GetApi authorization supports, so only the managed bootstrap API is
-  readable. The encoded tag-endpoint read is a separate temporary read-only
-  exception with the region condition only, pending provider proof for a
-  narrower tag condition; it grants no mutation and expires when the exact
-  API ID is bound.
-  After binding, collection creation is removed; API updates, routes,
-  integrations, stage, deployments, and tag endpoint operations are scoped
-  to the exact `ApiId`. Tags do not need to inherit from the HTTP API.
+- During bootstrap, `POST /apis` still requires the name
+  `forge-import-webhook-webhook` and `aws:RequestTag/forge-import-managed=true`.
+  The [V2 CreateApi request][create-api] carries tags inline, but the first
+  [importer bootstrap run][bootstrap-tagging-run] showed that AWS also
+  authorizes `apigateway:POST` on an encoded tag-endpoint ARN ending in
+  `%2Fv2%2Fapis%2F*` before an API ID exists. The bootstrap role grants that
+  specific action and resource in the deployment region. The [V2 IAM
+  reference][gateway-iam] documents request tags on the API collection;
+  it does not establish that the secondary tag-endpoint authorization
+  receives the name or request-tag condition keys. The tag POST grant
+  therefore checks only the region. Its wildcard can cover other V2 API
+  tag targets before binding. This is a temporary tagging-write exception,
+  not just read access: adding the managed tag to another API could also
+  make that API readable through the tag-conditioned root read. Approve
+  this scope explicitly and remove it through exact-ID binding after bootstrap.
+  The root API read still requires the managed resource tag. The separate
+  region-only `GET` on the encoded V2 API tag prefix remains temporary
+  because a narrower condition or the absence of a separate provider tag
+  read has not been confirmed.
+  After binding, both tag wildcards and collection creation are removed.
+  API updates, routes, integrations, stage, deployments, and tag operations
+  are scoped to the exact `ApiId`. The `/v2` segment is inside the encoded
+  tag target; [ordinary API management ARNs][gateway-arns] still use `/apis`.
   The bootstrap API is retained on removal or replacement.
 - Artifact-bucket management is limited to the exact retained bucket. The
   deploy role can upload only under the artifact prefix; the execution role
@@ -343,6 +349,8 @@ the approved administrative process and re-run the policy validation below.
 [create-api]: https://docs.aws.amazon.com/apigatewayv2/latest/api-reference/apis.html#apispost
 [provider-schema]: https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip
 [gateway-iam]: https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonapigatewaymanagementv2.html
+[gateway-arns]: https://docs.aws.amazon.com/apigateway/latest/developerguide/arn-format-reference.html#apigateway-v2-arns
+[bootstrap-tagging-run]: https://github.com/openshift-psap/inference-playbooks/actions/runs/48824154933
 
 The previously applied baseline identity was checked with
 `aws cloudformation validate-template`, `aws accessanalyzer validate-policy`
@@ -430,6 +438,11 @@ command that is logged.
      --stack-name forge-import-webhook-artifacts \
      --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue" --output text
    ```
+
+   In [run `48824154933`][bootstrap-tagging-run], the bucket and TLS policy
+   reached `CREATE_COMPLETE`, then API creation was denied on the encoded
+   tag target. The `CREATE_FAILED` stack preserved the bucket and policy
+   with rollback disabled. Recover by updating that same stack.
 
    If the bootstrap fails, apply the missing IAM permission through the
    separately approved identity process first, then recover with a future
@@ -674,25 +687,21 @@ credentials or resources.
 
 ## Remaining gaps
 
-- No live deployment, App change, secret creation, or button click has been
-  performed.
+- The first bootstrap attempt retained the artifact bucket and TLS policy after
+  API creation failed. No application stack deployment, App change, service
+  secret creation, or button click has been performed.
 - The OIDC provider, deploy role, execution role, and Lambda boundary are
   applied in the deployment account. The reviewed template remains the source
   of truth; later changes require the same administrative review.
-- The source's bootstrap and exact-ID policies have not been applied. The
-  current live baseline will retain its previous scope until the approved
-  bootstrap identity update replaces it. `logs:DescribeLogGroups`,
+- The corrected bootstrap tag permissions and the bound API policy have not
+  been applied. `logs:DescribeLogGroups`,
   `secretsmanager:GetRandomPassword`, `lambda:CreateEventSourceMapping`, and
   `cloudformation:GetTemplateSummary` remain account-scoped where AWS provides
   no resource type; the event-source mapping is narrowed by a function ARN
   condition.
-- The bootstrap tag-endpoint read is a known, bounded exception, not a
-  resolved finding: the encoded API tag ARN wildcard and region condition
-  remain in place because provider evidence for a narrower supported tag
-  condition is not yet established. The split root read is tag-conditioned
-  and the tag grant stays read-only and expires at exact-ID binding; keep
-  this investigation open until provider or live evidence justifies
-  removing the exception.
+- The bootstrap tag-endpoint read remains a region-scoped exception until
+  exact-ID binding. The denial confirms a tag POST authorization, not the
+  request context or whether the provider also needs a separate tag GET.
 - The Lambda boundary covers the `forge-import-webhook-` secret prefix because
   the pre-created App credentials secret ARN is not known at identity bootstrap
   time. Name that secret with the prefix.

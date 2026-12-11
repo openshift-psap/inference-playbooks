@@ -280,6 +280,19 @@ Resources:
               - !If
                 - HasForgeApiId
                 - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapTagOnCreate
+                  Effect: Allow
+                  Action: apigateway:POST
+                  # Tagged CreateApi also authorizes this encoded /v2/apis/*
+                  # target before an ID exists. The name and request tag are
+                  # enforced on CreateApi; the tag target's context is not documented.
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
                 - Sid: ApiGatewayBootstrapRootRead
                   Effect: Allow
                   Action: apigateway:GET
@@ -287,8 +300,7 @@ Resources:
                   # bound. The ID is unknown in this phase, so the resource
                   # keeps its pre-binding wildcard, but the managed tag
                   # condition (supported by the V2 GetApi authorization)
-                  # limits reads to the bootstrap API, which is created with
-                  # forge-import-managed=true.
+                  # limits reads to APIs with forge-import-managed=true.
                   Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
                   Condition:
                     StringEquals:
@@ -305,7 +317,7 @@ Resources:
                   # only, pending provider proof for a narrower tag-endpoint
                   # condition. It grants no mutation and expires when the
                   # exact API ID is bound.
-                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F*'
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F*'
                   Condition:
                     StringEquals:
                       aws:RequestedRegion: !Ref 'AWS::Region'
@@ -355,9 +367,9 @@ Resources:
                     - apigateway:PUT
                     - apigateway:DELETE
                   Resource:
-                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F${ForgeApiId}'
-                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F${ForgeApiId}%2Fstages'
-                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F${ForgeApiId}%2Fstages%2F%24default'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}%2Fstages'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}%2Fstages%2F%24default'
                   Condition:
                     StringEquals:
                       aws:RequestedRegion: !Ref 'AWS::Region'

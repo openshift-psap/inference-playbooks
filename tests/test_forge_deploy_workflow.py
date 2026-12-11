@@ -33,7 +33,7 @@ ENVIRONMENT = 'forge-import-webhook-production'
 API_ID = 'a1bcdef2gh'
 API_ARN = 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/'
 TAG_ARN = ('arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/'
-           'arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fapis%2F')
+           'arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F')
 
 # A complete, legit worker environment with placeholder identifiers only;
 # no secret values. Isolated from the process environment so each settings
@@ -468,6 +468,7 @@ def test_bootstrap_step_retries_only_a_stalled_failed_stack(tmp_path):
     (API_ID, API_ID, 'other_api', None),
     (API_ID, API_ID, 'extra_broad_sid', None),
     (API_ID, API_ID, 'bootstrap_create', None),
+    (API_ID, API_ID, 'legacy_tag_path', None),
     (API_ID, API_ID, 'broad_actions', None),
     (API_ID, API_ID, 'not_action', None),
     (API_ID, API_ID, 'bad_region_condition', None),
@@ -488,6 +489,10 @@ def test_workflow_binding_checks_the_stack_output_and_live_policy(tmp_path, revi
                                            'Resource': API_ARN + '*/routes/*'}
     elif grant == 'bootstrap_create':
         applied.update(api_statements(identity, bound_api=False))
+    elif grant == 'legacy_tag_path':
+        tags = applied['ApiGatewayTagEndpoints']
+        tags['Resource'] = [arn.replace('%2Fv2%2Fapis%2F', '%2Fapis%2F')
+                            for arn in tags['Resource']]
     elif grant == 'broad_actions':
         applied['LegacyAdministrator'] = {'Sid': 'LegacyAdministrator', 'Effect': 'Allow',
                                           'Action': ['*'], 'Resource': '*'}
@@ -857,7 +862,7 @@ def test_bootstrap_can_create_only_a_named_tagged_api():
 
     policy = api_statements(identity, bound_api=False)
     assert set(policy) == {'ApiGatewayBootstrapCreate', 'ApiGatewayBootstrapRootRead',
-                           'ApiGatewayBootstrapTagRead'}
+                           'ApiGatewayBootstrapTagOnCreate', 'ApiGatewayBootstrapTagRead'}
     create = policy['ApiGatewayBootstrapCreate']
     assert actions(create) == {'apigateway:POST'}
     assert create['Resource'] == API_ARN.rstrip('/')
@@ -866,6 +871,13 @@ def test_bootstrap_can_create_only_a_named_tagged_api():
         'apigateway:Request/ApiName': '${ServiceStackName}-webhook',
         'aws:RequestTag/forge-import-managed': 'true',
     }
+    tag_on_create = policy['ApiGatewayBootstrapTagOnCreate']
+    assert actions(tag_on_create) == {'apigateway:POST'}
+    target = (tag_on_create['Resource'].replace('${AWS::Partition}', 'aws')
+              .replace('${AWS::Region}', 'us-east-1'))
+    assert target == ('arn:aws:apigateway:us-east-1::/tags/'
+                      'arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fv2%2Fapis%2F*')
+    assert tag_on_create['Condition'] == {'StringEquals': {'aws:RequestedRegion': 'AWS::Region'}}
     # The pre-binding API ID is unknown, so the root read keeps its
     # wildcard, but the managed tag condition — supported by the V2 GetApi
     # authorization — limits reads to the bootstrap API created with that
