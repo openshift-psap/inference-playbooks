@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 from contextlib import chdir, contextmanager, nullcontext
+import hashlib
 import importlib.util
 from ipaddress import ip_address
 import json
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -198,6 +201,122 @@ def snapshot_transport(bundle, request, inputs: Path, files: dict, forge: Path):
     bundle._revision, bundle._git_bytes, bundle._git_artifact_paths = revision, git_bytes, artifact_paths
 
 
+def install_chunked_guidellm_result_transfer(benchmark_module):
+    """Transfer large GuideLLM exports in verified chunks over ``oc exec``."""
+    original_oc = benchmark_module.oc
+    chunk_size = 1024 * 1024
+    compress_code = (
+        "import gzip, hashlib, os, shutil, sys\n"
+        "source, destination = sys.argv[1:3]\n"
+        "with open(source, 'rb') as source_file, gzip.open(destination, 'wb') as output_file:\n"
+        "    shutil.copyfileobj(source_file, output_file)\n"
+        "digest = hashlib.sha256()\n"
+        "with open(destination, 'rb') as compressed_file:\n"
+        "    for block in iter(lambda: compressed_file.read(1048576), b''):\n"
+        "        digest.update(block)\n"
+        "print(os.path.getsize(destination), digest.hexdigest())\n"
+    )
+    read_chunk_code = (
+        "import base64, sys\n"
+        "path, offset, length = sys.argv[1:4]\n"
+        "with open(path, 'rb') as source_file:\n"
+        "    source_file.seek(int(offset))\n"
+        "    sys.stdout.write(base64.b64encode(source_file.read(int(length))).decode('ascii'))\n"
+    )
+
+    def chunked_oc(*args, **kwargs):
+        destination = kwargs.get('stdout_dest')
+        if destination is None or kwargs.get('text', True) is not False or not args or args[0] != 'exec':
+            return original_oc(*args, **kwargs)
+        try:
+            separator = args.index('--')
+            remote_command = args[separator + 1:]
+            if len(remote_command) != 3 or remote_command[:2] != ('gzip', '-c'):
+                return original_oc(*args, **kwargs)
+            if Path(remote_command[2]).parent != Path('/results') or not remote_command[2].endswith('.json'):
+                return original_oc(*args, **kwargs)
+            namespace_index = args.index('-n', 1, separator)
+            namespace = args[namespace_index + 1]
+            pod = args[namespace_index + 2]
+        except (ValueError, IndexError):
+            return original_oc(*args, **kwargs)
+
+        container = None
+        for index in range(namespace_index + 3, separator - 1):
+            if args[index] in {'-c', '--container'}:
+                container = args[index + 1]
+                break
+        prefix = ('exec', '-n', namespace, pod)
+        if container:
+            prefix += ('-c', container)
+        prefix += ('--',)
+
+        def remote(*command):
+            return original_oc(
+                *prefix,
+                *command,
+                check=False,
+                log_stdout=False,
+                log_stderr=False,
+                timeout_seconds=300,
+                text=True,
+            )
+
+        remote_archive = f'/tmp/inference-playbooks-result-{uuid.uuid4().hex}.gz'
+        metadata = remote(
+            'python3', '-c', compress_code, remote_command[2], remote_archive
+        )
+        if metadata.returncode != 0:
+            return metadata
+        try:
+            size_text, remote_digest = metadata.stdout.strip().split()
+            compressed_size = int(size_text)
+        except (ValueError, AttributeError):
+            raise RuntimeError('Could not read compressed GuideLLM result metadata') from None
+        if compressed_size < 1 or not re.fullmatch(r'[0-9a-f]{64}', remote_digest):
+            raise RuntimeError('Compressed GuideLLM result metadata is invalid')
+
+        target = Path(destination)
+        partial = target.with_name(target.name + '.partial')
+        partial.unlink(missing_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        failed_result = None
+        try:
+            with partial.open('wb') as output_file:
+                for offset in range(0, compressed_size, chunk_size):
+                    length = min(chunk_size, compressed_size - offset)
+                    result = remote(
+                        'python3', '-c', read_chunk_code,
+                        remote_archive, str(offset), str(length),
+                    )
+                    if result.returncode != 0:
+                        failed_result = result
+                        break
+                    try:
+                        block = base64.b64decode(result.stdout, validate=True)
+                    except Exception as error:
+                        raise RuntimeError('Could not decode a compressed GuideLLM result chunk') from error
+                    if len(block) != length:
+                        raise RuntimeError('A compressed GuideLLM result chunk was truncated')
+                    output_file.write(block)
+                    digest.update(block)
+            if failed_result is not None:
+                partial.unlink(missing_ok=True)
+                return failed_result
+            if partial.stat().st_size != compressed_size or digest.hexdigest() != remote_digest:
+                raise RuntimeError('Compressed GuideLLM result size or SHA-256 did not match')
+            partial.replace(target)
+        except Exception:
+            partial.unlink(missing_ok=True)
+            raise
+        # Forge consumes only the return code here; its normal gzip and JSON
+        # validation still checks the reconstructed file immediately afterward.
+        return metadata
+
+    benchmark_module.oc = chunked_oc
+
+
 def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files: dict, forge: Path, progress: Progress, *, actual_image=None):
     """Observe the existing Forge flow; retain its deployment/benchmark/finalizers."""
     original_write, original_workload = phase._write_launch_manifest, phase._run_workload
@@ -312,6 +431,7 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
 
     original_guidellm = phase.run_guidellm_benchmark.run
     original_guidellm_renderer = phase.run_guidellm_benchmark.render_guidellm_shared_volume_job_from_parts
+    install_chunked_guidellm_result_transfer(phase.run_guidellm_benchmark)
 
     def guidellm_renderer(**kwargs):
         job = original_guidellm_renderer(**kwargs)
