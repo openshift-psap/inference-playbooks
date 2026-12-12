@@ -478,7 +478,6 @@ def test_stage_proof_preserves_stage_identity_properties_and_parameter_refs():
     expected['Properties'].pop('RouteSettings')
     assert proof['Resources']['HttpApiStage'] == expected
     assert expected['Properties']['AutoDeploy'] is True
-    assert full['Metadata']['ForgeImportDeployment']['Phase'] == 'stage-proof'
 
 
 @pytest.mark.parametrize('phase', ['stage-proof', 'service', '', 'SERVICE', None])
@@ -486,8 +485,11 @@ def test_reviewed_phase_enum_fails_closed(tmp_path, phase):
     destination = tmp_path / SERVICE.relative_to(ROOT)
     destination.parent.mkdir(parents=True)
     text = SERVICE.read_text()
-    text = text.replace('    Phase: stage-proof\n',
-                        '' if phase is None else f'    Phase: {json.dumps(phase)}\n')
+    text, replacements = re.subn(
+        r'^    Phase: .*\n',
+        '' if phase is None else f'    Phase: {json.dumps(phase)}\n',
+        text, flags=re.MULTILINE)
+    assert replacements == 1
     destination.write_text(text)
     output = tmp_path / 'outputs'
     result = run_deploy_step('Read the reviewed deployment settings', cwd=tmp_path,
@@ -1506,15 +1508,19 @@ def test_service_stack_always_passes_the_reviewed_readiness_explicitly():
     assert parameter['AllowedValues'] == ['false', 'true']
 
 
-def test_settings_accept_either_reviewed_default_on_the_real_template(tmp_path):
+@pytest.mark.parametrize('phase', ['stage-proof', 'service'])
+def test_settings_accept_either_reviewed_default_on_the_real_template(tmp_path, phase):
     # The enablement merge flips ImportButtonEnabled.Default from 'false'
     # to 'true' in the watched template. Prove the settings step treats
-    # both reviewed strings as valid on the real template content — only
-    # the default line is substituted, in memory; the file on disk stays
-    # untouched — so the approved enablement cannot be blocked by a test
+    # both reviewed strings as valid in both phases on the real template content.
+    # Only the phase and default lines are substituted in a temporary fixture,
+    # so the approved enablement cannot be blocked by a test
     # or step that only accepts the current value.
     name = 'Read the reviewed deployment settings'
     real = SERVICE.read_text()
+    real, replacements = re.subn(
+        r'^    Phase: .*\n', f'    Phase: {phase}\n', real, flags=re.MULTILINE)
+    assert replacements == 1
     default_pattern = r"(  ImportButtonEnabled:\n    Type: String\n    Default: )'(?:false|true)'"
     assert len(re.findall(default_pattern, real)) == 1
     reviewed_api = load_yaml(SERVICE)['Metadata']['ForgeImportDeployment']['ApiId']
@@ -1531,7 +1537,7 @@ def test_settings_accept_either_reviewed_default_on_the_real_template(tmp_path):
         assert result.returncode == 0, result.stdout + result.stderr
         values = dict(line.split('=', 1)
                       for line in output_file.read_text().splitlines())
-        assert values == {'api_id': reviewed_api, 'button': expected, 'phase': 'stage-proof'}
+        assert values == {'api_id': reviewed_api, 'button': expected, 'phase': phase}
 
 
 def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):

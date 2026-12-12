@@ -3,11 +3,61 @@
 **2026-12-11 — source review only; no recovery or IAM update authorized here.**
 Account `194365112018`, region `us-east-1`. The importer service stack is
 `forge-import-webhook`; its infrastructure names are unchanged. Keep deployment
-approval and importer readiness off until the recovery procedure is separately
-reviewed. This record supersedes the pre-deployment status in the
-[AWS runbook](forge-import-webhook-aws.md).
+approval off until the cleanup prerequisite below is verified, and importer
+readiness off until the pre-enablement prerequisites pass and enablement is
+explicitly approved. Operational acceptance requires the subsequent authorized
+live verification gates. This record supersedes
+the pre-deployment status in the [AWS runbook](forge-import-webhook-aws.md).
 
-## Current stage-proof plan (supersedes the historical proposal below)
+## Current status: stage proof verified, full update prepared
+
+PR #261 merged as `7ff6caf02a5e42d3120f1307498945657b95e1f4`.
+[Run 48904836076](https://github.com/openshift-psap/inference-playbooks/actions/runs/48904836076)
+succeeded. Independent read-only AWS verification confirmed `forge-import-webhook`
+is `CREATE_COMPLETE` and owns only `HttpApiStage`: API `7zohb6zkd9`, stage
+`$default`, `AutoDeploy: true`. The exact stage-collection literal
+`apigateway:TagResource` grant was applied and resolved the runtime denial.
+Full-service deployment was skipped; **stage proof is not an operational importer**.
+
+Source metadata now selects `service`, keeping `ImportButtonEnabled: 'false'`
+and the same API ID. Before approving this full update, verify separately
+authorized cleanup of the retained generated webhook/dispatch secrets and
+`forge-import-webhook-idempotency` table; no imports have ever run. Preserve
+the IAM roles, bootstrap API/bucket, and separately provisioned App credentials
+secret. Cleanup verification is a deployment prerequisite, not established by
+this source change.
+
+The full update retains the same stack and `HttpApiStage` logical/physical
+identity without replacement, adding routes, per-route settings, and remaining
+service resources. The proof template, phase guards, capabilities, and
+`--disable-rollback` behavior remain unchanged. Before readiness enablement,
+require full-service stack completion, health, approved App webhook configuration
+and signed ping, correct dispatch secret/admission URL configuration, and a
+disabled publisher check with no import button, as detailed in the runbook's
+[pre-enablement prerequisites](forge-import-webhook-aws.md#pre-enablement-prerequisites).
+Then obtain explicit readiness approval and follow the
+[enablement sequence](forge-import-webhook-aws.md#sequencing): deploy the reviewed
+readiness flip, verify the worker's applied setting, then enable the publisher.
+Only afterward perform a **separately authorized live click on an explicitly
+selected test PR** and all remaining
+[live verification gates](forge-import-webhook-aws.md#post-enablement-verification).
+PR #210 remains read-only; it is not an authorized test target. Do not claim an
+operational importer until all gates pass. If verification fails, disable the
+button and settle accepted work through the documented
+[rollback path](forge-import-webhook-aws.md#rollback).
+
+## Historical plans — superseded, not execution instructions
+
+**Everything below is historical, including the older preserve/import proposal,
+approval sequence, resource inventories, and import/adoption prerequisites. Do
+not execute these plans or use their identifiers as a cleanup manifest.** The
+current path is separately authorized cleanup of unused retained generated
+secrets/table, verification of that cleanup, then a full-service update of the
+existing stage-owning stack as described above. Preserve IAM roles, bootstrap
+API/bucket, and separately provisioned App credentials. The older proposal to
+preserve and import the generated secrets/table is superseded.
+
+## Historical stage-proof plan (before the successful proof)
 
 PR #259 merged as `13ba0f450121de7113a68c8da26dcf2c2fe6c5b8`.
 [Run 48869589289](https://github.com/openshift-psap/inference-playbooks/actions/runs/48869589289)
@@ -49,7 +99,7 @@ findings. Record this known provider/validator discrepancy during IAM review.
    service stack record**, preserving retained resources. The workflow performs
    no deletion and fails with recovery instructions if that record still exists.
 3. Approve the fresh main-only deployment through the same protected environment.
-   Reviewed metadata `ForgeImportDeployment.Phase` is currently `stage-proof`;
+   Reviewed metadata `ForgeImportDeployment.Phase` at this point was `stage-proof`;
    only `stage-proof` or `service` is accepted. Pinned checkout, freshness, OIDC,
    bootstrap, and exact live binding verification remain mandatory.
 4. The minimal versioned `stage-proof-template.yaml` creates only `HttpApiStage`
@@ -143,7 +193,7 @@ encodings, wildcards, or speculative stage permissions. If a separately approved
 attempt still fails, stop and obtain the actual authorization target or an AWS
 support explanation before changing scope.
 
-## Resources to preserve
+## Resources to preserve — historical, superseded inventory
 
 After STS confirmed the account, metadata-only reads on 2026-12-11 found:
 
@@ -174,7 +224,7 @@ Do not read secret values or Lambda environment variables for this inventory.
 The separately provisioned App credentials secret is not one of the two
 generated secrets and is outside this recovery's cleanup scope.
 
-## Proposed approval sequence
+## Proposed approval sequence — historical, superseded
 
 1. **Freeze and inventory.** Keep pending deployments unapproved. Reconfirm
    account, region, both stack IDs/statuses, template retention attributes,
@@ -220,7 +270,7 @@ generated secrets and is outside this recovery's cleanup scope.
    App configuration and readiness are later explicit approvals. A successful
    policy validation or import is not end-to-end service verification.
 
-### Import/adoption prerequisites for that future workflow
+### Import/adoption prerequisites — historical, superseded proposal
 
 The [supported-resource table][import-types] lists both
 `AWS::SecretsManager::Secret` and `AWS::DynamoDB::Table` as importable.
