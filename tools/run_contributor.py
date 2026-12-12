@@ -21,6 +21,7 @@ import yaml
 
 from contributor_bundle import (FORGE_REVISION, WORKLOADS, checksum, json_bytes, json_load, relative,
                                 replay, shareable, validate_harness_invocation, validate_request, write_archive)
+from gpu_topology import gpu_resource_for_profile
 from recipe_evidence import load_unique_yaml, load_unique_yaml_all
 from contributor_security import UIDAdmissionRejected, admit_manifest, check_runtime_uids
 from monitor_contributor import Progress
@@ -86,7 +87,7 @@ def standalone_overrides(request, namespace):
     }
 
 
-def preflight(request, inputs: Path, namespace: str, context: str, private: Path):
+def preflight(request, inputs: Path, namespace: str, context: str, private: Path, gpu_resource: str):
     if not re.fullmatch(r'[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?', namespace) or not context:
         raise ValueError('explicit Kubernetes namespace required')
     config = load_unique_yaml(oc('config', 'view', '--raw', '--flatten', '--minify', '--context', context).decode())
@@ -109,10 +110,10 @@ def preflight(request, inputs: Path, namespace: str, context: str, private: Path
             if oc('auth', 'can-i', verb, item, '-n', namespace).strip() != b'yes':
                 raise ValueError('missing required namespace permission')
     nodes = json_load(oc('get', 'nodes', '-o', 'json'))
-    capacities = [int(node.get('status', {}).get('allocatable', {}).get('nvidia.com/gpu', 0))
+    capacities = [int(node.get('status', {}).get('allocatable', {}).get(gpu_resource, 0))
                   for node in nodes['items'] if not node.get('spec', {}).get('unschedulable')]
     if not any(capacities):
-        raise ValueError('no visible NVIDIA GPU capacity; custom DRA allocation is not yet supported')
+        raise ValueError(f'no visible {gpu_resource} capacity; custom DRA allocation is not yet supported')
     spec = primary['spec']
     if kind == 'Deployment':
         roles = [spec['template']['spec']] * spec.get('replicas', 1)
@@ -125,10 +126,10 @@ def preflight(request, inputs: Path, namespace: str, context: str, private: Path
             raise ValueError('LLMInferenceService P/D is not supported')
         roles = ([spec['template']] + [spec.get('worker', spec['template'])] *
                  (spec.get('parallelism', {}).get('pipeline', 1) - 1)) * spec.get('replicas', 1)
-    requirements = [sum(int(c.get('resources', {}).get('limits', {}).get('nvidia.com/gpu', 0))
+    requirements = [sum(int(c.get('resources', {}).get('limits', {}).get(gpu_resource, 0))
                         for c in role.get('containers', [])) for role in roles]
     if not requirements or min(requirements) < 1:
-        raise ValueError('explicit NVIDIA GPU limits required for every serving role')
+        raise ValueError(f'explicit {gpu_resource} limits required for every serving role')
     for required in sorted(requirements, reverse=True):
         index = next((i for i, capacity in enumerate(capacities) if capacity >= required), None)
         if index is None:
@@ -152,7 +153,7 @@ def preflight(request, inputs: Path, namespace: str, context: str, private: Path
     facts = []
     for node in nodes['items']:
         labels = node.get('metadata', {}).get('labels', {})
-        facts.append({'gpu_count': node.get('status', {}).get('allocatable', {}).get('nvidia.com/gpu'),
+        facts.append({'gpu_count': node.get('status', {}).get('allocatable', {}).get(gpu_resource),
                       'labels': {k: v for k, v in labels.items() if k in {
                           'nvidia.com/gpu.product', 'nvidia.com/gpu.memory', 'nvidia.com/cuda.driver.major',
                           'nvidia.com/cuda.runtime.major', 'kubernetes.io/arch'}},
@@ -364,7 +365,7 @@ def export_native(value, endpoints, paths=None, prefix=''):
 
 def execute(request, inputs: Path, output: Path, namespace: str, context: str, forge: Path, timeout: int):
     files = {'inputs/' + relative(name): (inputs / relative(name)).read_bytes() for name in request['inputs']}
-    validate_request(request, files)
+    _, _, profile = validate_request(request, files)
     selected = request_binding(request, files)
     private_image = resolve_private(selected, os.environ) if selected.get('image_visibility') == 'private' else None
     if (forge / 'REVISION').read_text().strip() != request['forge_revision'] or request['forge_revision'] != FORGE_REVISION:
@@ -380,7 +381,9 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
     with tempfile.TemporaryDirectory(prefix='contributor-') as tmp:
         private = Path(tmp)
         try:
-            runtime['environment'] = preflight(request, inputs, namespace, context, private)
+            runtime['environment'] = preflight(
+                request, inputs, namespace, context, private, gpu_resource_for_profile(profile),
+            )
             overrides = standalone_overrides(request, namespace)
             metadata = artifacts / '000__ci_metadata'
             metadata.mkdir()

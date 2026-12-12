@@ -62,7 +62,7 @@ box; technical identity remains available in collapsed details. No ranking,
 pagination, performance recommendation, or fabricated rationale is introduced.
 
 Scope (All/Single-node/Multi-node), workload (All/8k/1k/Agentic workload), and
-GPU model (All/B300/B200/H200/H100) are always-visible radio-button options.
+GPU model (All/B300/B200/H200/H100/MI355X) are always-visible radio-button options.
 All includes every matching value; it does not select multiple recipe boxes.
 Agentic workload groups both the 128K and unlimited AgentX profiles. GPU
 matching uses the hardware profile's explicit accelerator model, not a path or

@@ -26,6 +26,11 @@ class ManifestDriftTests(unittest.TestCase):
         self.directory.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source_recipe.parent, self.directory)
         self.recipe = self.directory / "recipe.yaml"
+        profile_ref = yaml.safe_load(self.recipe.read_text())["hardware_profile"]
+        profile_source = REPO / profile_ref
+        profile_copy = self.repo / profile_ref
+        profile_copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(profile_source, profile_copy)
         model = REPO / "models/gemma-4/model.yaml"
         model_copy = self.repo / "models/gemma-4/model.yaml"
         model_copy.parent.mkdir(parents=True, exist_ok=True)
@@ -39,6 +44,20 @@ class ManifestDriftTests(unittest.TestCase):
         self.output.write_text("stale\n")
         self.assertIn("Manifest drift", "\n".join(check_recipe(self.repo, self.directory)))
         self.assertEqual(self.output.read_text(), "stale\n")
+
+    def test_amd_profile_is_used_in_isolated_render(self):
+        profile_ref = "hardware-profiles/amd-mi355x-oam-8x-r1.yaml"
+        profile_copy = self.repo / profile_ref
+        profile_copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO / profile_ref, profile_copy)
+        recipe = yaml.safe_load(self.recipe.read_text())
+        recipe["hardware_profile"] = profile_ref
+        self.recipe.write_text(yaml.safe_dump(recipe))
+
+        _, errors = render_recipe(self.repo, self.recipe)
+        self.assertFalse(errors, errors)
+        self.assertIn("amd.com/gpu", self.output.read_text())
+        self.assertFalse(check_recipe(self.repo, self.directory))
 
     def test_missing_output(self):
         self.output.unlink()

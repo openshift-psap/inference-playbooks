@@ -432,6 +432,7 @@ class RenderRecipeIntegrationTests(unittest.TestCase):
         platforms_dir.mkdir()
         (platforms_dir / "vllm-v0.24.0.yaml").write_text("{}\n")
         (platforms_dir / "rhoai-3.5.yaml").write_text("{}\n")
+        (platforms_dir / "rhoai-3.6.yaml").write_text("{}\n")
         (platforms_dir / "llm-d-0.8.yaml").write_text("{}\n")
 
     def _write_recipe(self, recipe):
@@ -446,6 +447,22 @@ class RenderRecipeIntegrationTests(unittest.TestCase):
         rendered, errors = render_recipe(self.tmpdir, recipe_path, dry_run=True)
         self.assertFalse(errors, errors)
         self.assertIn("kind: Deployment", rendered)
+        self.assertIn("nvidia.com/gpu", rendered)
+
+    def test_mi355x_profile_selects_amd_gpu_resource_for_vllm_and_rhoai(self):
+        import shutil
+        from render import render_recipe
+
+        profile_ref = "hardware-profiles/amd-mi355x-oam-8x-r1.yaml"
+        shutil.copy2(REPO / profile_ref, self.tmpdir / profile_ref)
+        for stack, version in (("vllm", "v0.24.0"), ("rhoai", "3.6")):
+            with self.subTest(stack=stack):
+                recipe = make_recipe(stack=stack, version=version, tp=8)
+                recipe["hardware_profile"] = profile_ref
+                rendered, errors = render_recipe(self.tmpdir, self._write_recipe(recipe), dry_run=True)
+                self.assertFalse(errors, errors)
+                self.assertIn("amd.com/gpu", rendered)
+                self.assertNotIn("nvidia.com/gpu", rendered)
 
     def test_controller_selected_rhoai_omits_image(self):
         from render import render_recipe
