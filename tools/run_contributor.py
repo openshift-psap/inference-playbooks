@@ -28,6 +28,72 @@ from private_images import (request_binding, public_image, resolve_private, repl
                             sanitize_runtime, assert_no_private_tokens)
 
 
+def install_guidellm_transfer_retry(benchmark):
+    import gzip
+    import time
+    import zlib
+
+    original_oc = benchmark.oc
+
+    def oc_with_retry(*args, **kwargs):
+        try:
+            separator = args.index('--')
+            container = args.index('-c')
+            remote = args[separator + 1:]
+            is_result = (args[0] == 'exec' and container < separator
+                         and args[container + 1] == 'guidellm-sidecar'
+                         and len(remote) == 3 and remote[:2] == ('gzip', '-c')
+                         and Path(remote[2]).parent == Path('/results')
+                         and Path(remote[2]).name.startswith('benchmarks-')
+                         and Path(remote[2]).suffix == '.json'
+                         and kwargs.get('check') is False and kwargs.get('text') is False
+                         and kwargs.get('stdout_dest') is not None)
+        except (ValueError, IndexError):
+            is_result = False
+        if not is_result:
+            return original_oc(*args, **kwargs)
+
+        target = Path(kwargs['stdout_dest'])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(target.name + '.partial')
+        last_error = 'no response'
+        try:
+            for attempt in range(3):
+                try:
+                    with partial.open('wb') as output:
+                        result = subprocess.run(['oc', *args], stdout=output, stderr=subprocess.PIPE,
+                                                timeout=kwargs.get('timeout_seconds', 300), check=False)
+                    if result.returncode:
+                        detail = result.stderr.decode('utf-8', errors='replace').strip()
+                        detail = re.sub(r'(?im)\b(?:proxy-)?authorization\s*[:=]\s*[^\r\n]*', '[redacted]', detail)
+                        detail = re.sub(r'(?i)(?:bearer\s+\S+|(?:token|password|secret|api[_-]?key|authorization)\s*[:=]\s*\S+|\bhf_[a-z0-9_]+)', '[redacted]', detail)
+                        try:
+                            shareable(detail)
+                        except ValueError:
+                            detail = '[private details withheld]'
+                        last_error = f'oc exec exited {result.returncode}' + (f': {detail[:240]}' if detail else '')
+                    else:
+                        # Reading the whole stream verifies gzip's CRC and length.
+                        if partial.stat().st_size == 0:
+                            raise EOFError('empty gzip stream')
+                        with gzip.open(partial, 'rb') as compressed:
+                            while compressed.read(1024 * 1024):
+                                pass
+                        partial.replace(target)
+                        return result
+                except subprocess.TimeoutExpired:
+                    last_error = 'oc exec timed out'
+                except (gzip.BadGzipFile, EOFError, zlib.error):
+                    last_error = 'compressed result was truncated or corrupt'
+                if attempt < 2:
+                    time.sleep(2 ** attempt)
+            raise RuntimeError(f'GuideLLM result transfer failed after 3 attempts: {last_error}')
+        finally:
+            partial.unlink(missing_ok=True)
+
+    benchmark.oc = oc_with_retry
+
+
 @contextmanager
 def restricted_output(path):
     """Capture Python, logging handlers and inherited child-process descriptors."""
@@ -255,6 +321,8 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
         validate_harness_invocation(request, runtime['harness_invocation'])
         return original_guidellm(**kwargs)
     phase.run_guidellm_benchmark.run = guidellm
+    if WORKLOADS[request['workload']]['harness'] == 'guidellm':
+        install_guidellm_transfer_retry(phase.run_guidellm_benchmark)
 
     from projects.aiperf.toolbox.run_aiperf_benchmark import main as aiperf
     original_aiperf, original_job = aiperf.run, aiperf.build_job_manifest
