@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../manifests/rhoai-3.6/llminferenceservice.yaml
+patches:
+  - path: model-pvc.yaml
+    target:
+      kind: LLMInferenceService

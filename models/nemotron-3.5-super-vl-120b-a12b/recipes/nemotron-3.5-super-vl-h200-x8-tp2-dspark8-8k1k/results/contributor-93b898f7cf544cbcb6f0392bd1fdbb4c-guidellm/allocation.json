@@ -1,0 +1,13 @@
+{
+  "deployment": {
+    "total_gpus": 2
+  },
+  "observations": {
+    "pods_after": [
+      2
+    ],
+    "pods_before": [
+      2
+    ]
+  }
+}

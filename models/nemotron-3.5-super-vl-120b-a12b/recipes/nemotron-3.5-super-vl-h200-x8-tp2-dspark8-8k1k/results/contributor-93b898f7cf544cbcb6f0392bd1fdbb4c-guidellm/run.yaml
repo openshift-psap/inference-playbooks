@@ -1,0 +1,59 @@
+schema_version: 2
+evidence_source: contributor-forge
+run_id: contributor-93b898f7cf544cbcb6f0392bd1fdbb4c-guidellm
+recipe_id: nemotron-3.5-super-vl-h200-x8-tp2-dspark8-8k1k
+deployment_scope: single-node
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml
+hardware_profile_revision: 1
+platform: &id001
+  stack: rhoai
+  version: '3.6'
+harness: guidellm
+result: result.json
+command: python /opt/forge/projects/inference_playbooks/orchestration/cli.py test
+workload:
+  key: IP-8k/1k
+  harness: guidellm
+  definition:
+    data: prompt_tokens=8000,output_tokens=1000
+    rates:
+    - 1
+    - 4
+    - 16
+    - 32
+    - 64
+    - 128
+    max_seconds: 300
+environment:
+  model_revision: main
+  image_digest: sha256:328cdb33550ba94463bf259b152d5bf6470897576587400c9956264ab53bb88f
+  platform: *id001
+  validation_origin: contributor
+  qualification: Contributor-controlled execution; not independent validation.
+contributor:
+  bundle_checksum: sha256:3c085e99a85636ac1858bd82a44112e7b77d43568530f84406d1dbed931a95b4
+  request_checksum: sha256:6660538be633607673e7370c373383eb8e0ada5b23cdeb1bdabd6bbc6bc917ec
+  runtime_checksum: sha256:77a53cc7a1b76d997fa3fa986fa5ac8a7a56743df86d05f22d29b1d3eda11ae9
+  kpis_checksum: sha256:dbb125394ba2b8fc323f3fd885b12303adb4a7cfc47e5c8f6dd75d47c9db2bf2
+artifacts:
+- type: raw-output
+  path: kpis.json
+  checksum: sha256:dbb125394ba2b8fc323f3fd885b12303adb4a7cfc47e5c8f6dd75d47c9db2bf2
+- type: harness-config
+  path: request.json
+  checksum: sha256:6660538be633607673e7370c373383eb8e0ada5b23cdeb1bdabd6bbc6bc917ec
+- type: other
+  path: runtime.json
+  checksum: sha256:77a53cc7a1b76d997fa3fa986fa5ac8a7a56743df86d05f22d29b1d3eda11ae9
+- type: raw-output
+  path: raw-harness-0.json
+  checksum: sha256:1cbcd4d6c6f416cae36ab1691ebb9e9bed6029031b75afa7a146a4c71ed87684
+- type: other
+  path: allocation.json
+  checksum: sha256:a11b06d792638fcfdfe2067bc9acf270b9c986f791746c83136af8e2ee84ee7b
+gpu_allocation:
+  total_gpus: 2
+  scope: deployment
+  source:
+    artifact: allocation.json
+    pointer: /deployment/total_gpus
