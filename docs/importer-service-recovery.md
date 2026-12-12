@@ -3,11 +3,36 @@
 **2026-12-11 — source review only; no recovery or IAM update authorized here.**
 Account `194365112018`, region `us-east-1`. The importer service stack is
 `forge-import-webhook`; its infrastructure names are unchanged. Keep deployment
-approval and importer readiness off until the recovery procedure is separately
-reviewed. This record supersedes the pre-deployment status in the
-[AWS runbook](forge-import-webhook-aws.md).
+approval off until the cleanup prerequisite below is verified, and importer
+readiness off until the live verification gates pass. This record supersedes
+the pre-deployment status in the [AWS runbook](forge-import-webhook-aws.md).
 
-## Current stage-proof plan (supersedes the historical proposal below)
+## Current status: stage proof verified, full update prepared
+
+PR #261 merged as `7ff6caf02a5e42d3120f1307498945657b95e1f4`.
+[Run 48904836076](https://github.com/openshift-psap/inference-playbooks/actions/runs/48904836076)
+succeeded. Independent read-only AWS verification confirmed `forge-import-webhook`
+is `CREATE_COMPLETE` and owns only `HttpApiStage`: API `7zohb6zkd9`, stage
+`$default`, `AutoDeploy: true`. The exact stage-collection literal
+`apigateway:TagResource` grant was applied and resolved the runtime denial.
+Full-service deployment was skipped; **stage proof is not an operational importer**.
+
+Source metadata now selects `service`, keeping `ImportButtonEnabled: 'false'`
+and the same API ID. Before approving this full update, verify separately
+authorized cleanup of the retained generated webhook/dispatch secrets and
+`forge-import-webhook-idempotency` table; no imports have ever run. Preserve
+the IAM roles, bootstrap API/bucket, and separately provisioned App credentials
+secret. Cleanup verification is a deployment prerequisite, not established by
+this source change.
+
+The full update retains the same stack and `HttpApiStage` logical/physical
+identity without replacement, adding routes, per-route settings, and remaining
+service resources. The proof template, phase guards, capabilities, and
+`--disable-rollback` behavior remain unchanged. Require the runbook's
+[live verification gates](forge-import-webhook-aws.md#live-verification-gates)
+before readiness or App enablement.
+
+## Historical stage-proof plan (before the successful proof)
 
 PR #259 merged as `13ba0f450121de7113a68c8da26dcf2c2fe6c5b8`.
 [Run 48869589289](https://github.com/openshift-psap/inference-playbooks/actions/runs/48869589289)
@@ -49,7 +74,7 @@ findings. Record this known provider/validator discrepancy during IAM review.
    service stack record**, preserving retained resources. The workflow performs
    no deletion and fails with recovery instructions if that record still exists.
 3. Approve the fresh main-only deployment through the same protected environment.
-   Reviewed metadata `ForgeImportDeployment.Phase` is currently `stage-proof`;
+   Reviewed metadata `ForgeImportDeployment.Phase` at this point was `stage-proof`;
    only `stage-proof` or `service` is accepted. Pinned checkout, freshness, OIDC,
    bootstrap, and exact live binding verification remain mandatory.
 4. The minimal versioned `stage-proof-template.yaml` creates only `HttpApiStage`

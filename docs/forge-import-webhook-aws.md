@@ -1,14 +1,16 @@
 # Forge import webhook on AWS
 
-**Status (2026-12-11): the bootstrap is deployed; the latest importer service
-attempt (run 48869589289) ended in `ROLLBACK_COMPLETE` with the same stage
-TagResource denial. Reviewed deployment metadata now selects `stage-proof`,
-not the full service. See the [importer recovery
-proposal](importer-service-recovery.md#current-stage-proof-plan-supersedes-the-historical-proposal-below)
-for the current inventory, exact literal IAM candidate, and separate cleanup/
-deployment approval boundaries. Stage proof, service recovery, and an end-to-end
-click are not verified. Earlier provisioning snapshots below are historical;
-do not apply mutating steps without separate approval.**
+**Status (2026-12-11): stage proof is verified. [Run
+48904836076](https://github.com/openshift-psap/inference-playbooks/actions/runs/48904836076)
+succeeded; `forge-import-webhook` is `CREATE_COMPLETE` with only `HttpApiStage`
+on API `7zohb6zkd9` (`$default`, `AutoDeploy: true`). The full service was skipped;
+stage proof is not an operational importer. Source metadata now selects
+`service`, with `ImportButtonEnabled: 'false'`. Approve the full update only
+after separately authorized cleanup of the retained generated secrets/table is
+verified. The update retains the same stack and stage without replacement.
+See [current recovery status](importer-service-recovery.md#current-status-stage-proof-verified-full-update-prepared).
+Full-service operation and an end-to-end click remain unverified. Earlier
+provisioning snapshots below are historical.**
 
 This directory is the reference hosting for the GitHub App webhook behind the
 **Import latest data** check action. The check contract is
