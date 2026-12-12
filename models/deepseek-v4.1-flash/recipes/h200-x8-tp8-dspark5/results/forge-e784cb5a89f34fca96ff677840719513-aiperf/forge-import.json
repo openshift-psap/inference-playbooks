@@ -2,6 +2,19 @@
   "outputs": [
     {
       "benchmark_run_id": "e784cb5a89f34fca96ff677840719513",
+      "configuration_sha256": "sha256:8129aa668554828ec60afcb35d98442de316ac9c116dc22a8673c9293d71b6f3",
+      "tested_model": {
+        "serving_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "declaration": {
+          "model_id": "deepseek-v4.1-flash",
+          "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "model_type": "deepseek_v41",
+          "architectures": ["DeepseekV41ForCausalLM"],
+          "quantizations": [
+            {"name": "native-MXFP8-MXFP4", "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017"}
+          ]
+        }
+      },
       "files": {
         "kpis.json": "41a795ee2153542244c461122675cfb149d8ced3",
         "result.json": "e4b2eceedf06f746c6e57651f88dddc0cddd1a9b",
@@ -13,6 +26,19 @@
     },
     {
       "benchmark_run_id": "e784cb5a89f34fca96ff677840719513",
+      "configuration_sha256": "sha256:8129aa668554828ec60afcb35d98442de316ac9c116dc22a8673c9293d71b6f3",
+      "tested_model": {
+        "serving_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "declaration": {
+          "model_id": "deepseek-v4.1-flash",
+          "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "model_type": "deepseek_v41",
+          "architectures": ["DeepseekV41ForCausalLM"],
+          "quantizations": [
+            {"name": "native-MXFP8-MXFP4", "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017"}
+          ]
+        }
+      },
       "files": {
         "kpis.json": "41a795ee2153542244c461122675cfb149d8ced3",
         "result.json": "1d09d1832656e1bcc714c6fa9ce12756fc23abf4",
@@ -27,6 +53,6 @@
   "pr_number": 210,
   "tested_revision": "f4b56004ee425bc181d04f9a1aee2dbe0bf11197",
   "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
-  "version": 1,
+  "version": 2,
   "workspace": "forge-inference-playbooks"
 }

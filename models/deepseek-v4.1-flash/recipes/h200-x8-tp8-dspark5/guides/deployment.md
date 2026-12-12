@@ -1,6 +1,7 @@
 # DeepSeek V4.1 Flash: 1 × TP8 on H200
 
-This [day-zero recipe](../recipe.yaml) targets RHOAI 3.6 GA with vLLM 0.31.0.
+This [recipe](../recipe.yaml) has Forge benchmark validation on RHOAI 3.6.
+Its intended engine target is vLLM 0.31.0; the tested engine version remains unresolved.
 The [generated LLMInferenceService](../manifests/rhoai-3.6/llminferenceservice.yaml)
 uses the controller-selected runtime. Record the actual engine and image at test time.
 
@@ -29,4 +30,8 @@ defaults; maximum usable context still needs verification.
 4. Compare GuideLLM 8k/1k and AIPerf AgentX 128K on the same hardware and traffic,
    holding reasoning and output budgets fixed. Record p95 TTFT and inter-token
    latency, output tokens/s per node, draft acceptance and host-memory peaks.
-   No deployed result or GA compatibility claim is attached.
+   Committed [GuideLLM results](../results/forge-e784cb5a89f34fca96ff677840719513-guidellm/run.yaml)
+   and [AIPerf results](../results/forge-e784cb5a89f34fca96ff677840719513-aiperf/run.yaml)
+   record the successful Forge execution from [PR #210](https://github.com/openshift-psap/inference-playbooks/pull/210#issuecomment-7545161997).
+   Both workloads have full-sweep coverage. These measurements do not establish
+   unmeasured resource peaks, DSpark acceptance, tool-calling correctness, or production readiness.
