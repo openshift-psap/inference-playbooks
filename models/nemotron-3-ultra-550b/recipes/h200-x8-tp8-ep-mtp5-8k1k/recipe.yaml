@@ -10,6 +10,9 @@ workload_profile: guidellm-8k1k
 deployment_mode: tp8-aggregated-ep-mtp5
 optimization_intent: latency
 maturity: day-zero
+authorship:
+  author: thameem-abbas
+  pr: 199
 quantization: FP8-block
 features:
   tool_calling: true
