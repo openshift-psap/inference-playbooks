@@ -5,12 +5,11 @@ import json
 import os
 import re
 import subprocess
-from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 from fetch_forge_evidence import Client, import_parent, verify_pr_revision
-from forge_admission import admitted_execution, load_admissions, origin
+from forge_admission import admitted_execution, load_admissions
+from forge_report_selection import origin, selected_run
 
 
 def github(endpoint, paginated=False):
@@ -19,46 +18,6 @@ def github(endpoint, paginated=False):
         command.extend(['--paginate', '--slurp'])
     value = json.loads(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
     return [item for page in value for item in page] if paginated else value
-
-
-def selected_run(comments, tracking_uri, default_workspace):
-    """Select the latest trusted success report and its approved workspace."""
-    reports = []
-    for comment in comments:
-        if comment.get('user', {}).get('login') != 'psap-forge-bot[bot]':
-            continue
-        body = comment.get('body', '')
-        if not re.search(r'\b(success|successful|succeeded|passed)\b', body, re.I):
-            continue
-        if re.search(r'\b(failed|failure|error|unsuccessful)\b', body, re.I):
-            continue
-        if re.search(r'\b(?:not|never)\s+(?:successful|succeeded|passed)\b', body, re.I):
-            continue
-        reports.append(comment)
-    if not reports:
-        return None
-    report = max(reports, key=lambda c: (datetime.fromisoformat(c['created_at'].replace('Z', '+00:00')), c['id']))
-    links = re.findall(r'\[(?:mlflow results|mlflow test results)\]\(([^)\n]*)\)', report['body'], re.I)
-    if not links:
-        raise ValueError('latest successful Forge report has no primary result link')
-    runs = set()
-    for url in links:
-        parsed = urlparse(url)
-        match = re.fullmatch(r'/experiments/[0-9]+/runs/([a-f0-9]{32})(?:/artifacts)?/?(?:\?[^#]*)?',
-                             parsed.fragment)
-        if (origin(url) != origin(tracking_uri) or parsed.query or
-                parsed.path.rstrip('/') != urlparse(tracking_uri).path.rstrip('/') or not match):
-            raise ValueError('latest successful Forge report has an invalid primary result link')
-        query = parse_qs(parsed.fragment.partition('?')[2], keep_blank_values=True)
-        workspaces = query.get('workspace', [default_workspace])
-        if (len(workspaces) != 1 or not workspaces[0] or
-                workspaces[0] not in {'forge-sandbox', 'forge-inference-playbooks', default_workspace}):
-            raise ValueError('selected Forge report has an invalid or unapproved workspace')
-        runs.add((match[1], workspaces[0]))
-    if len(runs) != 1:
-        raise ValueError('latest successful Forge report has ambiguous primary result links')
-    run_id, workspace = runs.pop()
-    return run_id, report['id'], workspace
 
 
 def main():

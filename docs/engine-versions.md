@@ -69,6 +69,11 @@ versions. Each release can optionally list known default `images`, using tags
 or digests; those references are informational and do not gate release lookup.
 No unverified image references have been added.
 
+The additional 3.6 GA entry maps `3.6.0` and its explicit catalog alias `3.6`
+to `0.31.0`. Its own source identifies the vendor build; the spreadsheet
+checksum applies only to the original 19 entries. A pinned declaration may
+retain build metadata such as `0.31.0+rhaiv.5` for the same upstream version.
+
 Patch releases are independent entries. `3.5.0 GA` becomes `3.5.0`;
 `3.5 EA1` becomes `3.5.0-ea1`, with the same convention for subsequent EA numbers.
 The blank 3.3.2 cell is null; absent releases such as 3.3.4 are not invented.
@@ -129,7 +134,7 @@ usage, and engine declarations from that binding. A platform override replaces
 the entire inherited binding and its engine/usage metadata.
 
 This mode requires template-rendered RHOAI manifests whose serving containers
-omit `image`. The catalog leaves the engine unresolved rather than inferring it
-from the targeted RHOAI version. Benchmark evidence must still record the actual
+omit `image`. The catalog uses the targeted release's indexed engine, leaving it
+unresolved if no mapping exists. Benchmark evidence must still record the actual
 runtime under its applicable provenance and privacy contract; selecting a
 controller runtime does not make a private image's identifiers public.

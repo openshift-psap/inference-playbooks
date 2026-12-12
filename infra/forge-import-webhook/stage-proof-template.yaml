@@ -1,0 +1,24 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Stage-create authorization proof only, in the existing service stack name.
+  This does not deploy an operational importer.
+
+Parameters:
+  ForgeApiId:
+    Type: String
+    AllowedPattern: '^[a-z0-9]{10}$'
+    Description: Exact HTTP API ID owned by the bootstrap stack.
+
+Resources:
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    # Same logical ID and properties as the full service, except DependsOn
+    # and route-specific settings: those routes do not exist in this phase.
+    # tests/test_forge_deploy_workflow.py rejects all other property drift.
+    Properties:
+      ApiId: !Ref ForgeApiId
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10

@@ -24,6 +24,17 @@ The queue removes both round trips:
   promotion and the group build, the pull request is dequeued before any check
   runs.
 
+## Review policy
+
+Review is optional for pull requests to `main`. A maintainer can promote a
+pull request, including their own, without a second person's approval. Use
+**Merge when ready** so the required checks run on the queue entry.
+
+To configure this policy in **Settings → Rules → Rulesets**, set
+`require-review` to **Disabled**. Keep `protect-main-direct-push` active: it
+requires a pull request with zero required approvals and enforces the merge
+queue and its status checks.
+
 ## Required checks
 
 Only these checks gate the queue. Every one of them must run on `merge_group`:
