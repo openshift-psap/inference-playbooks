@@ -75,6 +75,7 @@ def test_prepare_is_pinned_scoped_and_portable(evidence, tmp_path):
     assert '--user "$(id -u):$(id -g)"' in launcher
     assert request['runner_image'] in launcher
     assert '--userns=keep-id' in launcher
+    assert '-e CONTRIBUTOR_GATEWAY_IP' in launcher
     subprocess.run(['sh', '-n', str(tmp_path / 'package/run.sh')], check=True)
     subprocess.run(['sh', '-n', str(tmp_path / 'package/monitor.sh')], check=True)
     assert (tmp_path / 'package/monitor.py').read_bytes() == (REPO / 'tools/monitor_contributor.py').read_bytes()
@@ -213,6 +214,7 @@ def test_macos_bootstrap_isolates_kubeconfig_and_host_environment(tmp_path, monk
     for name in macos_bootstrap.PROXY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.example.test')
+    monkeypatch.setenv('CONTRIBUTOR_GATEWAY_IP', '192.0.2.7')
     monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'must-not-be-forwarded')
     kubeconfig = tmp_path / 'selected.kubeconfig'
     kubeconfig.write_text('synthetic credentials')
@@ -231,6 +233,7 @@ def test_macos_bootstrap_isolates_kubeconfig_and_host_environment(tmp_path, monk
     assert stat.S_IMODE(output.stat().st_mode) == 0o700
     assert launched['command'][0] == str(python)
     assert launched['environment']['HTTPS_PROXY'] == 'http://proxy.example.test'
+    assert launched['environment']['CONTRIBUTOR_GATEWAY_IP'] == '192.0.2.7'
     assert 'AWS_ACCESS_KEY_ID' not in launched['environment']
 
 
@@ -604,6 +607,54 @@ def test_upload_failure_never_creates_references(evidence, monkeypatch):
         import_bundle(repo, bundle, digest, apply=True, reviewed=True, s3_prefix='s3://evidence/accepted')
     assert (root / 'recipe.yaml').read_bytes() == before
     assert not (root / 'results').exists()
+
+
+@pytest.mark.parametrize('gateway_ip', [None, '192.0.2.7'])
+def test_guidellm_gateway_keeps_https_hostname(gateway_ip):
+    import run_contributor as runner
+    public = 'https://inference.example/benchmark/model'
+    internal = 'https://inference.gateway.svc.cluster.local'
+    primary = {'kind': 'LLMInferenceService', 'metadata': {'name': 'model', 'namespace': 'benchmark'},
+               'status': {'url': public, 'addresses': [
+                   {'name': 'gateway-external', 'url': public},
+                   {'name': 'gateway-internal', 'url': f'{internal}/benchmark/model'},
+                   {'name': 'gateway-internal', 'url': f'{internal}/model'},
+               ]}}
+
+    def resolve(resource):
+        return resource['status']['address']['url']
+
+    def render(*, endpoint_url):
+        return {'spec': {'template': {'spec': {'containers': [{'args': [endpoint_url]}]}}}}
+
+    waiter = SimpleNamespace(_status_endpoint=resolve)
+    benchmark = SimpleNamespace(render_guidellm_shared_volume_job_from_parts=render)
+    runner.install_guidellm_gateway(waiter, benchmark, gateway_ip)
+    assert waiter._status_endpoint(primary) == public
+    job = benchmark.render_guidellm_shared_volume_job_from_parts(endpoint_url=public)
+    pod = job['spec']['template']['spec']
+    assert pod['containers'][0]['args'] == [public]
+    assert pod.get('hostAliases', []) == ([{'ip': gateway_ip, 'hostnames': ['inference.example']}] if gateway_ip else [])
+    primary['status']['address'] = {'url': public}
+    assert waiter._status_endpoint(primary) == public
+    assert benchmark.render_guidellm_shared_volume_job_from_parts(endpoint_url='https://other.example') == render(endpoint_url='https://other.example')
+
+
+def test_gateway_ip_is_validated_and_removed_from_runner_environment(tmp_path, monkeypatch, capsys):
+    import run_contributor as runner
+    request = tmp_path / 'request.json'
+    request.write_text('{}')
+    monkeypatch.setattr(sys, 'argv', ['runner', '--request', str(request), '--namespace', 'benchmark', '--context', 'context'])
+    monkeypatch.setenv('CONTRIBUTOR_GATEWAY_IP', 'invalid')
+    assert runner.main() == 1
+    assert 'must be a valid IP address' in capsys.readouterr().err
+    monkeypatch.setenv('CONTRIBUTOR_GATEWAY_IP', '192.0.2.7')
+    def execute(*args, **kwargs):
+        assert 'CONTRIBUTOR_GATEWAY_IP' not in runner.os.environ
+        assert kwargs['gateway_ip'] == '192.0.2.7'
+        return 0
+    monkeypatch.setattr(runner, 'execute', execute)
+    assert runner.main() == 0
 
 
 def test_source_side_redaction_preserves_metrics_and_records_paths():

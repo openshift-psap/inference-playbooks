@@ -6,6 +6,7 @@ import argparse
 import copy
 from contextlib import chdir, contextmanager, nullcontext
 import importlib.util
+from ipaddress import ip_address
 import json
 import os
 import re
@@ -197,7 +198,40 @@ def snapshot_transport(bundle, request, inputs: Path, files: dict, forge: Path):
     bundle._revision, bundle._git_bytes, bundle._git_artifact_paths = revision, git_bytes, artifact_paths
 
 
-def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files: dict, forge: Path, progress: Progress, *, actual_image=None):
+def install_guidellm_gateway(waiter, benchmark, gateway_ip):
+    resolve = waiter._status_endpoint
+    render = benchmark.render_guidellm_shared_volume_job_from_parts
+    gateway_route = None
+
+    def endpoint(primary):
+        nonlocal gateway_route
+        gateway_route = None
+        status = primary.get('status', {})
+        public_url = status.get('url')
+        if primary['kind'] != 'LLMInferenceService':
+            return resolve(primary)
+        if not status.get('address') and isinstance(public_url, str) and public_url:
+            primary = {**primary, 'status': {**status, 'address': {'url': public_url}}}
+        selected = resolve(primary)
+        if gateway_ip and selected:
+            public = urlparse(selected)
+            if public.scheme != 'https' or not public.hostname:
+                raise ValueError('gateway IP requires an HTTPS LLMInferenceService endpoint')
+            gateway_route = selected, {'ip': gateway_ip, 'hostnames': [public.hostname]}
+        return selected
+
+    def job(**kwargs):
+        manifest = render(**kwargs)
+        # Keep the public hostname for TLS and HTTP routing.
+        if gateway_route and kwargs['endpoint_url'] == gateway_route[0]:
+            manifest['spec']['template']['spec'].setdefault('hostAliases', []).append(gateway_route[1])
+        return manifest
+
+    waiter._status_endpoint = endpoint
+    benchmark.render_guidellm_shared_volume_job_from_parts = job
+
+
+def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files: dict, forge: Path, progress: Progress, *, actual_image=None, gateway_ip=None):
     """Observe the existing Forge flow; retain its deployment/benchmark/finalizers."""
     original_write, original_workload = phase._write_launch_manifest, phase._run_workload
     from projects.inference_playbooks.orchestration import manifest_bundle
@@ -246,6 +280,9 @@ def instrument(phase, request, private: Path, runtime: dict, inputs: Path, files
         return next(iter(found), '')
 
     original_guidellm = phase.run_guidellm_benchmark.run
+    if WORKLOADS[request['workload']]['harness'] == 'guidellm':
+        install_guidellm_gateway(phase.wait_recipe, phase.run_guidellm_benchmark, gateway_ip)
+
     def guidellm(**kwargs):
         definition = WORKLOADS[request['workload']]['definition']
         progress.update('benchmarking', detail=f'GuideLLM concurrency windows: {definition["rates"]}; {definition["max_seconds"]}s per window.')
@@ -362,7 +399,7 @@ def export_native(value, endpoints, paths=None, prefix=''):
     return value
 
 
-def execute(request, inputs: Path, output: Path, namespace: str, context: str, forge: Path, timeout: int):
+def execute(request, inputs: Path, output: Path, namespace: str, context: str, forge: Path, timeout: int, *, gateway_ip=None):
     files = {'inputs/' + relative(name): (inputs / relative(name)).read_bytes() for name in request['inputs']}
     validate_request(request, files)
     selected = request_binding(request, files)
@@ -396,7 +433,7 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
                 cli = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(cli)
                 instrument(cli.test_phase, request, private, runtime, inputs, files, forge, progress,
-                           actual_image=private_image)
+                           actual_image=private_image, gateway_ip=gateway_ip)
                 def deadline(_signal, _frame):
                     raise TimeoutError('benchmark attempt deadline exceeded')
                 signal.signal(signal.SIGALRM, deadline)
@@ -435,6 +472,8 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
                 if not raw:
                     raise ValueError('native benchmark exports missing')
                 endpoints = runtime.pop('_private_endpoints', [])
+                if gateway_ip:
+                    endpoints.append(gateway_ip)
                 from gpu_topology import runtime_allocation
                 allocation = runtime_allocation(runtime)
                 if allocation is not None:
@@ -469,6 +508,8 @@ def execute(request, inputs: Path, output: Path, namespace: str, context: str, f
                     runtime['native_exports'].append(provenance)
                 shareable(runtime)
                 files['runtime.json'] = json_bytes(runtime)
+                if gateway_ip:
+                    tokens.add(gateway_ip)
                 assert_no_private_tokens(files, tokens)
             except Exception:
                 outcome = 'collection-failed'
@@ -498,8 +539,14 @@ def main():
     if args.timeout < 1:
         parser.error('timeout must be positive')
     try:
+        gateway_ip = os.environ.pop('CONTRIBUTOR_GATEWAY_IP', '')
+        if gateway_ip:
+            try:
+                gateway_ip = str(ip_address(gateway_ip))
+            except ValueError:
+                raise ValueError('CONTRIBUTOR_GATEWAY_IP must be a valid IP address') from None
         return execute(json_load(args.request.read_bytes()), args.inputs, args.output,
-                       args.namespace, args.context, args.forge, args.timeout)
+                       args.namespace, args.context, args.forge, args.timeout, gateway_ip=gateway_ip or None)
     except (ValueError, KeyError, OSError) as error:
         print(f'Cannot start contributor run: {error}', file=sys.stderr)
         return 1

@@ -134,6 +134,19 @@ directory or forwards AWS credentials. The Forge test phase has a default
 six-hour timeout. Preflight, evidence collection, and packaging can take
 additional time.
 
+For a GuideLLM run against an LLMInferenceService whose HTTPS hostname cannot be
+reached from the benchmark pod, set `CONTRIBUTOR_GATEWAY_IP` to the internal
+gateway Service IP when running `run.sh`. The runner keeps the reported HTTPS
+hostname for routing and TLS. Ask your cluster administrator for the IP if
+needed; the runner does not read the gateway Service. Keep the IP and private
+diagnostics local.
+
+```sh
+CONTRIBUTOR_GATEWAY_IP=192.0.2.1 "$HOME/playbooks-runs/gemma-package-001/run.sh" \
+  /absolute/path/to/kubeconfig EXPLICIT_CONTEXT benchmark-namespace \
+  "$HOME/playbooks-runs/gemma-output-001"
+```
+
 ### 4. Monitor from another terminal (optional)
 
 The package includes a read-only monitor requiring only local **Python 3.9+**:

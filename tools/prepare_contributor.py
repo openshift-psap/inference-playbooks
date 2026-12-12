@@ -201,7 +201,7 @@ exec "$engine" run --rm --init ${network:+"$network"} --user "$(id -u):$(id -g)"
   ${userns:+"$userns"} \\
   --cap-drop ALL --security-opt no-new-privileges \\
   -e KUBECONFIG=/credentials/kubeconfig \\
-  -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY -e http_proxy -e https_proxy -e no_proxy \\
+  -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY -e http_proxy -e https_proxy -e no_proxy -e CONTRIBUTOR_GATEWAY_IP \\
   -v "$package:/inputs$input_mount_options" -v "$kubeconfig:/credentials/kubeconfig:ro" -v "$output:/outputs$output_mount_options" \\
   IMAGE --context "$2" --namespace "$3"
 '''.replace('  IMAGE ', '  ' + shlex.quote(runner_image) + ' ')
