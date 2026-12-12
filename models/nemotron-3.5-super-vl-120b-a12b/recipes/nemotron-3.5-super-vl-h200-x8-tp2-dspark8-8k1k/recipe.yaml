@@ -69,10 +69,5 @@ deployment:
       name: nemotron-3-5-super-vl-fp8-weights
       size: 500Gi
       access_modes: [ReadWriteOnce]
-    why: The contributor runner requires a pre-populated PVC for LLMInferenceService model weights.
-  status:
-    state: verified
-    date: 2026-12-12
-    method: Full GuideLLM 8k/1k contributor sweep on Janus with RHOAI 3.6, H200 TP2.
 benchmark_runs:
 - results/contributor-93b898f7cf544cbcb6f0392bd1fdbb4c-guidellm/run.yaml
