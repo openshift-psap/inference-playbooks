@@ -454,6 +454,7 @@ class RenderRecipeIntegrationTests(unittest.TestCase):
         from render import render_recipe
 
         profile_ref = "hardware-profiles/amd-mi355x-oam-8x-r1.yaml"
+        (self.tmpdir / "hardware-profiles").mkdir()
         shutil.copy2(REPO / profile_ref, self.tmpdir / profile_ref)
         for stack, version in (("vllm", "v0.24.0"), ("rhoai", "3.6")):
             with self.subTest(stack=stack):
