@@ -103,6 +103,8 @@ hardware-profiles/
   <hardware-profile>.yaml
 engine-versions/
   index.yaml
+infra/
+  forge-import-webhook/  # Forge import webhook infrastructure
 models/<model-id>/
   model.yaml
   recipes/<recipe-id>/

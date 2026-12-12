@@ -85,6 +85,7 @@ def test_standard_sources_outputs_and_raw_only_intake_are_quiet(flow_repo):
                  'models/raw/recipes/intake/raw-manifest/input.yaml',
                  'models/raw/recipes/intake/raw-manifest/README.md',
                  'models/legacy/old/README.md', 'docs/flow.md', 'tests/fixtures/input.yaml',
+                 'infra/forge-import-webhook/check-deploy-freshness.py',
                  'tools/helper.py', 'schema/new.schema.json', '.github/workflows/new.yml']:
         write(repo, name)
     assert warnings(repo, base, commit(repo)) == {}
