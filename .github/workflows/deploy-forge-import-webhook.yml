@@ -134,12 +134,16 @@ jobs:
           with open('infra/forge-import-webhook/template.yaml', encoding='utf-8') as stream:
               template = yaml.load(stream, Loader=TemplateLoader)
           api_id = template['Metadata']['ForgeImportDeployment']['ApiId']
+          phase = template['Metadata']['ForgeImportDeployment'].get('Phase')
+          if phase not in ('stage-proof', 'service'):
+              raise SystemExit('The reviewed Phase must be stage-proof or service.')
           if not isinstance(api_id, str) or not re.fullmatch(r'(?:[a-z0-9]{10})?', api_id):
               raise SystemExit('The reviewed ApiId must be empty or an exact HTTP API ID.')
           button = template['Parameters']['ImportButtonEnabled']['Default']
           if button not in ('true', 'false'):
               raise SystemExit('The template ImportButtonEnabled default must be true or false.')
           print(f'api_id={api_id}')
+          print(f'phase={phase}')
           print(f'button={button}')
           PY
       - name: Deploy the artifact bucket and retained HTTP API
@@ -256,8 +260,77 @@ jobs:
             echo "api_id=$api_id"
             echo "ready=true"
           } >> "$GITHUB_OUTPUT"
-      - name: Refuse missing service settings
+      - name: Check the existing service stack before deployment
         if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          PHASE: ${{ steps.settings.outputs.phase }}
+        run: |
+          set -euo pipefail
+          if stack_status=$(aws cloudformation describe-stacks \
+              --region "$AWS_REGION" --stack-name forge-import-webhook \
+              --query "Stacks[0].StackStatus" --output text 2> stack-error.txt); then
+            case "$stack_status" in
+              CREATE_COMPLETE|UPDATE_COMPLETE) ;;
+              ROLLBACK_COMPLETE)
+                echo "::error::Service stack is ROLLBACK_COMPLETE. Obtain separate authorization for normal deletion of this failed stack record, preserve retained resources, then approve a fresh run. No automatic cleanup."
+                exit 1 ;;
+              *)
+                echo "::error::Service stack is $stack_status. Stop for separately reviewed recovery; no automatic retry or teardown (including CREATE_FAILED/UPDATE_FAILED)."
+                exit 1 ;;
+            esac
+            if [ "$PHASE" = stage-proof ]; then
+              # Never downgrade a full service to a stage-only template.
+              aws cloudformation get-template --region "$AWS_REGION" \
+                --stack-name forge-import-webhook --template-stage Original \
+                --query TemplateBody --output json > existing-template.json
+              python3 - <<'PY'
+          import json
+          import yaml
+          with open('existing-template.json', encoding='utf-8') as stream:
+              template = json.load(stream)
+          if isinstance(template, str):
+              class Loader(yaml.SafeLoader):
+                  pass
+              Loader.add_multi_constructor('!', lambda loader, suffix, node: None)
+              template = yaml.load(template, Loader=Loader)
+          if (set(template.get('Resources', {})) != {'HttpApiStage'}
+                  or template['Resources']['HttpApiStage']['Type'] != 'AWS::ApiGatewayV2::Stage'):
+              raise SystemExit('Stage proof refuses to replace a stack containing other resources.')
+          PY
+            fi
+          elif grep -Exq '(aws: \[ERROR\]: )?An error occurred \(ValidationError\) when calling the DescribeStacks operation: Stack with id forge-import-webhook does not exist' stack-error.txt; then
+            echo "Service stack absent; initial creation is permitted."
+          else
+            cat stack-error.txt >&2
+            exit 1
+          fi
+      - name: Deploy the stage proof
+        if: ${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'stage-proof' }}
+        env:
+          AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
+          CFN_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_CFN_ROLE_ARN }}
+          FORGE_API_ID: ${{ steps.bootstrap.outputs.api_id }}
+        run: |
+          set -euo pipefail
+          aws cloudformation deploy \
+            --region "$AWS_REGION" \
+            --stack-name forge-import-webhook \
+            --template-file infra/forge-import-webhook/stage-proof-template.yaml \
+            --role-arn "$CFN_ROLE_ARN" \
+            --disable-rollback \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides ForgeApiId="$FORGE_API_ID"
+          stack_status=$(aws cloudformation describe-stacks \
+            --region "$AWS_REGION" --stack-name forge-import-webhook \
+            --query "Stacks[0].StackStatus" --output text)
+          case "$stack_status" in
+            CREATE_COMPLETE|UPDATE_COMPLETE) ;;
+            *) echo "::error::Stage proof did not complete: $stack_status"; exit 1 ;;
+          esac
+          echo "Stage proof complete: HttpApiStage / \$default / AutoDeploy=true. The importer is not operational."
+      - name: Refuse missing service settings
+        if: ${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'service' }}
         env:
           APP_SECRET_ARN: ${{ vars.FORGE_WEBHOOK_APP_SECRET_ARN }}
           APP_CLIENT_ID: ${{ vars.FORGE_WEBHOOK_APP_CLIENT_ID }}
@@ -277,7 +350,7 @@ jobs:
           done
           exit "$missing"
       - name: Refuse an App secret outside the deployment identity
-        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        if: ${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'service' }}
         env:
           AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
           APP_SECRET_ARN: ${{ vars.FORGE_WEBHOOK_APP_SECRET_ARN }}
@@ -323,13 +396,13 @@ jobs:
               ;;
           esac
       - name: Download the built package
-        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        if: ${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'service' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: forge-import-webhook-package
           path: .build/forge-import-webhook
       - name: Upload the content-addressed Lambda package
-        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        if: ${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'service' }}
         env:
           AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
           ARTIFACT_BUCKET: ${{ steps.bootstrap.outputs.bucket }}
@@ -340,7 +413,7 @@ jobs:
             "s3://$ARTIFACT_BUCKET/forge-import-webhook/$CODE_SHA.zip" \
             --region "$AWS_REGION" --sse AES256 --only-show-errors
       - name: Deploy or update the service stack
-        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        if: ${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'service' }}
         env:
           AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
           CFN_ROLE_ARN: ${{ vars.FORGE_WEBHOOK_CFN_ROLE_ARN }}
@@ -402,10 +475,11 @@ jobs:
             --template-file infra/forge-import-webhook/template.yaml \
             --role-arn "$CFN_ROLE_ARN" \
             --capabilities CAPABILITY_NAMED_IAM \
+            --disable-rollback \
             --no-fail-on-empty-changeset \
             --parameter-overrides "${parameters[@]}"
       - name: Record the public endpoint
-        if: ${{ steps.bootstrap.outputs.ready == 'true' }}
+        if: ${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'service' }}
         env:
           AWS_REGION: ${{ vars.FORGE_WEBHOOK_AWS_REGION }}
         run: |

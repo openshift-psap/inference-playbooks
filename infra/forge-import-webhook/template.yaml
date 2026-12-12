@@ -5,6 +5,9 @@ Description: >-
 
 Metadata:
   ForgeImportDeployment:
+    # Stage proof is verified. Approve the full update only after separately
+    # authorized retained-resource cleanup is verified.
+    Phase: service
     # The bootstrap stack's ApiId, set in a reviewed follow-up PR only after
     # an administrator has applied and verified the exact-ID IAM scope. The
     # service deployment stays gated until this matches the bootstrap stack's

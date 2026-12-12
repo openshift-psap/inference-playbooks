@@ -1,9 +1,16 @@
 # Forge import webhook on AWS
 
-**Status: deployable assets are in review. Nothing in this document has been
-deployed, and the live App webhook, secrets, and end-to-end click are not yet
-verified. Do not apply the mutating steps below until the repository owner
-approves the deployment runbook.**
+**Status (2026-12-11): stage proof is verified. [Run
+48904836076](https://github.com/openshift-psap/inference-playbooks/actions/runs/48904836076)
+succeeded; `forge-import-webhook` is `CREATE_COMPLETE` with only `HttpApiStage`
+on API `7zohb6zkd9` (`$default`, `AutoDeploy: true`). The full service was skipped;
+stage proof is not an operational importer. Source metadata now selects
+`service`, with `ImportButtonEnabled: 'false'`. Approve the full update only
+after separately authorized cleanup of the retained generated secrets/table is
+verified. The update retains the same stack and stage without replacement.
+See [current recovery status](importer-service-recovery.md#current-status-stage-proof-verified-full-update-prepared).
+Full-service operation and an end-to-end click remain unverified. Earlier
+provisioning snapshots below are historical.**
 
 This directory is the reference hosting for the GitHub App webhook behind the
 **Import latest data** check action. The check contract is
@@ -501,7 +508,8 @@ command that is logged.
    integrations, and Lambda invocation permissions for those three routes.
    This is a first deployment; there is no existing API to migrate.
 
-**Status as of 2026-12-11.** Steps 1–3 are complete and the step 4 API ID
+**Historical snapshot before run 48859781044 (superseded by the
+[recovery record](importer-service-recovery.md)).** Steps 1–3 are complete and the step 4 API ID
 change is prepared in `infra/forge-import-webhook/template.yaml`, but the
 service deployment remains gated. The five required service variables in the
 table above (`FORGE_WEBHOOK_APP_SECRET_ARN`, `FORGE_WEBHOOK_APP_CLIENT_ID`,
@@ -590,7 +598,8 @@ and click the fresh check. The command never approves or renews an old run.
 2. Update the App permissions, event subscription, webhook URL, and secret;
    approve the installation change.
 3. Set the environment dispatch secret and `FORGE_IMPORT_ADMISSION_URL`.
-4. Enable readiness only after the service and admission URL are configured,
+4. Obtain explicit readiness enablement approval only after the
+   [pre-enablement prerequisites](#pre-enablement-prerequisites) pass,
    and keep the two readers of the setting distinct. Changing
    `FORGE_IMPORT_BUTTON_ENABLED` alone deploys nothing: the deployment
    workflow has no `workflow_dispatch` and runs only on a `main` push to the
@@ -627,14 +636,36 @@ and click the fresh check. The command never approves or renews an old run.
       action only when it is exactly `true`; setting it earlier would show a
       button while the worker still rejects clicks. Keep it consistent with
       the reviewed template value.
-   To test a click, trigger `forge-import-check.yml` on an approved open PR,
-   or wait for a normal PR event.
-5. Run the live verification below on the explicitly selected test PR.
+   After that approved readiness flip and deployment, publish a fresh check
+   on an explicitly selected test PR through `forge-import-check.yml` or a
+   normal PR event. A live click requires separate authorization for that target.
+5. Run the [post-enablement verification](#post-enablement-verification) only
+   after that authorization. PR #210 remains read-only, not an authorized test
+   target. Do not claim the importer is operational until all gates pass. On
+   failure, disable the button and settle accepted work through [Rollback](#rollback).
 
 ## Live verification gates
 
+### Pre-enablement prerequisites
+
+- The full-service stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE`, with all
+  service resources present; stage-only proof is insufficient.
 - `curl -fsS "$HEALTH_URL"` returns `{"status":"ok",...}`.
-- The App's recent webhook deliveries show a signed `ping` accepted with `204`.
+- Approved App permissions, installation, subscriptions, webhook URL, and secret
+  are configured; recent deliveries show a signed `ping` accepted with `204`.
+- The protected workflow's dispatch secret matches the service's generated
+  secret, and `FORGE_IMPORT_ADMISSION_URL` matches the stack's `AdmissionUrl`;
+  all required workflow credentials and variables are configured.
+- With worker readiness disabled and publisher readiness false/unset, verify
+  a published `Forge evidence` check has no **Import latest data** action.
+
+### Post-enablement verification
+
+These gates require the approved readiness flip/deployment and publisher
+enablement in [Sequencing](#sequencing), plus separate authorization for live
+clicks and test mutations on the explicitly selected PR. They are operational
+acceptance gates, not prerequisites to the readiness flip.
+
 - An eligible PR shows one `Forge evidence` check with **Import latest data**.
 - A maintainer click:
   - returns a successful webhook delivery (`202`),
@@ -723,6 +754,11 @@ credentials or resources.
    unaffected.
 
 ## Remaining gaps
+
+The provisioning bullets below describe the earlier pre-service snapshot.
+For the failed service attempt and resources now present, use the
+[current recovery record](importer-service-recovery.md); do not recreate
+fixed-name retained resources from this older checklist.
 
 - The bootstrap stack reached `UPDATE_COMPLETE`: the artifact bucket, TLS
   policy, and API `7zohb6zkd9` are created and retained (the first attempt
