@@ -13,6 +13,9 @@ workload_profile: guidellm-8k1k
 deployment_mode: pp2-tp8
 optimization_intent: throughput
 maturity: contributed
+authorship:
+  author: mnmehta
+  pr: 19
 quantization: MXFP4
 
 serving:
