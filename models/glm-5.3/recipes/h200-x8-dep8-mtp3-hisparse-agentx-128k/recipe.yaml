@@ -13,6 +13,9 @@ workload_profile: aiperf-agentx-128k
 deployment_mode: dep8-mtp3-hisparse
 optimization_intent: throughput
 maturity: contributed
+authorship:
+  author: LucasWilkinson
+  pr: 40
 
 quantization: FP8
 
