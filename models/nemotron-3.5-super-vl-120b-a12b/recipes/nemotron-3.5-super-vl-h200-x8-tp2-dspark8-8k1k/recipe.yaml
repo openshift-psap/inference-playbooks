@@ -10,6 +10,9 @@ workload_profile: guidellm-8k1k
 deployment_mode: tp2-dspark8
 optimization_intent: latency
 maturity: day-zero
+authorship:
+  author: ssaketh-ch
+  pr: 263
 quantization: FP8 Dynamic
 features:
   tool_calling: true
