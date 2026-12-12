@@ -45,25 +45,36 @@ jobs:
       - name: Trust mounted checkout
         # Container run steps may have a different HOME/UID than actions/checkout.
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - id: scope
+        name: Classify plans-only changes
+        # A failed classification leaves no output, so the `!= 'true'` gates
+        # below keep the full build instead of silently skipping it.
+        continue-on-error: true
+        run: python3 tools/plans_ci_scope.py
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
       - name: Install pinned build and test dependencies
+        if: steps.scope.outputs.plans_only != 'true'
         run: python3 -m pip install -r tools/requirements.txt -r tools/requirements-dev.txt
       - name: Install Kustomize
+        if: steps.scope.outputs.plans_only != 'true'
         run: |
           curl --fail --location --silent --show-error https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.6.0/kustomize_v5.6.0_linux_amd64.tar.gz -o "$RUNNER_TEMP/kustomize.tar.gz"
           echo "54e4031ddc4e7fc59e408da29e7c646e8e57b8088c51b84b3df0864f47b5148f  $RUNNER_TEMP/kustomize.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/kustomize.tar.gz" -C "$RUNNER_TEMP" kustomize
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Build exact checkout bundle
+        if: steps.scope.outputs.plans_only != 'true'
         run: python3 tools/build-site.py --require-clean --source-sha "$GITHUB_SHA"
       - name: Contract, source, security, and browser tests
+        if: steps.scope.outputs.plans_only != 'true'
         run: python3 -m pytest tests -q
       - name: Verify no tracked source drift
+        if: steps.scope.outputs.plans_only != 'true'
         run: git diff --exit-code
       - name: Upload unprivileged PR preview
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.plans_only != 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: catalog-preview-${{ github.event.pull_request.number }}
