@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fetch_forge_evidence import Client, import_parent, set_references
-from forge_admission import FILES, RECEIPT, load_admissions, origin
+from forge_admission import FILES, RECEIPT, load_admissions
+from forge_report_selection import origin
 from ingest_forge import github, selected_run
 from recipe_evidence import load_unique_yaml
 
@@ -255,14 +256,28 @@ def collect_changes(repo, removed=()):
     return files, deletions, patch
 
 
-def prepare(repository, number, comment_id, output, actor, insecure=False):
+def prepare(repository, number, comment_id, output, actor, insecure=False,
+            expected_head_sha=None, expected_run_id=None, expected_workspace=None):
     repository_name(repository)
     if number < 1 or comment_id < 1:
         raise ValueError('PR number and report comment ID must be positive')
     maintainer(repository, actor)
     snapshot = pr_snapshot(repository, number)
+    pins = (expected_head_sha, expected_run_id, expected_workspace)
+    if any(pin is not None for pin in pins):
+        # A supplied pin must never silently degrade into the unpinned manual
+        # path. Omitted arguments are None; an empty string is a caller error.
+        if not all(isinstance(pin, str) and pin for pin in pins):
+            raise ValueError('expected head, run and workspace pins must be supplied together '
+                             'and must not be empty')
+    if expected_head_sha is not None and snapshot['head_sha'] != expected_head_sha:
+        raise ValueError('PR head changed after the import was authorized; click the refreshed check again')
     uri = os.environ['MLFLOW_TRACKING_URI']
     selected = report(repository, number, comment_id, uri, os.environ.get('MLFLOW_WORKSPACE', 'forge-sandbox'))
+    for name, expected in (('run_id', expected_run_id), ('workspace', expected_workspace)):
+        if expected is not None and selected[name] != expected:
+            raise ValueError(f'selected Forge {name.replace("_", " ")} changed after the import was authorized; '
+                             'click the refreshed check again')
     if output.exists() and any(output.iterdir()):
         raise ValueError('prepare output directory must be empty')
     output.mkdir(parents=True, exist_ok=True)
@@ -375,6 +390,9 @@ def main():
     preparation.add_argument('--output', required=True, type=Path)
     preparation.add_argument('--actor', required=True)
     preparation.add_argument('--insecure', action='store_true')
+    preparation.add_argument('--expected-head-sha')
+    preparation.add_argument('--expected-run-id')
+    preparation.add_argument('--expected-workspace')
     publication = commands.add_parser('publish')
     publication.add_argument('--plan', required=True, type=Path)
     publication.add_argument('--actor', required=True)
@@ -382,7 +400,9 @@ def main():
     output = args.output.resolve() if args.command == 'prepare' else args.plan.resolve().parent
     try:
         if args.command == 'prepare':
-            prepare(args.repository, args.pr_number, args.comment_id, output, args.actor, args.insecure)
+            prepare(args.repository, args.pr_number, args.comment_id, output, args.actor, args.insecure,
+                    expected_head_sha=args.expected_head_sha, expected_run_id=args.expected_run_id,
+                    expected_workspace=args.expected_workspace)
         else:
             commit = publish(json.loads(args.plan.read_text()), args.actor)
             if commit:

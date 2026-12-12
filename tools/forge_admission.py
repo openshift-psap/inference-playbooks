@@ -3,10 +3,10 @@ import hashlib
 import json
 import re
 import subprocess
-from urllib.parse import urlparse
 
 from jsonschema import Draft202012Validator
 
+from forge_report_selection import origin
 from recipe_evidence import load_unique_yaml
 
 
@@ -20,13 +20,6 @@ class Admissions(dict):
         super().__init__()
         self.known_sources = {}
         self.positive_outputs = {}
-
-
-def origin(uri):
-    parsed = urlparse(uri)
-    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError('Forge origin must be HTTPS without credentials')
-    return f'https://{parsed.netloc.lower()}'
 
 
 def admission_key(receipt):
