@@ -148,6 +148,8 @@ def main(argv=None):
                 'TMPDIR': str(work),
             }
             environment.update({name: os.environ[name] for name in PROXY_VARIABLES if name in os.environ})
+            if 'CONTRIBUTOR_GATEWAY_IP' in os.environ:
+                environment['CONTRIBUTOR_GATEWAY_IP'] = os.environ['CONTRIBUTOR_GATEWAY_IP']
             return run_child([str(python), str(runner / 'tools/run_contributor.py'),
                               '--request', str(package / 'request.json'),
                               '--inputs', str(package / 'playbooks'), '--output', str(output),
