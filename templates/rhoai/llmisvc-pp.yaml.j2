@@ -44,10 +44,10 @@ spec:
           requests:
             cpu: "{{ resources.requests.cpu | default('32') }}"
             memory: {{ resources.requests.memory | default('256Gi') }}
-            nvidia.com/gpu: "{{ gpu_count }}"
+            {{ gpu_resource }}: "{{ gpu_count }}"
           limits:
             memory: {{ resources.limits.memory | default('1024Gi') }}
-            nvidia.com/gpu: "{{ gpu_count }}"
+            {{ gpu_resource }}: "{{ gpu_count }}"
         startupProbe:
           httpGet:
             path: /health
@@ -99,10 +99,10 @@ spec:
           requests:
             cpu: "{{ resources.requests.cpu | default('32') }}"
             memory: {{ resources.requests.memory | default('256Gi') }}
-            nvidia.com/gpu: "{{ gpu_count }}"
+            {{ gpu_resource }}: "{{ gpu_count }}"
           limits:
             memory: {{ resources.limits.memory | default('1024Gi') }}
-            nvidia.com/gpu: "{{ gpu_count }}"
+            {{ gpu_resource }}: "{{ gpu_count }}"
         volumeMounts:
           - name: dshm
             mountPath: /dev/shm
