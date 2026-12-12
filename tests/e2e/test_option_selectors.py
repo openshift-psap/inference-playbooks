@@ -5,7 +5,7 @@ import pytest
 from playwright.sync_api import expect
 
 
-OPTIONS = {'GPU model': ['All', 'B300', 'B200', 'GB200', 'H200', 'H100'],
+OPTIONS = {'GPU model': ['All', 'B300', 'B200', 'GB200', 'H200', 'H100', 'MI355X'],
            'Scope': ['All', 'Single-node', 'Multi-node'],
            'Workload': ['All', '8k/1k', 'Agentic workload']}
 
@@ -99,6 +99,34 @@ def test_gpu_explicit_model_only_no_phantom_and_strict_recovery(page, served):
     choose(page, 'GPU model', 'All')
     assert len(recipe_values(page)) == 4
     assert_single_checked(page)
+
+
+def test_mi355x_option_filters_its_catalog_entry(page, served):
+    payload = copy.deepcopy(served[1])
+    base = copy.deepcopy(payload['entries'][0])
+    h200 = copy.deepcopy(base)
+    h200.update(
+        id='synthetic-h200', model_id=payload['models'][0]['id'],
+        recipe_id='synthetic-h200', blocked=False,
+    )
+    mi355x = copy.deepcopy(base)
+    mi355x.update(
+        id='synthetic-mi355x', model_id=payload['models'][0]['id'],
+        recipe_id='synthetic-mi355x', blocked=False,
+    )
+    mi355x['hardware']['data']['accelerators'].update(vendor='amd', model='MI355X')
+    mi355x['hardware'].update(
+        accelerator_key='amd-mi355x-x8',
+        path='hardware-profiles/amd-mi355x-oam-8x-r1.yaml',
+    )
+    payload['entries'] = [h200, mi355x]
+    page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
+    page.goto(served[0])
+
+    expect(page.locator('.recipe-option')).to_have_count(2)
+    assert recipe_values(page) == ['synthetic-h200', 'synthetic-mi355x']
+    choose(page, 'GPU model', 'MI355X')
+    assert recipe_values(page) == ['synthetic-mi355x']
 
 
 def test_keyboard_focus_restored_through_no_results_and_group_order(page, served):

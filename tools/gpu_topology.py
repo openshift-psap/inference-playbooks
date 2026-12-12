@@ -6,6 +6,17 @@ Unknown controller expansion and dynamic allocation are deliberately unsupported
 import re
 
 
+GPU_RESOURCES = {'nvidia': 'nvidia.com/gpu', 'amd': 'amd.com/gpu'}
+
+
+def gpu_resource_for_profile(profile):
+    accelerators = profile.get('accelerators', {}) if isinstance(profile, dict) else {}
+    vendor = accelerators.get('vendor', 'nvidia') if isinstance(accelerators, dict) else 'nvidia'
+    if not isinstance(vendor, str) or vendor.lower() not in GPU_RESOURCES:
+        raise ValueError(f'unsupported GPU vendor in hardware profile: {vendor!r}')
+    return GPU_RESOURCES[vendor.lower()]
+
+
 class UnknownAllocation(ValueError):
     pass
 
