@@ -62,11 +62,11 @@ spec:
               requests:
                 cpu: "{{ resources.requests.cpu | default('8') }}"
                 memory: {{ resources.requests.memory | default('32Gi') }}
-                nvidia.com/gpu: "{{ gpu_count }}"
+                {{ gpu_resource }}: "{{ gpu_count }}"
               limits:
                 cpu: "{{ resources.limits.cpu | default('8') }}"
                 memory: {{ resources.limits.memory | default('64Gi') }}
-                nvidia.com/gpu: "{{ gpu_count }}"
+                {{ gpu_resource }}: "{{ gpu_count }}"
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -148,11 +148,11 @@ spec:
               requests:
                 cpu: "{{ resources.requests.cpu | default('8') }}"
                 memory: {{ resources.requests.memory | default('32Gi') }}
-                nvidia.com/gpu: "{{ gpu_count }}"
+                {{ gpu_resource }}: "{{ gpu_count }}"
               limits:
                 cpu: "{{ resources.limits.cpu | default('8') }}"
                 memory: {{ resources.limits.memory | default('64Gi') }}
-                nvidia.com/gpu: "{{ gpu_count }}"
+                {{ gpu_resource }}: "{{ gpu_count }}"
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
