@@ -1028,7 +1028,6 @@ def test_check_publisher_workflow_uses_default_branch_tooling_only():
     assert set(events) == {'pull_request_target', 'issue_comment', 'workflow_dispatch'}
     assert set(events['pull_request_target']['types']) == {
         'opened', 'reopened', 'synchronize', 'ready_for_review', 'edited'}
-    assert document['concurrency']['cancel-in-progress'] is True
     job = document['jobs']['publish']
     assert 'psap-forge-bot[bot]' in job['if']
     assert job['environment'] == 'forge-evidence'
@@ -1047,3 +1046,85 @@ def test_check_publisher_workflow_uses_default_branch_tooling_only():
     assert '--enable-action' in run['run']
     assert '"$IMPORT_BUTTON_ENABLED" == "true"' in run['run']
     assert "github.event.action != 'edited'" in job['if']
+
+
+def publisher_expression(expression, context):
+    """Evaluate this workflow's boolean/path/format subset against event fixtures.
+
+    Read expressions from YAML, not a copy of the eligibility predicate. This
+    is not an Actions scheduler or a general-purpose expression interpreter.
+    """
+    import re
+
+    def lookup(match):
+        value = context
+        for key in match.group().split('.'):
+            value = value.get(key) if isinstance(value, dict) else None
+        return repr(value)
+
+    expression = expression.removeprefix('${{').removesuffix('}}').strip()
+    expression = re.sub(r'\bnull\b', 'None', expression)
+    expression = re.sub(r'\b(?:github|inputs)(?:\.\w+)+', lookup, expression)
+    expression = expression.replace('&&', ' and ').replace('||', ' or ')
+    return eval(' '.join(expression.split()), {'__builtins__': {}},
+                {'format': lambda template, *args: template.format(*args)})
+
+
+@pytest.mark.parametrize('event_name,event,inputs,eligible', [
+    ('pull_request_target', {'action': action, 'pull_request': {'number': 276}}, {}, True)
+    for action in ('opened', 'reopened', 'synchronize', 'ready_for_review')
+] + [
+    ('pull_request_target', {'action': 'edited', 'pull_request': {'number': 276},
+                             'changes': {'base': {'ref': {'from': 'release'}}}}, {}, True),
+    ('pull_request_target', {'action': 'edited', 'pull_request': {'number': 276},
+                             'changes': {'body': {'from': 'old description'}}}, {}, False),
+    ('pull_request_target', {'action': 'edited', 'pull_request': {'number': 276},
+                             'changes': {'title': {'from': 'old title'}}}, {}, False),
+    ('workflow_dispatch', {}, {'pr_number': 276}, True),
+] + [
+    ('issue_comment', {'action': action,
+                       'issue': {'number': 276, 'pull_request': {'url': 'https://api.github.com/pr/276'}},
+                       'comment': {'user': {'login': login}}}, {}, eligible)
+    for action in ('created', 'edited', 'deleted')
+    for login, eligible in (
+        ('psap-forge-bot[bot]', True),
+        ('contributor', False),
+        ('github-actions[bot]', False),
+        (f'{SLUG}[bot]', False),
+    )
+] + [
+    ('issue_comment', {'action': 'created', 'issue': {'number': 276},
+                       'comment': {'user': {'login': 'psap-forge-bot[bot]'}}}, {}, False),
+])
+def test_publisher_concurrency_admits_only_refresh_events(event_name, event, inputs, eligible):
+    import re
+    import yaml
+
+    document = yaml.safe_load((ROOT / '.github/workflows/forge-import-check.yml').read_text())
+    job = document['jobs']['publish']
+    context = {'github': {'event_name': event_name, 'event': event, 'run_id': 100},
+               'inputs': inputs}
+    admitted = bool(publisher_expression(job['if'], context))
+    assert admitted is eligible
+    concurrency = document['concurrency']
+    assert concurrency['cancel-in-progress'] is True
+
+    def group():
+        return re.sub(r'\$\{\{.*?\}\}',
+                      lambda match: str(publisher_expression(match.group(), context)),
+                      concurrency['group'], flags=re.DOTALL)
+
+    # Evaluate workflow membership even for skipped jobs (the original bug).
+    # All eligible sources share one PR lock; ignored events use unique groups,
+    # including feedback comments emitted by Actions/the importer.
+    assert group() == ('forge-import-check-276' if eligible else 'forge-import-check-ignored-100')
+    context['github']['run_id'] = 101
+    assert group() == ('forge-import-check-276' if eligible else 'forge-import-check-ignored-101')
+    if admitted:
+        context['github']['event'] = {
+            **event,
+            **({'pull_request': {'number': 277}} if event_name == 'pull_request_target' else {}),
+            **({'issue': {**event['issue'], 'number': 277}} if event_name == 'issue_comment' else {}),
+        }
+        context['inputs'] = {'pr_number': 277}
+        assert group() == 'forge-import-check-277'

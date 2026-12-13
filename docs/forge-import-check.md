@@ -137,9 +137,12 @@ availability, not recipe validity.
 The action is opt-in. `forge-import-check.yml` publishes it only when the
 repository variable `FORGE_IMPORT_BUTTON_ENABLED` is `true`; otherwise the check
 still reports the selected execution but directs maintainers to the manual
-dispatch. Successor checks use the same readiness decision captured at deployment
-(`ImportButtonEnabled`, default `false`). Keep it aligned with the repository
-variable through the [approved runbook](forge-import-webhook-aws.md#sequencing).
+dispatch. Successor checks use worker readiness captured at deployment through
+`ImportButtonEnabled`. When the deployment override `FORGE_IMPORT_BUTTON_ENABLED`
+is unset, the deployment workflow explicitly applies the reviewed template default
+(`true`). Leaving the publisher's repository variable unset still hides the button
+and does not disable the deployed worker. Keep publisher and worker readiness
+aligned through the [approved runbook](forge-import-webhook-aws.md#sequencing).
 Older checks can retain visible buttons, but cannot dispatch once superseded.
 
 Check identity is
