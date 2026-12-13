@@ -1,0 +1,68 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "911e03ba85f24cff871c94256ade3537",
+      "configuration_sha256": "sha256:0f4c7f2755f504a96871427288643ec300be87228f889e2cd09f6f05c5ca329d",
+      "files": {
+        "kpis.json": "0136b64a9bcfb80c84324574f9d9fccffa1a31a6",
+        "result.json": "5635fca79e163c4c701b40ebeea45aea23b85d48",
+        "run.yaml": "7bbf60bd3c4ad697a0211e32de5205593b2eb011"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/recipe.yaml",
+      "run_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/results/forge-911e03ba85f24cff871c94256ade3537-aiperf/run.yaml",
+      "tested_model": {
+        "declaration": {
+          "architectures": [
+            "NemotronHForCausalLM"
+          ],
+          "huggingface_id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+          "model_id": "nemotron-3-ultra-550b",
+          "model_type": "nemotron_h",
+          "quantizations": [
+            {
+              "huggingface_id": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+              "name": "FP8-block"
+            }
+          ]
+        },
+        "serving_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block"
+      }
+    },
+    {
+      "benchmark_run_id": "911e03ba85f24cff871c94256ade3537",
+      "configuration_sha256": "sha256:0f4c7f2755f504a96871427288643ec300be87228f889e2cd09f6f05c5ca329d",
+      "files": {
+        "kpis.json": "0136b64a9bcfb80c84324574f9d9fccffa1a31a6",
+        "result.json": "f967d29cd4dea990cd34a69c57239350e4c3d61d",
+        "run.yaml": "128c499956e1c364c32ab3e3d46f5186f918dc0d"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/recipe.yaml",
+      "run_path": "models/nemotron-3-ultra-550b/recipes/h200-x8-tp8-ep-mtp5-8k1k/results/forge-911e03ba85f24cff871c94256ade3537-guidellm/run.yaml",
+      "tested_model": {
+        "declaration": {
+          "architectures": [
+            "NemotronHForCausalLM"
+          ],
+          "huggingface_id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+          "model_id": "nemotron-3-ultra-550b",
+          "model_type": "nemotron_h",
+          "quantizations": [
+            {
+              "huggingface_id": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+              "name": "FP8-block"
+            }
+          ]
+        },
+        "serving_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block"
+      }
+    }
+  ],
+  "parent_run_id": "911e03ba85f24cff871c94256ade3537",
+  "pr_number": 274,
+  "tested_revision": "80440270e15fdb0fa27e0db6eb8fd5caf81857ef",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 2,
+  "workspace": "forge-inference-playbooks"
+}
