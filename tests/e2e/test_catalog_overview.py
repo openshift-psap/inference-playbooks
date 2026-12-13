@@ -94,6 +94,7 @@ def test_validation_attribution_and_empty_steps_preserved(page, served):
     payload = copy.deepcopy(served[1])
     entry = copy.deepcopy(payload['entries'][0])
     entry.update(model_id=payload['models'][0]['id'], blocked=False, maturity='contributed', notes={'quickstart': []})
+    entry['maturity_labels'] = ['contributed']
     entry['validation'].update(label='Historical source validation', qualification='Selected platform has not been independently validated.',
                                tested_platform={'stack': 'vllm', 'version': 'source-version'})
     entry['engine'] = {'version': None, 'source': 'unresolved source mapping'}

@@ -158,6 +158,8 @@ def build_template_context(
     model: dict,
     constraints: dict | None,
     platform: dict | None = None,
+    *,
+    gpu_resource: str = "nvidia.com/gpu",
 ) -> dict:
     """Build template rendering context from recipe + model + constraints."""
     serving = recipe["serving"]
@@ -219,6 +221,7 @@ def build_template_context(
         "pp": pp,
         "dp": dp,
         "gpu_count": tp * dp,
+        "gpu_resource": gpu_resource,
         "replicas": replicas,
         "args": args,
         "leader_args": leader_args,

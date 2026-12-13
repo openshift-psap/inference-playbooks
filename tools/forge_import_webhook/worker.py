@@ -144,7 +144,8 @@ def _dispatch(message, runtime, check):
     repository, number = identity['repository'], identity['number']
     key = _key(runtime, repository, number)
     current = runtime.store.execution_state(key)
-    same_check = (current and current['check_id'] == identity['check_run_id']
+    same_check = (current
+                  and current.get('action_check_id', current['check_id']) == identity['check_run_id']
                   and current['selection'] == identity['external_id'])
     if same_check and current.get('watch_pending') and current['delivery_id'] == delivery:
         # A redelivery resumes an already authorized, read-only handoff even
@@ -203,14 +204,22 @@ def _dispatch(message, runtime, check):
     logger.info('PR execution claimed: pr=%s check=%s attempt=%s',
                 number, owner['check_id'], owner['attempt_id'])
     try:
-        check.github('PATCH', f"repos/{repository}/check-runs/{owner['check_id']}",
-                     check.importing_payload(identity, state, owner['attempt_id']))
+        check.consume_action(identity)
+        created = check.create_execution_check(identity, state, owner['attempt_id'])
+        if not envelope.positive_id((created or {}).get('id')) or created['id'] <= owner['check_id']:
+            return 'execution check creation unconfirmed; recovery required'
+        # Only this reservation may bind the returned ID. A timeout/crash is
+        # never retried, and recovery racing this CAS prevents dispatch.
+        if not runtime.store.advance_execution(key, owner, 'claiming', check_id=created['id']):
+            return 'recovery closed the claim before execution check binding'
+        owner['check_id'] = created['id']
+        identity = {**identity, 'check_run_id': created['id']}
         live, pinned = _owned_check(check, repository, owner)
         if live.get('status') != 'in_progress' or pinned['attempt'] != owner['attempt_id']:
             return 'check claim unconfirmed; recovery can replace it'
     except (PermanentError, TransientError) as error:
         # No dispatch reservation was made. An authorized recovery can close
-        # this phase even if the PATCH landed and its confirmation GET failed.
+        # this phase even if creation landed and its response/GET was lost.
         logger.warning('check claim unconfirmed: pr=%s check=%s reason=%s',
                        number, owner['check_id'], error)
         return 'check claim unconfirmed; recovery can replace it'
@@ -305,7 +314,8 @@ def _recover(payload, runtime, check):
     _require_maintainer(check, repository, payload)
     key = _key(runtime, repository, number)
     owner = runtime.store.execution_state(key)
-    if not owner or owner['check_id'] != check_id or owner['status'] == 'released':
+    if (not owner or check_id not in {owner['check_id'], owner.get('action_check_id')}
+            or owner['status'] == 'released'):
         return 'this check is no longer the PR execution owner'
     _owned_check(check, repository, owner)
     if owner['status'] == 'closed':
@@ -337,7 +347,7 @@ def _finish_closed(runtime, check, key, owner):
     if current['attempt_id'] != owner['attempt_id'] or current['status'] != 'closed':
         return 'replacement already settled'
     # Recovery never PATCHes any check. A reporter (including an accepted
-    # PATCH with a lost response) can only affect the original check.
+    # PATCH with a lost response) can only affect its bound execution check.
     published = check.publish_check(repository, number, action_enabled=runtime.settings.action_enabled,
                                     predecessor=(owner['check_id'], owner['attempt_id']))
     next_check_id = published.get('check_run_id')
