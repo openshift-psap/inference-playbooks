@@ -1,16 +1,20 @@
 # Forge import webhook on AWS
 
-**Status (2026-12-11): stage proof is verified. [Run
-48904836076](https://github.com/openshift-psap/inference-playbooks/actions/runs/48904836076)
-succeeded; `forge-import-webhook` is `CREATE_COMPLETE` with only `HttpApiStage`
-on API `7zohb6zkd9` (`$default`, `AutoDeploy: true`). The full service was skipped;
-stage proof is not an operational importer. Source metadata now selects
-`service`, with `ImportButtonEnabled: 'false'`. Approve the full update only
-after separately authorized cleanup of the retained generated secrets/table is
-verified. The update retains the same stack and stage without replacement.
-See [current recovery status](importer-service-recovery.md#current-status-stage-proof-verified-full-update-prepared).
-Full-service operation and an end-to-end click remain unverified. Earlier
-provisioning snapshots below are historical.**
+**Status (2026-12-13): full-service deployment is verified; readiness enablement
+is prepared in source, not yet live.** The parent verification recorded
+[run 48910677552](https://github.com/openshift-psap/inference-playbooks/actions/runs/48910677552)
+at `474c3d150bfabfe0c811f28a5db0aeb1a1ad004c`, `forge-import-webhook`
+`UPDATE_COMPLETE` with 27 resources on API `7zohb6zkd9`, and health HTTP `200`.
+Source retains phase `service` and changes the `ImportButtonEnabled` default to
+`'true'`; the worker becomes ready only after the protected deployment applies
+that value and it is verified. Keep publisher `FORGE_IMPORT_BUTTON_ENABLED`
+unset until that verification, then enable it separately following
+[Sequencing](#sequencing). No automatic import is enabled by this patch.
+PR #236 has a fresh successful report and a disabled check; a live import
+requires separate authorization, which has not been given. PR #210 remains
+read-only. End-to-end click acceptance remains unverified. See
+[current recovery status](importer-service-recovery.md#current-status-full-service-verified-readiness-deployment-pending).
+Earlier provisioning snapshots below are historical.
 
 This directory is the reference hosting for the GitHub App webhook behind the
 **Import latest data** check action. The check contract is
