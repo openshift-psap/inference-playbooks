@@ -52,8 +52,10 @@ Worker Lambda  (512 MB, 60 s, unreserved; SQS max concurrency 5,
   - DynamoDB delivery claim (duplicate/retry control)
   - live PR head, current selected run, requester permission, live check
   - one non-expiring DynamoDB execution owner per repository and PR
-  - PATCH only the clicked check to in_progress, then reserve dispatch
-    of benchmark-import-pr.yml with a short-lived HMAC attestation
+  - mark the clicked action completed/neutral with no actions; create a separate
+    in_progress execution check and bind its ID under owner/phase/check CAS
+  - reserve dispatch of benchmark-import-pr.yml with a short-lived HMAC
+    attestation bound to the execution check
   - persist the returned Actions run ID, or reconcile an ambiguous response
     using a bounded watch and paginated, exact attempt lookup
   - accept a signed run admission at POST /github/forge-import-admission

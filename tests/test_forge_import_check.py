@@ -118,8 +118,9 @@ class Api:
                 return self.read_check(value)
             assert method == 'PATCH'
             value.update(copy.deepcopy(payload))
-            # GitHub completes a check when a PATCH supplies a conclusion.
-            if payload.get('conclusion'):
+            # GitHub retains a completed conclusion even on status=in_progress.
+            assert 'conclusion' not in payload or isinstance(payload['conclusion'], str)
+            if value.get('conclusion'):
                 value['status'] = 'completed'
             return copy.deepcopy(value)
         pytest.fail('unexpected GitHub request: ' + endpoint)
@@ -484,7 +485,7 @@ def test_ineligible_prs_never_publish(api, pr_value, expected):
 
 
 def test_dispatch_preserves_the_clicking_maintainer(api, monkeypatch):
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     result = check.handle_event(payload_for(), delivery='delivery-guid')
     assert result['status'] == 'dispatched'
     assert result['requester'] == 'maintainer'
@@ -494,29 +495,31 @@ def test_dispatch_preserves_the_clicking_maintainer(api, monkeypatch):
     assert api.dispatches[0]['ref'] == 'main'
     assert inputs['pr_number'] == '34'
     assert inputs['report_comment_id'] == '123'
-    assert inputs['check_run_id'] == str(CHECK_ID)
+    assert inputs['check_run_id'] == str(CHECK_ID + 1)
     claims = check.verify_attestation(inputs['import_attestation'], 'dispatch-secret', {
         'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
-        'check_run_id': CHECK_ID, 'attempt_id': inputs['attempt_id'],
+        'check_run_id': CHECK_ID + 1, 'attempt_id': inputs['attempt_id'],
         'dispatcher': f'{SLUG}[bot]'})
     assert claims['requester'] == 'maintainer'
     assert claims['run_id'] == RUN
     assert claims['delivery'] == 'delivery-guid'
     assert re.fullmatch(check.ATTEMPT_ID, inputs['attempt_id'])
-    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id(
+    assert api.by_id[CHECK_ID + 1]['external_id'] == attempted_external_id(
         attempt=inputs['attempt_id'])
     marks = [index for index, (method, endpoint, _) in enumerate(api.calls)
              if method == 'PATCH' and endpoint.endswith(f'/check-runs/{CHECK_ID}')]
     assert marks and marks[0] < len(api.calls) - 1
-    assert api.by_id[CHECK_ID]['status'] == 'in_progress'
+    assert api.by_id[CHECK_ID + 1]['status'] == 'in_progress'
+    assert api.by_id[CHECK_ID]['conclusion'] == 'neutral'
+    assert api.by_id[CHECK_ID]['actions'] == []
 
 
 def test_dispatch_failure_restores_a_retryable_check(api):
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     api.dispatch_error = subprocess.CalledProcessError(1, ['gh', 'api'])
     result = check.handle_event(payload_for())
     assert result['status'] == 'dispatch_failed' and result['http_status'] == 502
-    body = api.by_id[CHECK_ID]
+    body = api.by_id[CHECK_ID + 1]
     assert body['conclusion'] == 'action_required'
     assert body['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
     assert body['external_id'] == pinned_external_id()
@@ -524,13 +527,15 @@ def test_dispatch_failure_restores_a_retryable_check(api):
 
 
 def test_a_retry_click_dispatches_after_a_failed_dispatch(api):
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     api.dispatch_error = subprocess.CalledProcessError(1, ['gh', 'api'])
     assert check.handle_event(payload_for(), delivery='delivery-failed')['status'] == 'dispatch_failed'
     # The restore PATCH completes the check; GitHub would allow the next click.
     assert api.by_id[CHECK_ID]['status'] == 'completed'
     api.dispatch_error = None
-    result = check.handle_event(payload_for(), delivery='delivery-retry')
+    payload = payload_for()
+    payload['check_run']['id'] = CHECK_ID + 1
+    result = check.handle_event(payload, delivery='delivery-retry')
     assert result['status'] == 'dispatched'
     assert len(api.dispatches) == 1
 
@@ -627,7 +632,7 @@ def test_duplicate_report_for_the_same_run_is_not_a_new_selection(api):
     duplicate = report_comment(comment_id=124)
     duplicate['created_at'] = '2026-10-17T00:00:00Z'
     api.comments = [report_comment(comment_id=123), duplicate]
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     result = check.handle_event(payload_for())
     assert result['status'] == 'dispatched'
     assert result['comment_id'] == 124
