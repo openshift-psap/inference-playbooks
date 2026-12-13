@@ -169,8 +169,7 @@ def _dispatch(message, runtime, check):
     live, pinned = _owned_check(check, repository, {
         'check_id': identity['check_run_id'], 'selection': identity['external_id'],
         'attempt_id': None})
-    if (live.get('status') != 'completed' or live.get('conclusion') != 'action_required'
-            or pinned['attempt'] is not None):
+    if not check.action_ready(live):
         return 'the check is not an enabled fresh action'
     checks = published_checks(repository, identity['head_sha'])
     newest = latest_action_check(checks, identity['external_id'])

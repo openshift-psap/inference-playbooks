@@ -32,7 +32,7 @@ def report_comment(**kwargs):
 
 
 def pr(head=HEAD, **changes):
-    value = {'state': 'open', 'merged_at': None,
+    value = {'state': 'open', 'merged_at': None, 'changed_files': 1,
              'base': {'ref': 'main', 'repo': {'full_name': REPOSITORY}},
              'head': {'ref': 'contributor/recipe', 'sha': head,
                       'repo': {'full_name': REPOSITORY}}}
@@ -64,6 +64,7 @@ class Api:
         self.dispatch_error = None
         self.next_id = CHECK_ID + 1
         self.on_checks = None
+        self.files = [{'filename': 'models/test/recipes/test/recipe.yaml', 'status': 'modified'}]
 
     def install(self, monkeypatch):
         monkeypatch.setattr(check, 'github', self)
@@ -75,6 +76,9 @@ class Api:
             return {'login': self.login}
         if endpoint == f'repos/{REPOSITORY}/pulls/34':
             return copy.deepcopy(self.pr)
+        if endpoint == f'repos/{REPOSITORY}/pulls/34/files?per_page=100':
+            assert method == 'GET' and paginate
+            return copy.deepcopy(self.files)
         if endpoint.startswith(f'repos/{REPOSITORY}/issues/34/comments'):
             return copy.deepcopy(self.comments)
         if endpoint.startswith(f'repos/{REPOSITORY}/git/trees/'):
@@ -307,7 +311,8 @@ def test_already_imported_evidence_keeps_the_action_for_a_deliberate_reimport(ap
     result = check.publish_check(REPOSITORY, 34, action_enabled=True)
     assert result['state'] == 'imported'
     body = published(api)[0]
-    assert body['conclusion'] == 'action_required'
+    assert body['conclusion'] == 'success'
+    assert check.action_ready(Api.read_check(body))
     assert body['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
     assert body['external_id'] == check.external_id(
         REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
@@ -320,6 +325,143 @@ def test_a_bare_result_directory_is_not_treated_as_imported(api):
         {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/notes.txt'},
         {'type': 'blob', 'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/run.yaml'}]}
     assert check.publish_check(REPOSITORY, 34)['state'] == 'available'
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_imported_success_readiness_and_cli_click(api, enabled):
+    api.tree['tree'] = [
+        {'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/result.json'}]
+    first = check.publish_check(REPOSITORY, 34, action_enabled=enabled)
+    check_id = first['check_run_id']
+    live = Api.read_check(api.by_id[check_id])
+    assert live['conclusion'] == 'success'
+    assert check.action_ready(live) is enabled
+    assert not check.publish_check(REPOSITORY, 34, action_enabled=enabled)['published']
+    result = check.handle_event(payload_for(external_id=live['external_id'], check_id=check_id))
+    assert result['status'] == ('dispatched' if enabled else 'already_importing')
+    assert bool(api.dispatches) is enabled
+
+
+def test_imported_readiness_toggles_create_immutable_green_publications(api):
+    api.tree['tree'] = [
+        {'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/result.json'}]
+    ids = []
+    for enabled in (False, True, False, True):
+        result = check.publish_check(REPOSITORY, 34, action_enabled=enabled)
+        assert result['published']
+        ids.append(result['check_run_id'])
+        live = api.by_id[ids[-1]]
+        assert live['conclusion'] == 'success'
+        assert check.action_ready(Api.read_check(live)) is enabled
+        assert (check.latest_action_check(api.checks[HEAD], live['external_id']) is not None) is enabled
+    assert len(set(ids)) == 4
+    assert not patched(api)
+
+
+@pytest.mark.parametrize('path', [
+    '.github/workflows/ci.yml', 'tools/validate.py', 'docs/forge-import-check.md',
+])
+def test_no_recipe_target_is_skipped_only_with_complete_live_files(api, path):
+    api.comments = []
+    api.files = [{'filename': path, 'status': 'modified'}]
+    result = check.publish_check(REPOSITORY, 34)
+    assert result['state'] == 'not_applicable'
+    assert published(api)[-1]['conclusion'] == 'skipped'
+    assert 'actions' not in published(api)[-1]
+
+
+@pytest.mark.parametrize('files,count', [
+    ([{'filename': 'models/test/recipes/test/raw-manifest/deploy.yaml'}], 1),
+    ([{'filename': 'models/test/recipes/test/results/run.json'}], 1),
+    ([{'filename': 'models/test/model.yaml'}], 1),
+    ([{'filename': 'hardware-profiles/gpu.yaml'}], 1),
+    ([{'filename': 'docs/moved.yaml', 'status': 'renamed',
+       'previous_filename': 'models/test/recipes/test/recipe.yaml'}], 1),
+    ([{'filename': 'docs/moved.yaml', 'status': 'renamed'}], 1),
+    ([{'filename': 'docs/a.md'}], 2),
+    ([{'filename': 'docs/a.md'}] * 2, 2),
+    ([], 0),
+    ([], None),
+    ([{'filename': 'docs/a.md'}], 3000),
+    ([{}], 1),
+])
+def test_recipe_edits_and_incomplete_files_remain_no_run_yet(api, files, count):
+    api.comments, api.files, api.pr['changed_files'] = [], files, count
+    assert check.publish_check(REPOSITORY, 34)['state'] == 'unavailable'
+    assert published(api)[-1]['conclusion'] == 'neutral'
+
+
+def test_changed_files_head_race_fails_closed(api, monkeypatch):
+    api.comments = []
+    api.files = [{'filename': 'docs/a.md'}]
+    def racing(method, endpoint, payload=None, paginate=False):
+        result = api(method, endpoint, payload, paginate)
+        if '/files?' in endpoint:
+            api.pr['head']['sha'] = 'b' * 40
+        return result
+    monkeypatch.setattr(check, 'github', racing)
+    assert check.discover(REPOSITORY, 34)['state'] == 'unavailable'
+
+
+@pytest.mark.parametrize('imported', [True, False])
+def test_trusted_report_wins_over_no_recipe_target_classification(api, imported):
+    api.files = [{'filename': '.github/workflows/ci.yml'}]
+    if imported:
+        api.tree['tree'] = [
+            {'path': f'models/test/recipes/test/results/forge-{RUN}-aiperf/result.json'}]
+    assert check.discover(REPOSITORY, 34)['state'] == ('imported' if imported else 'available')
+    assert not any('/files?' in endpoint for _, endpoint, _ in api.calls)
+
+
+def test_pagination_covers_recipe_edit_beyond_first_page(api):
+    api.comments = []
+    api.files = [{'filename': f'docs/{i}.md'} for i in range(100)]
+    api.files.append({'filename': 'models/test/recipes/test/config/patch.yaml'})
+    api.pr['changed_files'] = 101
+    assert check.discover(REPOSITORY, 34)['state'] == 'unavailable'
+
+
+@pytest.mark.parametrize('last_path,max_pages,expected', [
+    ('docs/last.md', 2, True),
+    ('models/test/recipes/test/raw-manifest/input.yaml', 2, False),
+    ('docs/last.md', 1, None),
+])
+def test_live_file_pagination_transport_fails_closed(api, monkeypatch, last_path, max_pages, expected):
+    from forge_import_webhook.github_app import GitHubApi
+
+    api.pr['changed_files'] = 101
+    snapshot = check.pr_snapshot(REPOSITORY, 34)
+    calls = []
+    def transport(method, url, headers, body, timeout):
+        calls.append(url)
+        assert method == 'GET'
+        if '/files?' not in url:
+            return 200, {}, json.dumps(api.pr).encode()
+        if 'page=2' in url:
+            return 200, {}, json.dumps([{'filename': last_path}]).encode()
+        files = [{'filename': f'docs/{i}.md'} for i in range(100)]
+        return 200, {'Link': f'<{url}&page=2>; rel="next"'}, json.dumps(files).encode()
+    client = GitHubApi('fake-token', transport=transport, max_pages=max_pages)
+    monkeypatch.setattr(check, 'github', client.request)
+    if expected is None:
+        with pytest.raises(TransientError, match='too large to page completely'):
+            check.no_recipe_target(REPOSITORY, snapshot)
+    else:
+        assert check.no_recipe_target(REPOSITORY, snapshot) is expected
+        assert any('&page=2' in url for url in calls)
+
+
+@pytest.mark.parametrize('tag,attempt,title,conclusion', [
+    (f'imported.{RUN}.{WORKSPACE}', ATTEMPT, check.IMPORTED_ACTION_TITLE, 'success'),
+    (f'{RUN}.{WORKSPACE}', None, check.IMPORTED_ACTION_TITLE, 'success'),
+    (f'imported.{RUN}.{WORKSPACE}', None, 'Evidence imported', 'success'),
+    (f'imported.{RUN}.{WORKSPACE}', None, check.IMPORTED_ACTION_TITLE, 'neutral'),
+])
+def test_success_outcomes_and_consumed_checks_never_authorize_action(tag, attempt, title, conclusion):
+    value = existing_check(check.external_id(REPOSITORY, 34, HEAD, tag, attempt),
+                           conclusion=conclusion, output={'title': title})
+    assert not check.action_ready(value)
+    assert check.latest_action_check([value], value['external_id']) is None
 
 
 def test_truncated_tree_stays_available(api):
@@ -448,7 +590,7 @@ def test_completed_import_gets_a_fresh_imported_action_check(api):
     assert result['state'] == 'imported'
     assert result['published'] is True and result['check_run_id'] != CHECK_ID
     fresh = api.by_id[result['check_run_id']]
-    assert fresh['conclusion'] == 'action_required'
+    assert fresh['conclusion'] == 'success'
     assert fresh['external_id'] == check.external_id(
         REPOSITORY, 34, HEAD, f'imported.{RUN}.{WORKSPACE}')
     # The successful import outcome and its click identity are preserved.

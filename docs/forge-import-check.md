@@ -123,17 +123,40 @@ maintainer clicked. It never silently substitutes an older or different run.
 ## Check states
 
 The check is never a required merge gate. Its conclusion reflects evidence
-availability, not recipe validity.
+availability, not recipe validity. GitHub controls the native icons from status
+and conclusion; the publisher cannot supply custom check icons. `success` shows
+the green check, `action_required` the attention indicator, and `neutral` /
+`skipped` GitHub's neutral / skipped indicators.
 
 | State | Conclusion | Action | Meaning |
 | --- | --- | --- | --- |
 | `available` | `action_required` | **Import latest data** | The latest trusted success is importable. Importing it revalidates the source and makes no commit when the evidence already matches. |
-| `imported` | `action_required` | **Import latest data** | This head already contains normalized results for the selected run. The action stays available so an intentional reimport (for example a metadata update) is possible; preparation still proves a no-op before any commit. |
+| `available`, button disabled | `neutral` | none | Data is available; use the manual import workflow. |
+| `imported` | `success` | **Import latest data**, when enabled | This head already contains normalized results for the selected run. It stays green even when the button is disabled. An intentional reimport (for example a metadata update) remains possible; preparation still proves a no-op before any commit. |
 | `unavailable` | `neutral` | none | No trusted successful Forge report exists on the PR. |
+| `not_applicable` | `skipped` | none | The complete live PR file list identifies no recipe-specific benchmark target. This is not a claim that shared changes need no benchmark testing. |
 | `invalid` | `neutral` | none | The latest successful report is malformed, untrusted, or has an unapproved workspace. There is no older fallback. |
 | consumed action | `neutral` | none | The clicked action has been claimed; a separate execution check records progress. |
 | `in_progress` | in progress | none | An execution check was created; dispatch requires durable binding and confirmation. |
 | outcome | `success`, `failure`, or `neutral` | none | Publication, no-op, patch delivery, or failure result. |
+
+A trusted report takes precedence over changed-file classification, including on
+evidence-only PRs. Without a report, model/recipe edits (including raw intake,
+configuration and results) and hardware-profile changes conservatively stay
+`unavailable`. Shared CI/tooling/docs-only changes can be `not_applicable` only
+after paginating the live changed files and checking their count and unchanged
+PR head. Missing, incomplete, duplicate or capped (3000-file) listings cannot
+establish that classification.
+
+GitHub permits actions on completed successful checks, but GET responses omit
+the actions field. An enabled imported publication therefore uses the exact
+title `Latest Forge run already imported — re-import available`; a disabled one
+uses `Latest Forge run already imported`. The shared readiness predicate requires
+the imported identity, successful conclusion and enabled title together, with no
+attempt ID. A successful execution outcome is never a clickable publication;
+neither is a consumed neutral check. Ownership, live selection, permission,
+readiness and durable admission checks still apply. Readiness changes publish a
+fresh immutable check even though both imported variants are green.
 
 The action is opt-in. `forge-import-check.yml` publishes it only when the
 repository variable `FORGE_IMPORT_BUTTON_ENABLED` is `true`; otherwise the check

@@ -1027,8 +1027,10 @@ def test_a_late_recovery_creation_cannot_overwrite_or_retire_a_new_owner(service
     assert len(service.posts) == 2
 
 
-def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service):
+@pytest.mark.parametrize('imported', [False, True])
+def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service, imported):
     service.click()
+    service.imported = imported
     service.new_run()
     first_attempt = service.owner['attempt_id']
 
@@ -1062,6 +1064,56 @@ def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service
     assert len(service.posts) == 3
     assert service.posts[-1]['inputs']['check_run_id'] == str(service.owner['check_id'])
     assert service.owner['action_check_id'] == delayed
+    if imported:
+        assert service.checks[CHECK_ID + 4]['conclusion'] == 'success'
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_imported_success_worker_click_requires_enabled_publication(service, enabled):
+    service.imported = True
+    publication = service.add_check(enabled=enabled)
+    assert service.checks[publication]['conclusion'] == 'success'
+    # Simulate an action event even for a disabled green check.
+    service.click('imported-click', publication)
+    assert len(service.posts) == int(enabled)
+    if enabled:
+        assert service.owner['action_check_id'] == publication
+        assert service.checks[publication]['conclusion'] == 'neutral'
+        assert service.checks[service.owner['check_id']]['status'] == 'in_progress'
+    else:
+        assert service.owner is None
+
+
+def test_execution_success_with_reimport_title_cannot_be_clicked(service):
+    service.imported = True
+    publication = service.publish()
+    service.click('imported-click', publication)
+    execution = service.owner['check_id']
+    service.checks[execution].update(status='completed', conclusion='success',
+                                    output={'title': service.check.IMPORTED_ACTION_TITLE})
+    service.new_run()
+    service.recover(check_id=publication)
+    successor = service.owner['next_check_id']
+    assert service.checks[successor]['conclusion'] == 'success'
+    assert service.check.action_ready(service.checks[successor])
+    service.now += 1
+    service.click('forged-outcome-click', execution)
+    assert len(service.posts) == 1
+    service.click('intentional-reimport', successor)
+    assert len(service.posts) == 2
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_recovery_publishes_green_imported_successor_with_readiness(service, enabled):
+    service.click()
+    service.new_run()
+    service.imported = True
+    service.runtime.settings = worker_settings(action_enabled=enabled)
+    service.recover()
+    assert service.owner['status'] == 'released'
+    successor = service.owner['next_check_id']
+    assert service.checks[successor]['conclusion'] == 'success'
+    assert service.check.action_ready(service.checks[successor]) is enabled
 
 
 @pytest.mark.parametrize('restore_head', [False, True])
