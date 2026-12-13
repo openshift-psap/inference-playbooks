@@ -511,6 +511,22 @@ def importing_payload(identity, state, attempt_id=None):
                                    'or deploy anything.')}}
 
 
+def consume_action(identity):
+    """Retire the clicked action without trying to reopen a completed check."""
+    github('PATCH', f"repos/{identity['repository']}/check-runs/{identity['check_run_id']}", {
+        'status': 'completed', 'conclusion': 'neutral', 'actions': [],
+        'output': {'title': 'Forge import action consumed',
+                   'summary': 'This action was claimed. Import progress is recorded on a separate '
+                              'execution check. For webhook-owned attempts, recovery accepts '
+                              'this action check ID.'}})
+
+
+def create_execution_check(identity, state, attempt_id):
+    """Create once; callers must not replay an uncertain POST."""
+    return github('POST', f"repos/{identity['repository']}/check-runs", {
+        **importing_payload(identity, state, attempt_id), 'head_sha': identity['head_sha']})
+
+
 def dispatch_import(repository, identity, requester, comment_id, delivery, secret=None,
                     attempt_id=None, issued_at=None, return_run_details=False):
     attempt_id = attempt_id or secrets.token_hex(8)
@@ -612,16 +628,24 @@ def handle_event(payload, delivery=None):
     if latest is not None and latest.get('id') != identity['check_run_id']:
         return {'status': 'stale_check', 'http_status': 409,
                 'reason': 'a newer check carries this import action'}
-    if live.get('status') in {'in_progress', 'queued'}:
+    if (live.get('status') != 'completed' or live.get('conclusion') != 'action_required'
+            or parse_external_id(live.get('external_id'))['attempt'] is not None):
         return {'status': 'already_importing', 'http_status': 202,
                 'reason': 'this import was already requested'}
     attempt_id = secrets.token_hex(8)
-    github('PATCH', f"repos/{repository}/check-runs/{identity['check_run_id']}",
-           importing_payload(identity, state, attempt_id))
+    consume_action(identity)
+    created = create_execution_check(identity, state, attempt_id)
+    identity = {**identity, 'check_run_id': created['id']}
     confirmed = github('GET', f"repos/{repository}/check-runs/{identity['check_run_id']}")
-    if confirmed.get('status') != 'in_progress':
+    pinned = parse_external_id(confirmed.get('external_id'))
+    if (confirmed.get('id') != identity['check_run_id']
+            or confirmed.get('name') != CHECK_NAME
+            or (confirmed.get('app') or {}).get('slug') != app_slug()
+            or confirmed.get('head_sha') != identity['head_sha']
+            or not same_selection(confirmed.get('external_id'), identity['external_id'])
+            or pinned['attempt'] != attempt_id or confirmed.get('status') != 'in_progress'):
         return {'status': 'already_importing', 'http_status': 202,
-                'reason': 'another delivery claimed this import'}
+                'reason': 'the execution check could not be confirmed'}
     claims = None
     try:
         claims = dispatch_import(repository, identity, sender, state['comment_id'], delivery,
@@ -663,7 +687,7 @@ def outcome_target(expected):
 def report_outcome(expected, plan, summary, run_url,
                    prepare_outcome, publish_outcome, signature_outcome,
                    upload_outcome='success'):
-    """Replace the button with the import outcome on the authenticated originating check."""
+    """Report the outcome on the authenticated execution check."""
     repository = outcome_target(expected)
     check_run_id = expected['check_run_id']
     check = github('GET', f'repos/{repository}/check-runs/{check_run_id}')
@@ -694,6 +718,9 @@ def report_outcome(expected, plan, summary, run_url,
                 plan.get('workspace')) != (repository, expected['pr_number'],
                                            expected['run_id'], expected['workspace']):
             raise ValueError('prepared plan does not match the authenticated import target')
+    if check.get('status') == 'completed' and check.get('conclusion') not in {None, 'action_required'}:
+        return {'check_run_id': check_run_id, 'conclusion': check['conclusion'],
+                'title': (check.get('output') or {}).get('title')}
     body = f'Workflow run: {run_url}\n\n'
     if plan:
         body += (f"Selected run: `{plan['run_id']}`  \nTested recipe: `{plan['tested_revision']}`  \n"

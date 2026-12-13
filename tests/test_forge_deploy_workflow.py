@@ -338,10 +338,10 @@ def test_workflow_deploys_both_stacks_only_through_the_role():
     text = WORKFLOW.read_text()
     deploy_steps = document['jobs']['deploy']['steps']
     scripts = '\n'.join(step.get('run', '') for step in deploy_steps)
-    assert scripts.count('aws cloudformation deploy') == 2
-    # Two deploys plus the bootstrap's previous-template retry: every stack
+    assert scripts.count('aws cloudformation deploy') == 3
+    # Three phase deploys plus the bootstrap's previous-template retry: every stack
     # write passes the same approved CloudFormation execution role.
-    assert scripts.count('--role-arn "$CFN_ROLE_ARN"') == 3
+    assert scripts.count('--role-arn "$CFN_ROLE_ARN"') == 4
     assert 'bootstrap-template.yaml' in scripts
     assert 'template.yaml' in scripts
     assert '--capabilities CAPABILITY_NAMED_IAM' in scripts
@@ -361,7 +361,7 @@ def test_workflow_deploys_both_stacks_only_through_the_role():
 def test_bootstrap_precedes_and_gates_every_service_step():
     deploy_steps = workflow()['jobs']['deploy']['steps']
     by_name = {step['name']: step for step in deploy_steps}
-    gate = '${{ steps.bootstrap.outputs.ready == \'true\' }}'
+    gate = "${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'service' }}"
     bootstrap = by_name['Deploy the artifact bucket and retained HTTP API']
     binding = by_name['Resolve bootstrap outputs and verify the API binding']
     assert 'if' not in bootstrap and 'if' not in binding
@@ -460,6 +460,168 @@ def test_bootstrap_step_retries_only_a_stalled_failed_stack(tmp_path):
     assert 'deploy' in calls(result)[0]
 
 
+def test_stage_proof_preserves_stage_identity_properties_and_parameter_refs():
+    # Preserve intrinsic tags too: a literal "ForgeApiId" must not pass as !Ref.
+    spec = importlib.util.spec_from_file_location(
+        'template_lint', ROOT / 'infra/forge-import-webhook/lint-templates.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    full = yaml.load(SERVICE.read_text(), Loader=module.Loader)
+    proof = yaml.load((SERVICE.parent / 'stage-proof-template.yaml').read_text(),
+                      Loader=module.Loader)
+    assert set(proof) == {'AWSTemplateFormatVersion', 'Description', 'Parameters', 'Resources'}
+    assert set(proof['Resources']) == {'HttpApiStage'}
+    assert proof['Parameters'] == {'ForgeApiId': full['Parameters']['ForgeApiId']}
+    expected = dict(full['Resources']['HttpApiStage'])
+    expected.pop('DependsOn')
+    expected['Properties'] = dict(expected['Properties'])
+    expected['Properties'].pop('RouteSettings')
+    assert proof['Resources']['HttpApiStage'] == expected
+    assert expected['Properties']['AutoDeploy'] is True
+
+
+@pytest.mark.parametrize('phase', ['stage-proof', 'service', '', 'SERVICE', None])
+def test_reviewed_phase_enum_fails_closed(tmp_path, phase):
+    destination = tmp_path / SERVICE.relative_to(ROOT)
+    destination.parent.mkdir(parents=True)
+    text = SERVICE.read_text()
+    text, replacements = re.subn(
+        r'^    Phase: .*\n',
+        '' if phase is None else f'    Phase: {json.dumps(phase)}\n',
+        text, flags=re.MULTILINE)
+    assert replacements == 1
+    destination.write_text(text)
+    output = tmp_path / 'outputs'
+    result = run_deploy_step('Read the reviewed deployment settings', cwd=tmp_path,
+                             env={'GITHUB_OUTPUT': str(output)}, harness='')
+    assert (result.returncode == 0) == (phase in ('stage-proof', 'service'))
+    if result.returncode == 0:
+        assert f'phase={phase}' in output.read_text()
+
+
+def test_phase_guards_and_preservation_flags():
+    steps = workflow()['jobs']['deploy']['steps']
+    by_name = {step['name']: step for step in steps}
+    proof = by_name['Deploy the stage proof']
+    assert proof['if'] == (
+        "${{ steps.bootstrap.outputs.ready == 'true' && steps.settings.outputs.phase == 'stage-proof' }}")
+    assert set(proof['env']) == {'AWS_REGION', 'CFN_ROLE_ARN', 'FORGE_API_ID'}
+    assert proof['env']['FORGE_API_ID'] == '${{ steps.bootstrap.outputs.api_id }}'
+    assert steps.index(by_name['Resolve bootstrap outputs and verify the API binding']) < (
+        steps.index(by_name['Check the existing service stack before deployment'])) < steps.index(proof)
+    for name in ('Deploy the stage proof', 'Deploy or update the service stack'):
+        script = by_name[name]['run']
+        assert '--disable-rollback' in script
+        assert '--stack-name forge-import-webhook \\' in script
+        assert 'delete-stack' not in script and 'update-stack' not in script
+    assert 'not operational' in proof['run']
+
+
+STUB_SERVICE_PREFLIGHT = r'''
+aws() {
+  printf '%s\n' "$*" >&2
+  case "$1 $2" in
+    "cloudformation describe-stacks")
+      if [ -n "${ERROR:-}" ]; then
+        printf '%s\n' "$ERROR" >&2
+        return 1
+      fi
+      printf '%s\n' "$STATUS" ;;
+    "cloudformation get-template") printf '%s\n' "$TEMPLATE" ;;
+    *) return 99 ;;
+  esac
+}
+'''
+
+
+@pytest.mark.parametrize('phase', ['stage-proof', 'service'])
+@pytest.mark.parametrize('status', [
+    'CREATE_COMPLETE', 'UPDATE_COMPLETE', 'ROLLBACK_COMPLETE', 'CREATE_FAILED',
+    'UPDATE_FAILED', 'ROLLBACK_FAILED', 'UPDATE_IN_PROGRESS', 'UNKNOWN',
+])
+def test_service_preflight_refuses_failed_or_busy_stacks(tmp_path, phase, status):
+    result = run_deploy_step('Check the existing service stack before deployment',
+                             cwd=tmp_path, harness=STUB_SERVICE_PREFLIGHT, env={
+                                 'AWS_REGION': 'us-east-1', 'PHASE': phase, 'STATUS': status,
+                                 'TEMPLATE': json.dumps({'Resources': {
+                                     'HttpApiStage': {'Type': 'AWS::ApiGatewayV2::Stage'}}}),
+                             })
+    assert (result.returncode == 0) == (status in ('CREATE_COMPLETE', 'UPDATE_COMPLETE'))
+    if status == 'ROLLBACK_COMPLETE':
+        assert 'separate authorization for normal deletion' in result.stdout
+    assert 'delete-stack' not in result.stderr and 'update-stack' not in result.stderr
+
+
+def test_preflight_distinguishes_absence_from_denied_and_prevents_service_downgrade(tmp_path):
+    env = {'AWS_REGION': 'us-east-1', 'PHASE': 'stage-proof', 'STATUS': 'CREATE_COMPLETE'}
+    name = 'Check the existing service stack before deployment'
+    for error, success in [
+        ('An error occurred (ValidationError) when calling the DescribeStacks operation: '
+         'Stack with id forge-import-webhook does not exist', True),
+        # AWS CLI stderr from run 48878420013 includes a prefix and blank lines.
+        ('\naws: [ERROR]: An error occurred (ValidationError) when calling the '
+         'DescribeStacks operation: Stack with id forge-import-webhook does not exist\n\n', True),
+        ('aws: [ERROR]: An error occurred (ValidationError) when calling the '
+         'DescribeStacks operation: Stack with id another-stack does not exist', False),
+        ('aws: [ERROR]: An error occurred (AccessDenied) when calling the '
+         'DescribeStacks operation: Stack with id forge-import-webhook does not exist', False),
+        ('AccessDenied: An error occurred (ValidationError) when calling the '
+         'DescribeStacks operation: Stack with id forge-import-webhook does not exist', False),
+        ('AccessDenied', False),
+        ('Network unavailable', False),
+    ]:
+        result = run_deploy_step(name, cwd=tmp_path, harness=STUB_SERVICE_PREFLIGHT,
+                                 env={**env, 'ERROR': error})
+        assert (result.returncode == 0) == success
+    for template in ({'Resources': {'WorkerFunction': {'Type': 'AWS::Lambda::Function'}}},
+                     {'Resources': {'HttpApiStage': {'Type': 'AWS::Lambda::Function'}}}):
+        result = run_deploy_step(name, cwd=tmp_path, harness=STUB_SERVICE_PREFLIGHT,
+                                 env={**env, 'TEMPLATE': json.dumps(template)})
+        assert result.returncode != 0
+        assert 'refuses to replace' in result.stderr
+
+
+@pytest.mark.parametrize('status,deploy_rc,success', [
+    ('CREATE_COMPLETE', '0', True), ('UPDATE_COMPLETE', '0', True),
+    ('CREATE_FAILED', '0', False), ('CREATE_FAILED', '1', False),
+])
+def test_stage_proof_deploy_requires_completion_without_retry(tmp_path, status, deploy_rc, success):
+    result = run_deploy_step('Deploy the stage proof', cwd=tmp_path, harness=STUB_BOOTSTRAP,
+                             env={**DEPLOY_ENV, 'COUNT_FILE': str(tmp_path / 'count'),
+                                  'FIRST_STATUS': status, 'DEPLOY_RC': deploy_rc})
+    assert (result.returncode == 0) == success
+    assert 'update-stack' not in result.stderr
+    assert ('not operational' in result.stdout) == success
+    if deploy_rc == '1':
+        assert 'describe-stacks' not in result.stderr
+
+
+def test_cfn_lint_exception_is_only_the_exact_bound_stage_action():
+    import copy
+    spec = importlib.util.spec_from_file_location(
+        'template_lint', ROOT / 'infra/forge-import-webhook/lint-templates.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    identity = yaml.load(IDENTITY.read_text(), Loader=module.Loader)
+    entries = identity['Resources']['CloudFormationExecutionRole']['Properties'][
+        'Policies'][0]['PolicyDocument']['Statement']
+    index = next(i for i, entry in enumerate(entries)
+                 if entry.get('Fn::If', [None, {}])[1].get('Sid') == 'ApiGatewayStageCreateTag')
+    finding = {'Filename': module.IDENTITY, 'Level': 'Warning', 'Rule': {'Id': 'W3037'},
+               'Location': {'Path': ['Resources', 'CloudFormationExecutionRole', 'Properties',
+                                    'Policies', 0, 'PolicyDocument', 'Statement',
+                                    index, 'Fn::If', 1, 'Action']}}
+    assert module.expected_exception(finding, identity)
+    for field, value in [('Action', 'apigateway:*'), ('Resource', '*'), ('Condition', {})]:
+        changed = copy.deepcopy(identity)
+        changed['Resources']['CloudFormationExecutionRole']['Properties']['Policies'][0][
+            'PolicyDocument']['Statement'][index]['Fn::If'][1][field] = value
+        assert not module.expected_exception(finding, changed)
+    for field, value in [('Filename', 'other.yaml'), ('Rule', {'Id': 'E3001'}),
+                         ('Location', {'Path': finding['Location']['Path'][:-1] + ['Resource']})]:
+        assert not module.expected_exception({**finding, field: value}, identity)
+
+
 @pytest.mark.parametrize(('reviewed', 'live', 'grant', 'ready'), [
     ('', API_ID, 'none', False),
     (API_ID, API_ID, 'exact', True),
@@ -469,6 +631,10 @@ def test_bootstrap_step_retries_only_a_stalled_failed_stack(tmp_path):
     (API_ID, API_ID, 'extra_broad_sid', None),
     (API_ID, API_ID, 'bootstrap_create', None),
     (API_ID, API_ID, 'legacy_tag_path', None),
+    (API_ID, API_ID, 'missing_tag_patch', None),
+    (API_ID, API_ID, 'missing_stage_tag', None),
+    (API_ID, API_ID, 'wildcard_stage_tag', None),
+    (API_ID, API_ID, 'stage_tag_without_region', None),
     (API_ID, API_ID, 'broad_actions', None),
     (API_ID, API_ID, 'not_action', None),
     (API_ID, API_ID, 'bad_region_condition', None),
@@ -493,6 +659,14 @@ def test_workflow_binding_checks_the_stack_output_and_live_policy(tmp_path, revi
         tags = applied['ApiGatewayTagEndpoints']
         tags['Resource'] = [arn.replace('%2Fv2%2Fapis%2F', '%2Fapis%2F')
                             for arn in tags['Resource']]
+    elif grant == 'missing_tag_patch':
+        applied['ApiGatewayTagEndpoints']['Action'].remove('apigateway:PATCH')
+    elif grant == 'missing_stage_tag':
+        applied.pop('ApiGatewayStageCreateTag')
+    elif grant == 'wildcard_stage_tag':
+        applied['ApiGatewayStageCreateTag']['Resource'] += '/*'
+    elif grant == 'stage_tag_without_region':
+        applied['ApiGatewayStageCreateTag'].pop('Condition')
     elif grant == 'broad_actions':
         applied['LegacyAdministrator'] = {'Sid': 'LegacyAdministrator', 'Effect': 'Allow',
                                           'Action': ['*'], 'Resource': '*'}
@@ -618,13 +792,166 @@ def test_bootstrap_outputs_parse_without_the_jq_binary(tmp_path):
     assert result.returncode != 0
 
 
-def test_workflow_refuses_to_redeploy_an_older_main_revision():
-    document = workflow()
-    scripts = '\n'.join(step.get('run', '') for step in steps(document))
-    # A rerun keeps the original SHA; deploying after main advanced would roll
-    # production back without a reviewed change.
-    assert 'commits/main' in scripts
-    assert '$head" != "$GITHUB_SHA' in scripts
+FRESHNESS_STEP = 'Verify the approved importer revision is current'
+FRESHNESS_SCRIPT = 'infra/forge-import-webhook/check-deploy-freshness.py'
+
+
+def git_at(repo, *args):
+    return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
+
+
+def commit_at(repo, message):
+    git_at(repo, 'add', '-A')
+    git_at(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'commit', '-qm', message)
+    return git_at(repo, 'rev-parse', 'HEAD')
+
+
+def put_file(repo, path, content):
+    destination = repo / path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(content)
+
+
+@pytest.fixture
+def importer_history(tmp_path):
+    origin = tmp_path / 'origin'
+    origin.mkdir()
+    git_at(origin, 'init', '-q', '-b', 'main')
+    put_file(origin, 'base.txt', 'main before the approved deployment\n')
+    commit_at(origin, 'Base before importer deployment')
+    for path in DEPLOY_PATHS:
+        path = path.replace('/**', '/input with space\nand newline.txt')
+        put_file(origin, path, 'original input\n')
+    for path in (WORKFLOW.relative_to(ROOT).as_posix(), FRESHNESS_SCRIPT):
+        put_file(origin, path, (ROOT / path).read_text())
+    approved = commit_at(origin, 'Approved importer deployment')
+    checkout = tmp_path / 'runner'
+    git_at(tmp_path, 'clone', '-q', origin.as_uri(), str(checkout))
+    git_at(checkout, 'checkout', '--detach', approved)
+    return origin, checkout, approved
+
+
+def freshness(checkout, approved):
+    return run_deploy_step(FRESHNESS_STEP, cwd=checkout, env={'GITHUB_SHA': approved}, harness='')
+
+
+def test_freshness_is_checked_before_oidc_with_a_pinned_full_checkout():
+    steps = workflow()['jobs']['deploy']['steps']
+    names = [step['name'] for step in steps]
+    checkout = next(step for step in steps if 'actions/checkout@' in step.get('uses', ''))
+    assert checkout['with']['ref'] == '${{ github.sha }}'
+    assert checkout['with']['fetch-depth'] == 0
+    assert names.index(FRESHNESS_STEP) < names.index('Assume the GitHub OIDC deployment role')
+
+
+def test_freshness_allows_same_head_and_multiple_unrelated_main_merges(importer_history):
+    origin, checkout, approved = importer_history
+    assert freshness(checkout, approved).returncode == 0
+    git_at(origin, 'branch', 'docs-topic', f'{approved}^')
+    put_file(origin, '.coderabbit.yaml', 'unrelated policy change\n')
+    commit_at(origin, 'Unrelated merge queue change')
+    put_file(origin, 'other.txt', 'unrelated source change\n')
+    put_file(origin, 'tools/forge_import_check.py.notes', 'not the exact watched file\n')
+    put_file(origin, 'infra/forge-import-webhook-notes/overview.md', 'not the watched directory\n')
+    commit_at(origin, 'Another unrelated merge queue change')
+    git_at(origin, 'switch', 'docs-topic')
+    put_file(origin, 'docs/importer operations\nnotes.md', 'unrelated documentation\n')
+    commit_at(origin, 'Documentation on a branch behind main')
+    git_at(origin, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'merge', '--no-ff', '-qm', 'Sync the topic with the already approved importer', approved)
+    git_at(origin, 'switch', 'main')
+    git_at(origin, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'merge', '--no-ff', '-qm', 'Unrelated documentation merge', 'docs-topic')
+    fresh = freshness(checkout, approved)
+    assert fresh.returncode == 0, fresh.stderr
+    assert git_at(checkout, 'rev-parse', 'HEAD') == approved
+    assert git_at(checkout, 'rev-parse', 'refs/remotes/origin/main') == approved
+    assert git_at(checkout, 'rev-parse', 'refs/importer-deploy/main') == git_at(origin, 'rev-parse', 'HEAD')
+
+
+@pytest.mark.parametrize('pattern', sorted(DEPLOY_PATHS))
+def test_freshness_refuses_changes_in_every_watched_category(importer_history, pattern):
+    origin, checkout, approved = importer_history
+    path = pattern.replace('/**', '/input with space\nand newline.txt')
+    put_file(origin, path, 'changed\n')
+    commit_at(origin, 'Change deployment input')
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'deployment inputs changed' in result.stderr
+    assert git_at(checkout, 'rev-parse', 'HEAD') == approved
+
+
+@pytest.mark.parametrize('edit', ['rename', 'deletion', 'revert'])
+def test_freshness_checks_removed_moved_and_reverted_deploy_inputs(importer_history, edit):
+    origin, checkout, approved = importer_history
+    path = 'tools/forge_import_check.py'
+    if edit == 'rename':
+        git_at(origin, 'mv', path, 'formerly watched.py')
+    elif edit == 'deletion':
+        (origin / path).unlink()
+    else:
+        put_file(origin, path, 'temporarily changed input\n')
+        commit_at(origin, 'Change deployment input')
+        put_file(origin, path, (checkout / path).read_text())
+    commit_at(origin, edit)
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'deployment inputs changed' in result.stderr
+
+
+def test_freshness_fails_closed_with_nonancestor_or_unavailable_main(importer_history):
+    origin, checkout, approved = importer_history
+    git_at(origin, 'switch', '--orphan', 'unrelated')
+    put_file(origin, 'another-root', 'new history\n')
+    unrelated = commit_at(origin, 'Main was replaced')
+    git_at(origin, 'update-ref', 'refs/heads/main', unrelated)
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'not verify that the approved commit is an ancestor' in result.stderr
+
+    git_at(origin, 'update-ref', '-d', 'refs/heads/main')
+    deleted = freshness(checkout, approved)
+    assert deleted.returncode != 0
+    assert 'refs/heads/main' in deleted.stderr
+    git_at(checkout, 'remote', 'set-url', 'origin', str(origin / 'missing'))
+    assert freshness(checkout, approved).returncode != 0
+
+
+def test_freshness_rejects_main_that_merges_the_approved_commit_without_its_inputs(importer_history):
+    origin, checkout, approved = importer_history
+    git_at(origin, 'switch', '-c', 'other-main', f'{approved}^')
+    put_file(origin, 'unrelated.txt', 'other mainline\n')
+    commit_at(origin, 'Advance alternative main')
+    git_at(origin, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+           'merge', '-s', 'ours', '-qm', 'Keep alternative main inputs', 'main')
+    git_at(origin, 'update-ref', 'refs/heads/main', git_at(origin, 'rev-parse', 'HEAD'))
+
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'deployment inputs changed' in result.stderr
+
+
+def test_freshness_fails_closed_with_shallow_history(importer_history, tmp_path):
+    origin, _, approved = importer_history
+    shallow = tmp_path / 'shallow'
+    git_at(tmp_path, 'clone', '-q', '--depth=1', origin.as_uri(), str(shallow))
+    result = freshness(shallow, approved)
+    assert result.returncode != 0
+    assert 'complete Git history is required' in result.stderr
+
+
+@pytest.mark.parametrize('bad_path', ["'!tools/**'", 'tools/*/runtime.py', '{}'])
+def test_freshness_fails_closed_with_invalid_watched_paths(importer_history, bad_path):
+    origin, checkout, _ = importer_history
+    path = WORKFLOW.relative_to(ROOT).as_posix()
+    put_file(origin, path, f'on:\n  push:\n    paths: [{path}, {bad_path}]\n')
+    approved = commit_at(origin, 'Invalid deployment path filter')
+    git_at(checkout, 'fetch', '-q', 'origin', 'main')
+    git_at(checkout, 'checkout', '--detach', approved)
+    result = freshness(checkout, approved)
+    assert result.returncode != 0
+    assert 'unsupported importer deployment path pattern' in result.stderr
 
 
 def test_workflow_clears_a_removed_alarm_topic():
@@ -820,7 +1147,7 @@ def test_execution_role_resources_are_named_or_explicitly_broad_for_aws_limits()
         resources = value if isinstance(value, list) else [value]
         if '*' in resources:
             broad.append(statement)
-    assert len(broad) == 3
+    assert len(broad) == 4
     assert any(actions(item) == {'logs:DescribeLogGroups'} for item in broad)
     assert any(actions(item) == {'secretsmanager:GetRandomPassword'}
                for item in broad)
@@ -829,6 +1156,28 @@ def test_execution_role_resources_are_named_or_explicitly_broad_for_aws_limits()
     assert len(mappings) == 1
     assert mappings[0]['Condition']['ArnLike']['lambda:FunctionArn'] == (
         'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker')
+
+
+def test_missing_mapping_read_exception_does_not_broaden_mapping_writes():
+    execution = load_yaml(IDENTITY)['Resources']['CloudFormationExecutionRole']
+    policy = list(statements(execution))
+    reads = [item for item in policy
+             if 'lambda:GetEventSourceMapping' in actions(item) and item['Resource'] == '*']
+    assert len(reads) == 1
+    assert actions(reads[0]) == {'lambda:GetEventSourceMapping'}
+    assert reads[0]['Condition'] == {
+        'StringEquals': {'aws:RequestedRegion': 'AWS::Region'}}
+    worker = ('arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:'
+              'function:${ServiceStackName}-worker')
+    for action in ('Create', 'Update', 'Delete'):
+        grants = [item for item in policy
+                  if f'lambda:{action}EventSourceMapping' in actions(item)]
+        assert len(grants) == 1
+        grant = grants[0]
+        assert grant['Condition'] == {'ArnLike': {'lambda:FunctionArn': worker}}
+        assert grant['Resource'] == (
+            '*' if action == 'Create' else
+            'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*')
 
 
 def test_execution_role_uses_exact_service_resource_names():
@@ -902,7 +1251,7 @@ def test_bootstrap_can_create_only_a_named_tagged_api():
 def test_bound_identity_has_only_exact_api_stage_and_tag_targets():
     policy = api_statements(load_yaml(IDENTITY), bound_api=True)
     assert set(policy) == {'ApiGatewayApiLifecycle', 'ApiGatewayNestedLifecycle',
-                          'ApiGatewayTagEndpoints'}
+                          'ApiGatewayTagEndpoints', 'ApiGatewayStageCreateTag'}
     # The pre-binding reads, including the temporary tag exception, expire
     # when the exact API ID is bound.
     assert 'ApiGatewayBootstrapRootRead' not in policy
@@ -917,10 +1266,18 @@ def test_bound_identity_has_only_exact_api_stage_and_tag_targets():
                                      '/deployments', '/deployments/*')}
     assert set(policy['ApiGatewayTagEndpoints']['Resource']) == {
         tag, tag + '%2Fstages', tag + '%2Fstages%2F%24default'}
+    assert actions(policy['ApiGatewayTagEndpoints']) == {
+        'apigateway:GET', 'apigateway:POST', 'apigateway:PUT',
+        'apigateway:PATCH', 'apigateway:DELETE'}
     for statement in policy.values():
-        assert actions(statement) <= {
-            'apigateway:GET', 'apigateway:POST', 'apigateway:PUT',
-            'apigateway:PATCH', 'apigateway:DELETE'}
+        if statement['Sid'] == 'ApiGatewayStageCreateTag':
+            assert actions(statement) == {'apigateway:TagResource'}
+            assert statement['Resource'] == base + '/stages'
+            assert statement['Effect'] == 'Allow'
+        else:
+            assert actions(statement) <= {
+                'apigateway:GET', 'apigateway:POST', 'apigateway:PUT',
+                'apigateway:PATCH', 'apigateway:DELETE'}
         assert statement['Condition']['StringEquals'] == {'aws:RequestedRegion': 'AWS::Region'}
 
 
@@ -1151,15 +1508,19 @@ def test_service_stack_always_passes_the_reviewed_readiness_explicitly():
     assert parameter['AllowedValues'] == ['false', 'true']
 
 
-def test_settings_accept_either_reviewed_default_on_the_real_template(tmp_path):
+@pytest.mark.parametrize('phase', ['stage-proof', 'service'])
+def test_settings_accept_either_reviewed_default_on_the_real_template(tmp_path, phase):
     # The enablement merge flips ImportButtonEnabled.Default from 'false'
     # to 'true' in the watched template. Prove the settings step treats
-    # both reviewed strings as valid on the real template content — only
-    # the default line is substituted, in memory; the file on disk stays
-    # untouched — so the approved enablement cannot be blocked by a test
+    # both reviewed strings as valid in both phases on the real template content.
+    # Only the phase and default lines are substituted in a temporary fixture,
+    # so the approved enablement cannot be blocked by a test
     # or step that only accepts the current value.
     name = 'Read the reviewed deployment settings'
     real = SERVICE.read_text()
+    real, replacements = re.subn(
+        r'^    Phase: .*\n', f'    Phase: {phase}\n', real, flags=re.MULTILINE)
+    assert replacements == 1
     default_pattern = r"(  ImportButtonEnabled:\n    Type: String\n    Default: )'(?:false|true)'"
     assert len(re.findall(default_pattern, real)) == 1
     reviewed_api = load_yaml(SERVICE)['Metadata']['ForgeImportDeployment']['ApiId']
@@ -1176,7 +1537,7 @@ def test_settings_accept_either_reviewed_default_on_the_real_template(tmp_path):
         assert result.returncode == 0, result.stdout + result.stderr
         values = dict(line.split('=', 1)
                       for line in output_file.read_text().splitlines())
-        assert values == {'api_id': reviewed_api, 'button': expected}
+        assert values == {'api_id': reviewed_api, 'button': expected, 'phase': phase}
 
 
 def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):
@@ -1193,6 +1554,7 @@ def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):
         (template_dir / 'template.yaml').write_text(
             'Metadata:\n'
             '  ForgeImportDeployment:\n'
+            '    Phase: service\n'
             f"    ApiId: '{reviewed_api}'\n"
             'Parameters:\n'
             '  ImportButtonEnabled:\n'
@@ -1205,7 +1567,7 @@ def test_service_stack_deploy_applies_the_reviewed_readiness(tmp_path):
         if parsed.returncode != 0:
             return parsed
         values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-        assert values == {'api_id': reviewed_api, 'button': default}
+        assert values == {'api_id': reviewed_api, 'button': default, 'phase': 'service'}
         return run_deploy_step(name, cwd=tmp_path, harness=STUB_AWS, env={
             **DEPLOY_ENV, 'REVIEWED_BUTTON': values['button'], 'IMPORT_BUTTON_ENABLED': override})
 

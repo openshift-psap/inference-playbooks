@@ -118,8 +118,9 @@ class Api:
                 return self.read_check(value)
             assert method == 'PATCH'
             value.update(copy.deepcopy(payload))
-            # GitHub completes a check when a PATCH supplies a conclusion.
-            if payload.get('conclusion'):
+            # GitHub retains a completed conclusion even on status=in_progress.
+            assert 'conclusion' not in payload or isinstance(payload['conclusion'], str)
+            if value.get('conclusion'):
                 value['status'] = 'completed'
             return copy.deepcopy(value)
         pytest.fail('unexpected GitHub request: ' + endpoint)
@@ -484,7 +485,7 @@ def test_ineligible_prs_never_publish(api, pr_value, expected):
 
 
 def test_dispatch_preserves_the_clicking_maintainer(api, monkeypatch):
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     result = check.handle_event(payload_for(), delivery='delivery-guid')
     assert result['status'] == 'dispatched'
     assert result['requester'] == 'maintainer'
@@ -494,29 +495,31 @@ def test_dispatch_preserves_the_clicking_maintainer(api, monkeypatch):
     assert api.dispatches[0]['ref'] == 'main'
     assert inputs['pr_number'] == '34'
     assert inputs['report_comment_id'] == '123'
-    assert inputs['check_run_id'] == str(CHECK_ID)
+    assert inputs['check_run_id'] == str(CHECK_ID + 1)
     claims = check.verify_attestation(inputs['import_attestation'], 'dispatch-secret', {
         'repository': REPOSITORY, 'pr_number': 34, 'comment_id': 123,
-        'check_run_id': CHECK_ID, 'attempt_id': inputs['attempt_id'],
+        'check_run_id': CHECK_ID + 1, 'attempt_id': inputs['attempt_id'],
         'dispatcher': f'{SLUG}[bot]'})
     assert claims['requester'] == 'maintainer'
     assert claims['run_id'] == RUN
     assert claims['delivery'] == 'delivery-guid'
     assert re.fullmatch(check.ATTEMPT_ID, inputs['attempt_id'])
-    assert api.by_id[CHECK_ID]['external_id'] == attempted_external_id(
+    assert api.by_id[CHECK_ID + 1]['external_id'] == attempted_external_id(
         attempt=inputs['attempt_id'])
     marks = [index for index, (method, endpoint, _) in enumerate(api.calls)
              if method == 'PATCH' and endpoint.endswith(f'/check-runs/{CHECK_ID}')]
     assert marks and marks[0] < len(api.calls) - 1
-    assert api.by_id[CHECK_ID]['status'] == 'in_progress'
+    assert api.by_id[CHECK_ID + 1]['status'] == 'in_progress'
+    assert api.by_id[CHECK_ID]['conclusion'] == 'neutral'
+    assert api.by_id[CHECK_ID]['actions'] == []
 
 
 def test_dispatch_failure_restores_a_retryable_check(api):
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     api.dispatch_error = subprocess.CalledProcessError(1, ['gh', 'api'])
     result = check.handle_event(payload_for())
     assert result['status'] == 'dispatch_failed' and result['http_status'] == 502
-    body = api.by_id[CHECK_ID]
+    body = api.by_id[CHECK_ID + 1]
     assert body['conclusion'] == 'action_required'
     assert body['actions'][0]['identifier'] == check.ACTION_IDENTIFIER
     assert body['external_id'] == pinned_external_id()
@@ -524,13 +527,15 @@ def test_dispatch_failure_restores_a_retryable_check(api):
 
 
 def test_a_retry_click_dispatches_after_a_failed_dispatch(api):
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     api.dispatch_error = subprocess.CalledProcessError(1, ['gh', 'api'])
     assert check.handle_event(payload_for(), delivery='delivery-failed')['status'] == 'dispatch_failed'
     # The restore PATCH completes the check; GitHub would allow the next click.
     assert api.by_id[CHECK_ID]['status'] == 'completed'
     api.dispatch_error = None
-    result = check.handle_event(payload_for(), delivery='delivery-retry')
+    payload = payload_for()
+    payload['check_run']['id'] = CHECK_ID + 1
+    result = check.handle_event(payload, delivery='delivery-retry')
     assert result['status'] == 'dispatched'
     assert len(api.dispatches) == 1
 
@@ -627,7 +632,7 @@ def test_duplicate_report_for_the_same_run_is_not_a_new_selection(api):
     duplicate = report_comment(comment_id=124)
     duplicate['created_at'] = '2026-10-17T00:00:00Z'
     api.comments = [report_comment(comment_id=123), duplicate]
-    api.by_id[CHECK_ID] = existing_check(pinned_external_id())
+    api.by_id[CHECK_ID] = existing_check(pinned_external_id(), conclusion='action_required')
     result = check.handle_event(payload_for())
     assert result['status'] == 'dispatched'
     assert result['comment_id'] == 124
@@ -1028,7 +1033,6 @@ def test_check_publisher_workflow_uses_default_branch_tooling_only():
     assert set(events) == {'pull_request_target', 'issue_comment', 'workflow_dispatch'}
     assert set(events['pull_request_target']['types']) == {
         'opened', 'reopened', 'synchronize', 'ready_for_review', 'edited'}
-    assert document['concurrency']['cancel-in-progress'] is True
     job = document['jobs']['publish']
     assert 'psap-forge-bot[bot]' in job['if']
     assert job['environment'] == 'forge-evidence'
@@ -1047,3 +1051,85 @@ def test_check_publisher_workflow_uses_default_branch_tooling_only():
     assert '--enable-action' in run['run']
     assert '"$IMPORT_BUTTON_ENABLED" == "true"' in run['run']
     assert "github.event.action != 'edited'" in job['if']
+
+
+def publisher_expression(expression, context):
+    """Evaluate this workflow's boolean/path/format subset against event fixtures.
+
+    Read expressions from YAML, not a copy of the eligibility predicate. This
+    is not an Actions scheduler or a general-purpose expression interpreter.
+    """
+    import re
+
+    def lookup(match):
+        value = context
+        for key in match.group().split('.'):
+            value = value.get(key) if isinstance(value, dict) else None
+        return repr(value)
+
+    expression = expression.removeprefix('${{').removesuffix('}}').strip()
+    expression = re.sub(r'\bnull\b', 'None', expression)
+    expression = re.sub(r'\b(?:github|inputs)(?:\.\w+)+', lookup, expression)
+    expression = expression.replace('&&', ' and ').replace('||', ' or ')
+    return eval(' '.join(expression.split()), {'__builtins__': {}},
+                {'format': lambda template, *args: template.format(*args)})
+
+
+@pytest.mark.parametrize('event_name,event,inputs,eligible', [
+    ('pull_request_target', {'action': action, 'pull_request': {'number': 276}}, {}, True)
+    for action in ('opened', 'reopened', 'synchronize', 'ready_for_review')
+] + [
+    ('pull_request_target', {'action': 'edited', 'pull_request': {'number': 276},
+                             'changes': {'base': {'ref': {'from': 'release'}}}}, {}, True),
+    ('pull_request_target', {'action': 'edited', 'pull_request': {'number': 276},
+                             'changes': {'body': {'from': 'old description'}}}, {}, False),
+    ('pull_request_target', {'action': 'edited', 'pull_request': {'number': 276},
+                             'changes': {'title': {'from': 'old title'}}}, {}, False),
+    ('workflow_dispatch', {}, {'pr_number': 276}, True),
+] + [
+    ('issue_comment', {'action': action,
+                       'issue': {'number': 276, 'pull_request': {'url': 'https://api.github.com/pr/276'}},
+                       'comment': {'user': {'login': login}}}, {}, eligible)
+    for action in ('created', 'edited', 'deleted')
+    for login, eligible in (
+        ('psap-forge-bot[bot]', True),
+        ('contributor', False),
+        ('github-actions[bot]', False),
+        (f'{SLUG}[bot]', False),
+    )
+] + [
+    ('issue_comment', {'action': 'created', 'issue': {'number': 276},
+                       'comment': {'user': {'login': 'psap-forge-bot[bot]'}}}, {}, False),
+])
+def test_publisher_concurrency_admits_only_refresh_events(event_name, event, inputs, eligible):
+    import re
+    import yaml
+
+    document = yaml.safe_load((ROOT / '.github/workflows/forge-import-check.yml').read_text())
+    job = document['jobs']['publish']
+    context = {'github': {'event_name': event_name, 'event': event, 'run_id': 100},
+               'inputs': inputs}
+    admitted = bool(publisher_expression(job['if'], context))
+    assert admitted is eligible
+    concurrency = document['concurrency']
+    assert concurrency['cancel-in-progress'] is True
+
+    def group():
+        return re.sub(r'\$\{\{.*?\}\}',
+                      lambda match: str(publisher_expression(match.group(), context)),
+                      concurrency['group'], flags=re.DOTALL)
+
+    # Evaluate workflow membership even for skipped jobs (the original bug).
+    # All eligible sources share one PR lock; ignored events use unique groups,
+    # including feedback comments emitted by Actions/the importer.
+    assert group() == ('forge-import-check-276' if eligible else 'forge-import-check-ignored-100')
+    context['github']['run_id'] = 101
+    assert group() == ('forge-import-check-276' if eligible else 'forge-import-check-ignored-101')
+    if admitted:
+        context['github']['event'] = {
+            **event,
+            **({'pull_request': {'number': 277}} if event_name == 'pull_request_target' else {}),
+            **({'issue': {**event['issue'], 'number': 277}} if event_name == 'issue_comment' else {}),
+        }
+        context['inputs'] = {'pr_number': 277}
+        assert group() == 'forge-import-check-277'
