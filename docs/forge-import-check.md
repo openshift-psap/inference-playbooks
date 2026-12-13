@@ -112,8 +112,8 @@ only the verified step outputs, never raw inputs. `report` re-reads the live
 check, requires App and name ownership, and matches its external ID to the
 attested repository, PR, head, run, and workspace even when preparation failed
 and no plan exists. It does not compare the current PR head, so a later
-compatible commit does not prevent reporting a failure to the original check. A
-failed import is therefore reported to the check that was clicked, while a
+compatible commit does not prevent reporting a failure to the execution check. A
+failed import is therefore reported to the separately created execution check, while a
 forged or missing attestation produces zero check writes.
 
 The click is a pin, not a subscription: if a newer successful report arrives
@@ -131,7 +131,8 @@ availability, not recipe validity.
 | `imported` | `action_required` | **Import latest data** | This head already contains normalized results for the selected run. The action stays available so an intentional reimport (for example a metadata update) is possible; preparation still proves a no-op before any commit. |
 | `unavailable` | `neutral` | none | No trusted successful Forge report exists on the PR. |
 | `invalid` | `neutral` | none | The latest successful report is malformed, untrusted, or has an unapproved workspace. There is no older fallback. |
-| `in_progress` | in progress | none | An import was claimed and dispatched. |
+| consumed action | `neutral` | none | The clicked action has been claimed; a separate execution check records progress. |
+| `in_progress` | in progress | none | An execution check was created; dispatch requires durable binding and confirmation. |
 | outcome | `success`, `failure`, or `neutral` | none | Publication, no-op, patch delivery, or failure result. |
 
 The action is opt-in. `forge-import-check.yml` publishes it only when the
@@ -149,14 +150,17 @@ Check identity is
 `forge-import/v1:<repo>:<pr>:<tag>:<head>`, where `<tag>` is
 `<run-id>.<workspace>` for an actionable check, `imported.<run-id>.<workspace>`
 for already-imported evidence, and `none` when nothing is actionable. A claim
-adds `:<attempt-id>` to the clicked check. A successor adds
+preserves the clicked action's identity and creates a separate `in_progress`
+execution check carrying `:<attempt-id>`. Completed checks cannot be reopened
+by PATCHing `status: in_progress`; no request sends `conclusion: null`.
+A successor adds
 `:ready-<previous-attempt-id>` to its own check, so a retried publication can
 find a creation whose response was lost. This suffix identifies the creation,
 not the authority to dispatch. Regular refresh and click validation both pick
 the greatest check ID for the pinned selection, even if a delayed successor
 POST from an earlier settlement created it. The durable ownership and release
-fences still apply. The workflow reports only on the original clicked check,
-which the successor links to.
+fences still apply. The workflow reports only on the bound execution check,
+which the successor links to (or the original action if creation never bound).
 
 Selection uses `forge_report_selection.selected_run`: only
 `psap-forge-bot[bot]` reports count, only an explicit success counts, the latest
@@ -174,7 +178,11 @@ selected comment creates a fresh check without changing the execution pin.
   permission, and the newest App-owned action before starting an import. The
   normal readiness-gated publisher handles PR and Forge report changes.
 - One conditional DynamoDB write consumes the clicked check and reserves the
-  entire PR, across check IDs and head changes. A separate conditional write
+  entire PR, across check IDs and head changes. The row retains `action_check_id`
+  for original-click redelivery and recovery. The worker marks that action
+  completed/neutral with no actions, then creates an execution check exactly once.
+  Only the reserved owner can bind its returned ID into `check_id`, comparing
+  attempt, phase, previous check ID, and admission. A separate conditional write
   authorizes the dispatch POST. No delivery retry repeats that POST for the same
   owner. Only delivery records have TTL. An active execution has no lease that
   can expire and release it.
@@ -206,19 +214,37 @@ selected comment creates a fresh check without changing the execution pin.
 ### Recover an abandoned action
 
 On the PR, post a new comment containing `/recover-forge-import <check-id>`,
-where `<check-id>` is the numeric ID in the original check's details URL, or
-the `(check <id>)` value in its Actions run title. Use the original check that
-started the import, even if the PR head has moved. The App receives the signed
+where `<check-id>` is either the clicked action's numeric ID or the bound
+execution check ID (the `(check <id>)` value in its Actions run title).
+Before execution creation is confirmed, use the clicked action ID.
+Use an ID belonging to that attempt, even if the PR head has moved. The App receives the signed
 `issue_comment` event and checks the authenticated author's current `write`,
 `maintain`, or `admin` permission and the exact check's durable ownership.
 Edited comments are ignored. The command does not cancel a run or dispatch
 an import.
 
-Recovery can close a claim that never reserved its dispatch, including a claim
-PATCH with no confirmation; it can also close a positively terminal run even
+Recovery can close a claim that never reserved its dispatch, including execution
+creation or confirmation with a lost response; it can also close a positively terminal run even
 if the run never reported. An active or approval-waiting run remains owned:
 allow it to finish or cancel it and submit a new recovery comment once Actions
 shows it completed. Late approval cannot renew an expired attestation.
+
+An uncertain execution-check creation is never replayed or adopted from a
+listing. No workflow dispatch occurs until the returned ID is durably bound
+and its live identity is confirmed. Recovery racing creation/binding revokes
+that authority. A timeout, crash, or losing CAS can leave an orphan
+`in_progress` check; recovery leaves it intact and publishes a fresh action.
+Legacy `claiming` rows without `action_check_id` remain recoverable using their
+existing `check_id`, including rows whose old PATCH already wrote the attempt.
+
+For orphan cleanup, first recover the durable owner using the action ID and
+verify it is released. Identify the orphan by App, repository/PR, head,
+selection, and attempt, and verify that ID was never admitted or dispatched.
+With separate operator approval, complete only that orphan as neutral with
+no actions; never replay creation, dispatch, or an old attestation. If its
+creation arrived after the recovery successor, refresh the current action
+after cleanup, then require a fresh click. Never rewrite an unrelated or
+terminal outcome check or directly reset the ownership row.
 
 If the dispatch response was lost and no matching run is visible in a complete
 listing, wait out the 15-minute authorization and submit a fresh recovery
@@ -245,6 +271,9 @@ worker or posting a recovery comment cannot recover a check stranded by the
 CLI. If a CLI-dispatched run is active or may still be awaiting approval, do
 not reset the check. Confirm the run's state first; once no such run is active,
 the manual workflow is available without modifying the legacy check.
+The CLI also creates a separate execution check instead of reopening the
+action, but this does not add durable concurrency or recovery to that path
+(tracked separately in #245).
 
 ## Attestation contract
 
@@ -306,8 +335,8 @@ protected `forge-evidence` environment, which also needs the deployed
 - Fork PRs publish no check because the check API can only create runs for
   commits in the repository that owns the check suite. Fork imports remain
   available through the existing manual dispatch and patch delivery.
-- GitHub does not document a way to remove an action button from an already
-  completed check run. Older checks may keep a visible button; clicking one is
+- The consumed action is marked completed/neutral with `actions: []`.
+  Older unconsumed publications may keep a visible button; clicking one is
   refused when a newer actionable check exists for the pinned selection. Use the
   current check.
 - The check never launches benchmarks, imports a run older than the latest
