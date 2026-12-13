@@ -47,7 +47,7 @@ deployment:
   status:
     state: verified
     date: "2026-12-09"
-    method: Successful Forge execution e784cb5a89f34fca96ff677840719513 on RHOAI 3.6 with full IP-8k/1k and aiperf-agentx-128k sweeps; evidence imported in PR 210.
+    method: Successful Forge execution d343a2ac9d8a4206980cbe8d20937ca9 on RHOAI 3.6 with full IP-8k/1k and aiperf-agentx-128k sweeps; evidence imported in PR 236.
     note: The controller-selected engine version remains unresolved. Benchmark validation does not establish production readiness or functional coverage of tool calling and reasoning.
 benchmark_runs:
 - results/forge-d343a2ac9d8a4206980cbe8d20937ca9-guidellm/run.yaml

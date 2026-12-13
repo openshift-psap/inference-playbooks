@@ -30,8 +30,8 @@ defaults; maximum usable context still needs verification.
 4. Compare GuideLLM 8k/1k and AIPerf AgentX 128K on the same hardware and traffic,
    holding reasoning and output budgets fixed. Record p95 TTFT and inter-token
    latency, output tokens/s per node, draft acceptance and host-memory peaks.
-   Committed [GuideLLM results](../results/forge-e784cb5a89f34fca96ff677840719513-guidellm/run.yaml)
-   and [AIPerf results](../results/forge-e784cb5a89f34fca96ff677840719513-aiperf/run.yaml)
-   record the successful Forge execution from [PR #210](https://github.com/openshift-psap/inference-playbooks/pull/210#issuecomment-7545161997).
+   Committed [GuideLLM results](../results/forge-d343a2ac9d8a4206980cbe8d20937ca9-guidellm/run.yaml)
+   and [AIPerf results](../results/forge-d343a2ac9d8a4206980cbe8d20937ca9-aiperf/run.yaml)
+   record the successful Forge execution from [PR #236](https://github.com/openshift-psap/inference-playbooks/pull/236#issuecomment-7668979092).
    Both workloads have full-sweep coverage. These measurements do not establish
    unmeasured resource peaks, DSpark acceptance, tool-calling correctness, or production readiness.
