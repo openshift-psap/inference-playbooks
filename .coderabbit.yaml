@@ -1,6 +1,23 @@
 reviews:
   auto_review:
     enabled: true
+  pre_merge_checks:
+    custom_checks:
+      - name: PR scope and suggested splits
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Compare the full diff with the author-written PR description, excluding
+          any generated summary. Recommend a split when the changes can be reviewed
+          and tested independently and splitting would improve review or rollback,
+          even if the author disclosed all changes.
+          For each proposed PR, identify the changed paths and specific changes it
+          should contain. Explain the benefit and give the landing order, noting
+          when either order works. Keep tests, docs, and generated outputs with
+          the change they support.
+          If the diff is cohesive but the description omits an impact, identify
+          that impact and ask the author to update the description. Otherwise,
+          if no split or description update is warranted, pass.
   finishing_touches:
     autofix:
       enabled: false

@@ -27,6 +27,8 @@
         "properties": {
           "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-ea[1-9][0-9]*)?$"},
           "vllm_version": {"type": ["string", "null"], "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+          "alias": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
+          "source": {"type": "string", "pattern": "^https://"},
           "images": {
             "description": "Optional known default image references; no digest is required. Informational provenance, not a prerequisite for release-based resolution.",
             "type": "array",

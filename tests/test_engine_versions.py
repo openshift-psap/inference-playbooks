@@ -32,12 +32,16 @@ class EngineVersionTests(unittest.TestCase):
         self.assertEqual(result["source"], "release-index")
         self.assertEqual(result["evidence"], self.index["source"])
 
-    def test_controller_runtime_is_unresolved_without_requiring_an_image(self):
+    def test_controller_runtime_uses_the_release_index_without_an_image(self):
         controller = {"image_selection": "controller"}
+        self.platform["version"] = "3.6"
         result = resolve_engine(controller, {}, self.platform, self.index)
-        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(result["state"], "resolved")
         self.assertIsNone(result["image"])
-        self.assertIsNone(result["version"])
+        self.assertEqual(result["version"], "0.31.0")
+        self.assertEqual(result["source"], "release-index")
+        self.platform["version"] = "3.6.1"
+        self.assertEqual(resolve_engine(controller, {}, self.platform, self.index)["state"], "unknown")
         self.assertFalse(engine_errors(controller, {}, self.platform, self.index, True))
         self.assertTrue(engine_errors(controller, {}, {"stack": "vllm"}, self.index, True))
 
@@ -162,7 +166,6 @@ class EngineVersionTests(unittest.TestCase):
     def test_release_index_includes_patch_and_ea_versions(self):
         index = load_engine_index(REPO)
         self.assertEqual(set(index["source"]), {"title", "export", "sha256"})
-        self.assertTrue(all(set(entry) == {"version", "vllm_version"} for entry in index["releases"]))
         expected = {
             "3.3.0": "0.13.0", "3.3.1": "0.13.0", "3.3.2": None,
             "3.3.3": "0.13.0", "3.3.5": "0.13.0", "3.3.6": "0.13.0",
@@ -172,6 +175,7 @@ class EngineVersionTests(unittest.TestCase):
             "3.5.0-ea1": "0.19.1", "3.5.0-ea2": "0.21.0",
             "3.5.0": "0.24.0", "3.5.1": "0.24.0",
             "3.6.0-ea1": "0.26.0", "3.6.0-ea2": "0.28.0",
+            "3.6.0": "0.31.0",
         }
         self.assertEqual({entry["version"]: entry["vllm_version"] for entry in index["releases"]}, expected)
         self.assertEqual(index["variants"], ["cuda", "rocm", "cpu"])

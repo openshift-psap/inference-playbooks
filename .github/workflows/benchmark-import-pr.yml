@@ -1,4 +1,5 @@
 name: Import Forge evidence into open PR
+run-name: "Forge import PR #${{ inputs.pr_number }} (check ${{ inputs.check_run_id }}) attempt ${{ inputs.attempt_id }}"
 
 on:
   workflow_dispatch:
@@ -11,6 +12,21 @@ on:
         description: Successful Forge report comment ID from that PR
         required: true
         type: number
+      check_run_id:
+        description: Originating Forge evidence check run, when dispatched by the App button
+        required: false
+        default: 0
+        type: number
+      attempt_id:
+        description: Opaque per-attempt owner for the App-dispatched import
+        required: false
+        default: ''
+        type: string
+      import_attestation:
+        description: Short-lived App-signed requester attestation from the check action
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -43,12 +59,56 @@ jobs:
           echo "54e4031ddc4e7fc59e408da29e7c646e8e57b8088c51b84b3df0864f47b5148f  $RUNNER_TEMP/kustomize.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/kustomize.tar.gz" -C "$RUNNER_TEMP" kustomize
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Resolve the maintainer who requested the import
+        id: requester
+        if: ${{ inputs.import_attestation != '' || inputs.check_run_id != 0 || inputs.attempt_id != '' }}
+        env:
+          FORGE_IMPORT_DISPATCH_SECRET: ${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}
+          ATTESTATION: ${{ inputs.import_attestation }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          COMMENT_ID: ${{ inputs.report_comment_id }}
+          CHECK_RUN_ID: ${{ inputs.check_run_id }}
+          ATTEMPT_ID: ${{ inputs.attempt_id }}
+          DISPATCHER: ${{ github.triggering_actor }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ADMISSION_URL: ${{ vars.FORGE_IMPORT_ADMISSION_URL }}
+        run: |
+          if [[ "$RUN_ATTEMPT" != "1" || "$CHECK_RUN_ID" == "0" || -z "$ATTESTATION" || -z "$ATTEMPT_ID" ]]; then
+            echo "An App import requires its first workflow run and signed dispatch. Use a fresh check action for a retry." >&2
+            exit 1
+          fi
+          actor=$(python3 trusted/tools/forge_import_check.py verify-dispatch \
+            --attestation "$ATTESTATION" --repository "$REPOSITORY" \
+            --pr-number "$PR_NUMBER" --comment-id "$COMMENT_ID" \
+            --check-run-id "$CHECK_RUN_ID" --attempt-id "$ATTEMPT_ID" \
+            --dispatcher "$DISPATCHER" \
+            --admission-url "$ADMISSION_URL" --workflow-run-id "$RUN_ID" \
+            --github-output "$GITHUB_OUTPUT")
+          echo "Authenticated import selection for $actor." >&2
+      - name: Re-check the requesting maintainer's live permission
+        id: authorize
+        if: ${{ inputs.import_attestation != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          ACTOR: ${{ steps.requester.outputs.actor }}
+        run: |
+          permission=$(gh api "repos/$REPOSITORY/collaborators/$ACTOR/permission" --jq .permission)
+          case "$permission" in
+            admin|maintain|write) ;;
+            *) echo "::error::$ACTOR no longer has repository write permission" >&2; exit 1 ;;
+          esac
       - name: Prepare and validate selected evidence
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          ACTOR: ${{ github.triggering_actor }}
+          ACTOR: ${{ steps.requester.outputs.actor || github.triggering_actor }}
+          EXPECTED_HEAD_SHA: ${{ steps.requester.outputs.head_sha }}
+          EXPECTED_RUN_ID: ${{ steps.requester.outputs.run_id }}
+          EXPECTED_WORKSPACE: ${{ steps.requester.outputs.workspace }}
           PR_NUMBER: ${{ inputs.pr_number }}
           COMMENT_ID: ${{ inputs.report_comment_id }}
           MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
@@ -59,11 +119,17 @@ jobs:
         run: |
           args=()
           if [[ "$INSECURE_TLS" == "true" ]]; then args+=(--insecure); fi
+          if [[ -n "$EXPECTED_HEAD_SHA$EXPECTED_RUN_ID$EXPECTED_WORKSPACE" ]]; then
+            args+=(--expected-head-sha "$EXPECTED_HEAD_SHA" --expected-run-id "$EXPECTED_RUN_ID"
+                   --expected-workspace "$EXPECTED_WORKSPACE")
+          fi
           python3 trusted/tools/open_pr_evidence.py prepare \
             --repository "$REPOSITORY" --pr-number "$PR_NUMBER" \
             --comment-id "$COMMENT_ID" --actor "$ACTOR" \
             --output "$RUNNER_TEMP/forge-open-pr" "${args[@]}"
       - name: Retain evidence patch and prepared-head metadata
+        id: artifacts
+        if: ${{ steps.prepare.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: forge-evidence-pr-${{ inputs.pr_number }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -85,10 +151,11 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       - name: Publish to the original PR with an atomic head guard
+        id: publish
         if: ${{ steps.prepare.outputs.publishable == 'true' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ACTOR: ${{ github.triggering_actor }}
+          ACTOR: ${{ steps.requester.outputs.actor || github.triggering_actor }}
         run: |
           python3 trusted/tools/open_pr_evidence.py publish \
             --plan "$RUNNER_TEMP/forge-open-pr/plan.json" --actor "$ACTOR"
@@ -105,6 +172,7 @@ jobs:
           print(f"same_repo={str(plan['head_repository'] == plan['repository']).lower()}")
           PY
       - name: Verify every PR commit has a GitHub-verified signature
+        id: signatures
         if: ${{ steps.prepare.outcome == 'success' && steps.delivery.outputs.same_repo == 'true' && (steps.delivery.outputs.mode == 'publish' || steps.delivery.outputs.mode == 'unchanged') }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,6 +182,47 @@ jobs:
           python3 trusted/tools/verify_pr_signatures.py
           --repository "$REPOSITORY"
           --pr-number "$PR_NUMBER"
+      - name: Mint check-reporting App token
+        if: ${{ always() && steps.requester.outcome == 'success' }}
+        id: check-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.FORGE_INGEST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FORGE_INGEST_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-checks: write
+      - name: Report the outcome on the authenticated check
+        if: ${{ always() && steps.requester.outcome == 'success' && steps.check-token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.check-token.outputs.token }}
+          REPOSITORY: ${{ steps.requester.outputs.repository }}
+          PR_NUMBER: ${{ steps.requester.outputs.pr_number }}
+          CHECK_RUN_ID: ${{ steps.requester.outputs.check_run_id }}
+          EXPECTED_HEAD_SHA: ${{ steps.requester.outputs.head_sha }}
+          EXPECTED_RUN_ID: ${{ steps.requester.outputs.run_id }}
+          EXPECTED_WORKSPACE: ${{ steps.requester.outputs.workspace }}
+          EXPECTED_ATTEMPT_ID: ${{ steps.requester.outputs.attempt_id }}
+          FORGE_INGEST_APP_SLUG: ${{ vars.FORGE_INGEST_APP_SLUG }}
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.artifacts.outcome }}
+          SIGNATURE_OUTCOME: ${{ steps.signatures.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 trusted/tools/forge_import_check.py report \
+            --repository "$REPOSITORY" --pr-number "$PR_NUMBER" --check-run-id "$CHECK_RUN_ID" \
+            --expected-head-sha "$EXPECTED_HEAD_SHA" \
+            --expected-run-id "$EXPECTED_RUN_ID" \
+            --expected-workspace "$EXPECTED_WORKSPACE" \
+            --expected-attempt-id "$EXPECTED_ATTEMPT_ID" \
+            --plan "$RUNNER_TEMP/forge-open-pr/plan.json" \
+            --summary "$RUNNER_TEMP/forge-open-pr/summary.md" \
+            --run-url "$RUN_URL" \
+            --prepare-outcome "$PREPARE_OUTCOME" \
+            --publish-outcome "$PUBLISH_OUTCOME" \
+            --upload-outcome "$UPLOAD_OUTCOME" \
+            --signature-outcome "$SIGNATURE_OUTCOME"
       - name: Report import outcome
         if: ${{ always() }}
         run: |

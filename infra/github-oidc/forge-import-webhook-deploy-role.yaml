@@ -1,0 +1,593 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  GitHub OIDC identity for the Forge import webhook deployment workflow. This
+  is an account identity bootstrap prerequisite, not an application deployment
+  template: the application stacks are deployed only by
+  .github/workflows/deploy-forge-import-webhook.yml.
+
+Parameters:
+  GitHubOidcProviderArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-zA-Z-]*:iam::[0-9]{12}:oidc-provider/.+$'
+    Description: >-
+      Existing IAM OIDC provider for token.actions.githubusercontent.com. This
+      template does not create or modify the provider.
+  GitHubOidcSubjectPrefix:
+    Type: String
+    Default: repo:openshift-psap@55542927/inference-playbooks@1331212773
+    AllowedPattern: '^repo:[A-Za-z0-9-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+$'
+    Description: >-
+      Immutable OIDC subject prefix for the trusted repository: the owner and
+      repository names pinned to their numeric GitHub IDs. The pattern
+      accepts only the repo:<owner>@<owner-id>/<repo>@<repo-id> shape and
+      rejects wildcards and name-only subjects, so renaming or transferring
+      the repository cannot re-point the trust. Read the subject prefix from
+      GitHub's OIDC configuration API, as the runbook describes.
+  EnvironmentName:
+    Type: String
+    Default: forge-import-webhook-production
+    AllowedPattern: '^[A-Za-z0-9_.-]{1,255}$'
+    Description: >-
+      Protected GitHub environment whose OIDC subject is trusted. The subject
+      has no ref claim, so the environment must restrict deployment branches to
+      main.
+  IdentityRolePrefix:
+    Type: String
+    Default: forge-import-identity
+    AllowedPattern: '^[A-Za-z][A-Za-z0-9-]{2,40}$'
+    Description: >-
+      Prefix for the two identity roles. Keep it distinct from ServiceStackName
+      so the CloudFormation execution role cannot manage its own trust.
+  ArtifactStackName:
+    Type: String
+    Default: forge-import-webhook-artifacts
+    AllowedPattern: '^[A-Za-z][A-Za-z0-9-]{0,127}$'
+  ServiceStackName:
+    Type: String
+    Default: forge-import-webhook
+    AllowedPattern: '^[A-Za-z][A-Za-z0-9-]{0,127}$'
+  ArtifactPrefix:
+    Type: String
+    Default: forge-import-webhook/
+    AllowedPattern: '^[A-Za-z0-9._/-]+/$'
+    Description: S3 key prefix used by the packaging workflow.
+  ForgeApiId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-z0-9]{10})?$'
+    Description: >-
+      Leave empty for initial API creation. Bind to the bootstrap stack's exact
+      ApiId through the separately approved identity update before deploying the service.
+
+Conditions:
+  HasForgeApiId: !Not [!Equals [!Ref ForgeApiId, '']]
+
+Resources:
+  LambdaPermissionsBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${IdentityRolePrefix}-lambda-boundary'
+      Description: >-
+        Maximum runtime permissions for the Forge import webhook Lambda roles.
+        The service stack attaches this policy as their permissions boundary.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RuntimeLogs
+            Effect: Allow
+            Action:
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ServiceStackName}-*:*'
+          - Sid: RuntimeSecrets
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${ServiceStackName}-*'
+          - Sid: RuntimeIdempotencyTable
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:UpdateItem
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ServiceStackName}-idempotency'
+          - Sid: RuntimeImportQueue
+            Effect: Allow
+            Action:
+              - sqs:SendMessage
+              - sqs:ReceiveMessage
+              - sqs:DeleteMessage
+              - sqs:GetQueueAttributes
+              - sqs:ChangeMessageVisibility
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ServiceStackName}-imports'
+
+  CloudFormationExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${IdentityRolePrefix}-cfn-execution'
+      Description: >-
+        CloudFormation service role for the Forge import webhook stacks. The
+        GitHub OIDC role may pass only this role to CloudFormation.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+      Tags:
+        - Key: managed-by
+          Value: github-oidc-bootstrap
+        - Key: service
+          Value: forge-import-webhook
+        - Key: issue
+          Value: openshift-psap/inference-playbooks/issues/231
+      Policies:
+        - PolicyName: service-stack-resources
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ArtifactBucketLifecycle
+                Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:GetBucketLocation
+                  - s3:GetBucketAcl
+                  - s3:ListBucket
+                  - s3:GetBucketPolicy
+                  - s3:PutBucketPolicy
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:GetEncryptionConfiguration
+                  - s3:PutEncryptionConfiguration
+                  - s3:GetBucketVersioning
+                  - s3:PutBucketVersioning
+                  - s3:GetLifecycleConfiguration
+                  - s3:PutLifecycleConfiguration
+                  - s3:GetBucketTagging
+                  - s3:PutBucketTagging
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}'
+              - Sid: ReadArtifactObjects
+                Effect: Allow
+                # CloudFormation reads the packaged Lambda zip from the task
+                # token's object URL, which is an s3:GetObject on the artifact.
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}/${ArtifactPrefix}*'
+              - Sid: LambdaFunctions
+                Effect: Allow
+                Action:
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunction
+                  - lambda:GetFunction
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetPolicy
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:AddPermission
+                  - lambda:RemovePermission
+                  - lambda:PutFunctionConcurrency
+                  - lambda:DeleteFunctionConcurrency
+                  - lambda:TagResource
+                  - lambda:UntagResource
+                  - lambda:ListTags
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-receiver'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker'
+              - Sid: CreateWorkerEventSourceMapping
+                Effect: Allow
+                Action: lambda:CreateEventSourceMapping
+                # CreateEventSourceMapping has no resource type in the IAM
+                # reference, so the resource is account-scoped. The condition
+                # limits creation to the worker function in this stack.
+                Resource: '*'
+                Condition:
+                  ArnLike:
+                    lambda:FunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker'
+              - Sid: WorkerEventSourceMappings
+                Effect: Allow
+                Action:
+                  - lambda:GetEventSourceMapping
+                  - lambda:UpdateEventSourceMapping
+                  - lambda:DeleteEventSourceMapping
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*'
+                Condition:
+                  ArnLike:
+                    lambda:FunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ServiceStackName}-worker'
+              - Sid: ReadMissingEventSourceMapping
+                Effect: Allow
+                Action: lambda:GetEventSourceMapping
+                # Rollback reads an already absent UUID against resource '*';
+                # no existing mapping remains to supply lambda:FunctionArn.
+                # This exception also permits reads of other mappings in-region.
+                # Mapping creation, update, and deletion retain their scoping.
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
+              - Sid: SqsQueues
+                Effect: Allow
+                Action:
+                  - sqs:CreateQueue
+                  - sqs:DeleteQueue
+                  - sqs:GetQueueAttributes
+                  - sqs:SetQueueAttributes
+                  - sqs:GetQueueUrl
+                  - sqs:ListQueueTags
+                  - sqs:TagQueue
+                  - sqs:UntagQueue
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ServiceStackName}-imports'
+                  - !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ServiceStackName}-dlq'
+              - Sid: IdempotencyTable
+                Effect: Allow
+                Action:
+                  - dynamodb:CreateTable
+                  - dynamodb:DeleteTable
+                  - dynamodb:DescribeTable
+                  - dynamodb:UpdateTable
+                  - dynamodb:DescribeTimeToLive
+                  - dynamodb:UpdateTimeToLive
+                  - dynamodb:TagResource
+                  - dynamodb:UntagResource
+                  - dynamodb:ListTagsOfResource
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ServiceStackName}-idempotency'
+              - Sid: GeneratedSecrets
+                Effect: Allow
+                Action:
+                  - secretsmanager:CreateSecret
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:PutSecretValue
+                  - secretsmanager:UpdateSecret
+                  - secretsmanager:DeleteSecret
+                  - secretsmanager:RestoreSecret
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${ServiceStackName}-webhook-*'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${ServiceStackName}-dispatch-*'
+              - Sid: RandomPasswordGeneration
+                Effect: Allow
+                Action: secretsmanager:GetRandomPassword
+                Resource: '*'
+              - Sid: FunctionLogGroups
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:DeleteLogGroup
+                  - logs:PutRetentionPolicy
+                  - logs:DeleteRetentionPolicy
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ServiceStackName}-receiver'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ServiceStackName}-worker'
+              - Sid: DescribeLogGroupsForStackLifecycle
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+              - Sid: Alarms
+                Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricAlarm
+                  - cloudwatch:DeleteAlarms
+                  - cloudwatch:DescribeAlarms
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-receiver-errors'
+                  - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-worker-errors'
+                  - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-receiver-webhook-failed'
+                  - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-worker-record-retry'
+                  - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-queue-age'
+                  - !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ServiceStackName}-dlq-not-empty'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapCreate
+                  Effect: Allow
+                  Action: apigateway:POST
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                      apigateway:Request/ApiName: !Sub '${ServiceStackName}-webhook'
+                      aws:RequestTag/forge-import-managed: 'true'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapTagOnCreate
+                  Effect: Allow
+                  Action: apigateway:POST
+                  # Tagged CreateApi also authorizes this encoded /v2/apis/*
+                  # target before an ID exists. The name and request tag are
+                  # enforced on CreateApi; the tag target's context is not documented.
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapRootRead
+                  Effect: Allow
+                  Action: apigateway:GET
+                  # CloudFormation may read back its new API before the ID is
+                  # bound. The ID is unknown in this phase, so the resource
+                  # keeps its pre-binding wildcard, but the managed tag
+                  # condition (supported by the V2 GetApi authorization)
+                  # limits reads to APIs with forge-import-managed=true.
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                      'aws:ResourceTag/forge-import-managed': 'true'
+              - !If
+                - HasForgeApiId
+                - !Ref 'AWS::NoValue'
+                - Sid: ApiGatewayBootstrapTagRead
+                  Effect: Allow
+                  Action: apigateway:GET
+                  # Temporary read-only bootstrap exception: the encoded API
+                  # tag read keeps its wildcard and the region condition
+                  # only, pending provider proof for a narrower tag-endpoint
+                  # condition. It grants no mutation and expires when the
+                  # exact API ID is bound.
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayApiLifecycle
+                  Effect: Allow
+                  Action:
+                    - apigateway:GET
+                    - apigateway:PATCH
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayNestedLifecycle
+                  Effect: Allow
+                  Action:
+                    - apigateway:GET
+                    - apigateway:POST
+                    - apigateway:PUT
+                    - apigateway:PATCH
+                    - apigateway:DELETE
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/routes'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/routes/*'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/integrations'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/integrations/*'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages/$default'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages/$default/*'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/deployments'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/deployments/*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayTagEndpoints
+                  Effect: Allow
+                  # Keep the documented V2 tag endpoint verbs. These alone
+                  # did not satisfy the provider's stage-create authorization.
+                  Action:
+                    - apigateway:GET
+                    - apigateway:POST
+                    - apigateway:PUT
+                    - apigateway:PATCH
+                    - apigateway:DELETE
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}%2Fstages'
+                    - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/arn%3A${AWS::Partition}%3Aapigateway%3A${AWS::Region}%3A%3A%2Fv2%2Fapis%2F${ForgeApiId}%2Fstages%2F%24default'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
+              - !If
+                - HasForgeApiId
+                - Sid: ApiGatewayStageCreateTag
+                  Effect: Allow
+                  # Provider create schema and runtime require this literal,
+                  # despite Access Analyzer INVALID_ACTION. Stage proof pending.
+                  Action: apigateway:TagResource
+                  Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ForgeApiId}/stages'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref 'AWS::Region'
+                - !Ref 'AWS::NoValue'
+        - PolicyName: service-stack-roles
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CreateGeneratedFunctionRoles
+                Effect: Allow
+                Action: iam:CreateRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref LambdaPermissionsBoundary
+                    aws:RequestTag/forge-import-managed: 'true'
+              - Sid: ReadGeneratedFunctionRoles
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListInstanceProfilesForRole
+                  - iam:ListRoleTags
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
+              - Sid: ManageGeneratedFunctionRolePolicies
+                Effect: Allow
+                Action:
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref LambdaPermissionsBoundary
+                    aws:ResourceTag/forge-import-managed: 'true'
+              - Sid: TagGeneratedFunctionRoles
+                Effect: Allow
+                Action: iam:TagRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/forge-import-managed: 'true'
+              - Sid: UntagGeneratedFunctionRoles
+                Effect: Allow
+                Action: iam:UntagRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
+              - Sid: DeleteGeneratedFunctionRoles
+                Effect: Allow
+                Action: iam:DeleteRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref LambdaPermissionsBoundary
+                    aws:ResourceTag/forge-import-managed: 'true'
+              - Sid: PassGeneratedFunctionRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-receiver-role'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ServiceStackName}-worker-role'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${IdentityRolePrefix}-github-deploy'
+      Description: >-
+        GitHub Actions OIDC role. It can upload a package, manage the two named
+        CloudFormation stacks, and pass only the execution role. It cannot
+        create or modify IAM roles or its own trust.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Immutable owner/repository IDs pin the subject; the exact
+                # match trusts no wildcard and carries no ref claim.
+                token.actions.githubusercontent.com:sub: !Sub '${GitHubOidcSubjectPrefix}:environment:${EnvironmentName}'
+      Tags:
+        - Key: managed-by
+          Value: github-oidc-bootstrap
+        - Key: service
+          Value: forge-import-webhook
+        - Key: issue
+          Value: openshift-psap/inference-playbooks/issues/231
+      Policies:
+        - PolicyName: upload-package
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: PutArtifactObjects
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}/${ArtifactPrefix}*'
+              - Sid: GetArtifactBucketLocation
+                Effect: Allow
+                Action: s3:GetBucketLocation
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}'
+              - Sid: ListArtifactBucketPrefix
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::forge-import-webhook-artifacts-${AWS::AccountId}-${AWS::Region}'
+                Condition:
+                  StringLike:
+                    s3:prefix: !Sub '${ArtifactPrefix}*'
+        - PolicyName: manage-stacks
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ManageNamedStacks
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateStack
+                  - cloudformation:UpdateStack
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:ListStackResources
+                  - cloudformation:GetTemplate
+                  - cloudformation:ListChangeSets
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DeleteChangeSet
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ArtifactStackName}/*'
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${ServiceStackName}/*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
+              - Sid: ReadTemplateSummary
+                Effect: Allow
+                Action: cloudformation:GetTemplateSummary
+                # GetTemplateSummary has no resource type in the IAM reference,
+                # so the action is account-scoped. It is a read used by
+                # aws cloudformation deploy before change-set creation.
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
+              - Sid: PassExecutionRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt CloudFormationExecutionRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: cloudformation.amazonaws.com
+              - Sid: ReadExecutionRoleBinding
+                Effect: Allow
+                Action: iam:GetRolePolicy
+                Resource: !GetAtt CloudFormationExecutionRole.Arn
+
+Outputs:
+  GitHubDeployRoleArn:
+    Description: Set as FORGE_WEBHOOK_DEPLOY_ROLE_ARN in the protected environment.
+    Value: !GetAtt GitHubDeployRole.Arn
+  CloudFormationExecutionRoleArn:
+    Description: Set as FORGE_WEBHOOK_CFN_ROLE_ARN in the protected environment.
+    Value: !GetAtt CloudFormationExecutionRole.Arn
+  LambdaPermissionsBoundaryArn:
+    Description: Set as FORGE_WEBHOOK_LAMBDA_BOUNDARY_ARN in the protected environment.
+    Value: !Ref LambdaPermissionsBoundary
+  GitHubOidcProviderArn:
+    Description: Existing provider used by the deployment role trust.
+    Value: !Ref GitHubOidcProviderArn
+  TrustSubject:
+    Description: >-
+      OIDC subject trusted by the role: the immutable repository subject
+      prefix plus the protected environment. Because it contains the
+      environment, the environment must restrict deployments to main.
+    Value: !Sub '${GitHubOidcSubjectPrefix}:environment:${EnvironmentName}'

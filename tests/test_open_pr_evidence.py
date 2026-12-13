@@ -63,6 +63,78 @@ def prepare(fixture, output='prepared', comment_id=123):
     return workflow.prepare(repository, 34, comment_id, destination, 'maintainer'), destination
 
 
+def test_prepare_enforces_the_authenticated_selection_tuple(open_intake):
+    state, repository, source, _, revision, *_ = open_intake
+    destination = source / 'prepared'
+    plan = workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                            expected_head_sha=revision, expected_run_id='d' * 32,
+                            expected_workspace='forge-sandbox')
+    assert (plan['head_sha'], plan['run_id'], plan['workspace']) == (
+        revision, 'd' * 32, 'forge-sandbox')
+    assert (destination / 'plan.json').is_file()
+
+
+def test_prepare_requires_all_three_pins_together(open_intake):
+    state, repository, source, _, revision, *_ = open_intake
+    destination = source / 'prepared'
+    with pytest.raises(ValueError, match='must be supplied together'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                         expected_head_sha=revision)
+    assert not destination.exists()
+
+
+def test_prepare_rejects_explicitly_empty_pins(open_intake, monkeypatch):
+    state, repository, source, *_ = open_intake
+    destination = source / 'prepared'
+    monkeypatch.setattr(workflow, 'recorded_revision',
+                        lambda *args: pytest.fail('an empty pin must not reach selection'))
+    with pytest.raises(ValueError, match='must not be empty'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                         expected_head_sha='', expected_run_id='', expected_workspace='')
+    assert not destination.exists()
+
+
+def test_prepare_rejects_a_head_changed_after_authorization(open_intake, monkeypatch):
+    state, repository, source, *_ = open_intake
+    destination = source / 'prepared'
+    monkeypatch.setattr(workflow, 'recorded_revision',
+                        lambda *args: pytest.fail('MLflow must not be read before the pins match'))
+    with pytest.raises(ValueError, match='PR head changed'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer',
+                         expected_head_sha='e' * 40, expected_run_id='d' * 32,
+                         expected_workspace='forge-sandbox')
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize('override,reason', [
+    ({'expected_run_id': 'a' * 32}, 'run id'),
+    ({'expected_workspace': 'forge-inference-playbooks'}, 'workspace'),
+])
+def test_prepare_rejects_an_edited_selected_report(open_intake, monkeypatch, override, reason):
+    state, repository, source, _, revision, *_ = open_intake
+    destination = source / 'prepared'
+    pins = {'expected_head_sha': revision, 'expected_run_id': 'd' * 32,
+            'expected_workspace': 'forge-sandbox', **override}
+    monkeypatch.setattr(workflow, 'recorded_revision',
+                        lambda *args: pytest.fail('MLflow must not be read before the pins match'))
+    with pytest.raises(ValueError, match=f'selected Forge {reason} changed'):
+        workflow.prepare(repository, 34, 123, destination, 'maintainer', **pins)
+    assert not destination.exists()
+
+
+def test_prepare_keeps_the_authorized_report_when_a_newer_comment_arrives(open_intake):
+    state, repository, source, _, revision, *_ = open_intake
+    newer = forge_report(run_id='f' * 32, comment_id=124)
+    newer['created_at'] = '2030-01-01T00:00:00Z'
+    newer['issue_url'] = f'https://api.github.com/repos/{repository}/issues/34'
+    state['comments'][124] = newer
+    plan = workflow.prepare(repository, 34, 123, source / 'prepared', 'maintainer',
+                            expected_head_sha=revision, expected_run_id='d' * 32,
+                            expected_workspace='forge-sandbox')
+    assert plan['run_id'] == 'd' * 32
+    assert not any(endpoint.endswith('/comments') for endpoint in state['api_calls'])
+
+
 def test_explicit_report_import_and_atomic_existing_branch_publication(open_intake):
     state, repository, source, path, revision, *_ = open_intake
     plan, output = prepare(open_intake)
@@ -489,21 +561,51 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     workflow_yaml = yaml.safe_load((REPO / '.github/workflows/benchmark-import-pr.yml').read_text())
     events = workflow_yaml.get('on', workflow_yaml.get(True))
     assert set(events) == {'workflow_dispatch'}
-    assert set(events['workflow_dispatch']['inputs']) == {'pr_number', 'report_comment_id'}
+    assert set(events['workflow_dispatch']['inputs']) == {
+        'pr_number', 'report_comment_id', 'check_run_id', 'attempt_id', 'import_attestation'}
     job = workflow_yaml['jobs']['import']
     assert job['if'] == "${{ github.ref == 'refs/heads/main' }}"
     assert job['environment'] == 'forge-evidence'
     steps = job['steps']
     assert steps[0]['with'] == {'ref': '${{ github.sha }}', 'path': 'trusted', 'persist-credentials': False}
+    requester = next(step for step in steps if step.get('id') == 'requester')
     prepare_step = next(step for step in steps if step.get('id') == 'prepare')
-    assert prepare_step['env']['ACTOR'] == '${{ github.triggering_actor }}'
+    authorize = next(step for step in steps if step.get('id') == 'authorize')
+    assert steps.index(requester) < steps.index(authorize) < steps.index(prepare_step)
+    assert requester['if'] == (
+        "${{ inputs.import_attestation != '' || inputs.check_run_id != 0 || inputs.attempt_id != '' }}")
+    assert 'forge_import_check.py verify-dispatch' in requester['run']
+    assert '--admission-url "$ADMISSION_URL" --workflow-run-id "$RUN_ID"' in requester['run']
+    assert '"$RUN_ATTEMPT" != "1"' in requester['run']
+    assert requester['env']['ADMISSION_URL'] == '${{ vars.FORGE_IMPORT_ADMISSION_URL }}'
+    assert requester['env']['FORGE_IMPORT_DISPATCH_SECRET'] == '${{ secrets.FORGE_IMPORT_DISPATCH_SECRET }}'
+    assert 'DISPATCH_SECRET' not in requester['env']
+    assert 'collaborators/$ACTOR/permission' in authorize['run']
+    assert prepare_step['env']['ACTOR'] == '${{ steps.requester.outputs.actor || github.triggering_actor }}'
     app = next(step for step in steps if step.get('id') == 'app-token')
     assert app['if'] == "${{ steps.prepare.outputs.publishable == 'true' }}"
+    assert app['with']['permission-contents'] == 'write'
+    assert 'permission-checks' not in app['with']
     assert steps.index(app) > steps.index(prepare_step)
+    check_token = next(step for step in steps if step.get('id') == 'check-token')
+    assert check_token['if'] == "${{ always() && steps.requester.outcome == 'success' }}"
+    assert check_token['with']['permission-checks'] == 'write'
+    report = next(step for step in steps if step.get('name', '').startswith('Report the outcome'))
+    assert report['if'] == ("${{ always() && steps.requester.outcome == 'success' "
+                            "&& steps.check-token.outcome == 'success' }}")
+    assert report['env']['CHECK_RUN_ID'] == '${{ steps.requester.outputs.check_run_id }}'
+    assert report['env']['EXPECTED_ATTEMPT_ID'] == '${{ steps.requester.outputs.attempt_id }}'
+    assert report['env']['FORGE_INGEST_APP_SLUG'] == '${{ vars.FORGE_INGEST_APP_SLUG }}'
+    assert report['env']['UPLOAD_OUTCOME'] == '${{ steps.artifacts.outcome }}'
+    assert '--upload-outcome "$UPLOAD_OUTCOME"' in report['run']
+    assert '--expected-attempt-id "$EXPECTED_ATTEMPT_ID"' in report['run']
+    assert 'inputs.check_run_id' not in check_token['if'] + report['if']
     publisher = next(step for step in steps if step.get('name', '').startswith('Publish'))
+    assert publisher['id'] == 'publish'
     assert 'MLFLOW_PASSWORD' not in publisher['env']
     assert 'trusted/tools/open_pr_evidence.py publish' in publisher['run']
     upload = next(step for step in steps if 'upload-artifact@' in step.get('uses', ''))
+    assert upload['id'] == 'artifacts'
     assert steps.index(upload) < steps.index(publisher)
     assert 'checkout' not in upload['with']['path']
     assert workflow_yaml['concurrency']['cancel-in-progress'] is False

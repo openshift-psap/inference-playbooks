@@ -1,0 +1,6 @@
+# Runtime dependencies for the Forge import webhook Lambda.
+# Cryptography signs the GitHub App JWT (RS256); boto3 is provided by the
+# python3.12 Lambda runtime and is deliberately not vendored.
+cryptography==50.0.0
+cffi==2.0.0
+pycparser==2.23
