@@ -254,7 +254,12 @@ shows it completed. Late approval cannot renew an expired attestation.
 
 An uncertain execution-check creation is never replayed or adopted from a
 listing. No workflow dispatch occurs until the returned ID is durably bound
-and its live identity is confirmed. Recovery racing creation/binding revokes
+and its live identity is confirmed. If GitHub returns 404 for that immediate
+confirmation GET, the worker retries the same read twice. The worker logs the
+GitHub request IDs for check creation and confirmation. A persistent 404
+leaves the attempt in `claiming`: no workflow dispatch was reserved or sent.
+The execution check alone is not proof that Actions started; match the check
+ID and attempt in the workflow run title. Recovery racing creation/binding revokes
 that authority. A timeout, crash, or losing CAS can leave an orphan
 `in_progress` check; recovery leaves it intact and publishes a fresh action.
 Legacy `claiming` rows without `action_check_id` remain recoverable using their

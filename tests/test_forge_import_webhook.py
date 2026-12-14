@@ -670,6 +670,59 @@ def test_execution_created_and_bound_confirmation_get_failed_then_recover(servic
     assert service.owner['action_check_id'] == successor and len(service.posts) == 1
 
 
+@pytest.fixture
+def confirmation_reads(service, monkeypatch):
+    """Return the configured HTTP statuses only for the bound execution GET."""
+    def simulate(statuses):
+        reads = []
+        execution_id = CHECK_ID + 1
+
+        def transport(method, url, headers, body, timeout):
+            if method == 'GET' and url.endswith(f'/check-runs/{execution_id}'):
+                assert service.owner['check_id'] == execution_id
+                reads.append(execution_id)
+                if len(reads) <= len(statuses) and statuses[len(reads) - 1] == 404:
+                    return 404, {}, b''
+            return service.transport(method, url, headers, body, timeout)
+
+        monkeypatch.setattr(service.runtime.api, '_transport', transport)
+        return reads
+
+    return simulate
+
+
+@pytest.mark.parametrize('statuses, expected_state, dispatches', [
+    ([404, 200], 'dispatched', 1),
+    ([404, 404, 404], 'claiming', 0),
+])
+def test_bounded_confirmation_reads(service, monkeypatch, confirmation_reads, statuses,
+                                    expected_state, dispatches):
+    reads = confirmation_reads(statuses)
+    sleeps = []
+    monkeypatch.setattr(worker.time, 'sleep', sleeps.append)
+    service.click()
+    assert len(reads) == len(statuses)
+    assert len(sleeps) == len(statuses) - 1
+    assert service.owner['status'] == expected_state
+    service.click()
+    assert len(service.posts) == dispatches
+    assert len(service.checks) == 2
+
+
+def test_recovery_during_confirmation_retry_fences_sending(service, monkeypatch, confirmation_reads):
+    reads = confirmation_reads([404])
+
+    def recover_during_sleep(delay):
+        assert len(reads) == 1 and service.owner['status'] == 'claiming'
+        service.recover()
+
+    monkeypatch.setattr(worker.time, 'sleep', recover_during_sleep)
+    service.click()
+    assert service.owner['status'] == 'released'
+    assert service.owner['next_check_id'] > CHECK_ID + 1
+    assert not service.posts and not service.queue.sent
+
+
 def test_crash_after_reserving_post_never_allows_redelivery_to_dispatch(service):
     def lost_worker():
         raise RuntimeError('worker terminated after the POST')
@@ -1511,6 +1564,32 @@ def test_github_api_paginates_and_classifies_errors():
         github_app.GitHubApi(
             'token', transport=lambda *a, **k: (403, {'x-ratelimit-remaining': '0'}, b'')
         ).request('GET', 'x')
+
+
+@pytest.mark.parametrize('method, suffix, status', [
+    ('GET', '/900', 200), ('GET', '/900', 404),
+    ('POST', '', 201), ('POST', '', 404),
+])
+def test_github_api_logs_check_request_id(caplog, method, suffix, status):
+    request_id = 'ABCD:1234:FEED'
+    logger = 'forge_import_webhook.github_app'
+    caplog.set_level('INFO', logger=logger)
+
+    def transport(method, url, headers, body, timeout):
+        return status, {'X-GitHub-Request-Id': request_id}, b'{}'
+
+    api = github_app.GitHubApi('installation-token', transport=transport)
+    endpoint = f'repos/{REPOSITORY}/check-runs{suffix}'
+    payload = {'name': 'private-check-name'} if method == 'POST' else None
+    if status == 404:
+        with pytest.raises(PermanentError) as error:
+            api.request(method, endpoint, payload)
+        assert error.value.http_status == status
+    else:
+        assert api.request(method, endpoint, payload) == {}
+    assert any(record.name == logger and request_id in record.getMessage()
+               for record in caplog.records)
+    assert 'installation-token' not in caplog.text and 'private-check-name' not in caplog.text
 
 
 def test_github_api_flattens_paginated_comment_lists():

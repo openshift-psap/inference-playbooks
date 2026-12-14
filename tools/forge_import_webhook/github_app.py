@@ -7,6 +7,7 @@ short-lived installation token from the App private key in Secrets Manager.
 import base64
 import hashlib
 import json
+import logging
 import re
 import time
 import urllib.error
@@ -16,6 +17,7 @@ from datetime import datetime, timezone
 from .errors import PermanentError, TransientError
 
 
+logger = logging.getLogger(__name__)
 BASE_URL = 'https://api.github.com'
 INSTALLATION_PERMISSIONS = {
     'actions': 'write',
@@ -107,6 +109,11 @@ class GitHubApi:
             headers['Content-Type'] = 'application/json'
         status, response_headers, response_body = self._transport(
             method, url, headers, body, self._timeout)
+        if re.fullmatch(r'/repos/[^/]+/[^/]+/check-runs(?:/\d+)?', url[len(self._base_url):]):
+            request_id = next((value for name, value in response_headers.items()
+                               if name.lower() == 'x-github-request-id'), None)
+            logger.info('GitHub check request: method=%s url=%s status=%s request_id=%s',
+                        method, url, status, request_id)
         if 200 <= status < 300:
             return status, response_headers, response_body
         error = _classify(status, response_headers)(f'GitHub API returned HTTP {status}')

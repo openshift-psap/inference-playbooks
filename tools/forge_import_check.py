@@ -422,7 +422,9 @@ def publish_check(repository, number, action_enabled=True, predecessor=None, *, 
     if generation:
         content['external_id'] += f':ready-{generation}'
         content['output']['summary'] += (
-            f'\n[Previous attempt](https://github.com/{repository}/runs/{after_check_id}).\n')
+            f'\nThis check supersedes the [previous attempt]'
+            f'(https://github.com/{repository}/runs/{after_check_id}), even if it still shows '
+            'as in progress.\n')
     checks = published_checks(repository, head)
     # An in-flight import owns the check even though its external ID carries an
     # attempt fence. Match the pinned selection, not the exact attempt string.
@@ -562,11 +564,13 @@ def importing_payload(identity, state, attempt_id=None):
             'external_id': external_id(identity['repository'], identity['number'],
                                        identity['head_sha'],
                                        f"{state['run_id']}.{state['workspace']}", attempt_id),
-            'output': {'title': 'Importing latest Forge data',
-                       'summary': (f"Importing Forge run `{state['run_id']}` selected from "
+            'output': {'title': 'Forge import requested',
+                       'summary': (f"Requested Forge run `{state['run_id']}` selected from "
                                    f"[issue comment #{state['comment_id']}]({state['report_url']}). "
-                                   'This imports committed evidence only; it does not rerun benchmarks '
-                                   'or deploy anything.')}}
+                                   'This check is created before dispatch. Look for the matching '
+                                   f'[Actions run](https://github.com/{identity["repository"]}/actions/'
+                                   f'workflows/{IMPORT_WORKFLOW}) with attempt `{attempt_id}` '
+                                   'to confirm the workflow started.')}}
 
 
 def consume_action(identity):

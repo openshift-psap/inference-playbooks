@@ -2,6 +2,7 @@
 import json
 import logging
 import secrets
+import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -138,6 +139,18 @@ def _owned_check(check, repository, owner):
     return live, pinned
 
 
+def _confirm_created_check(check, repository, owner):
+    # A newly created check can return 404 before it becomes readable.
+    for delay in (0.5, 1):
+        try:
+            return _owned_check(check, repository, owner)
+        except PermanentError as error:
+            if getattr(error, 'http_status', None) != 404:
+                raise
+            time.sleep(delay)
+    return _owned_check(check, repository, owner)
+
+
 def _dispatch(message, runtime, check):
     payload, delivery = message['payload'], message['delivery']
     identity = check.event_identity(payload)
@@ -213,7 +226,9 @@ def _dispatch(message, runtime, check):
             return 'recovery closed the claim before execution check binding'
         owner['check_id'] = created['id']
         identity = {**identity, 'check_run_id': created['id']}
-        live, pinned = _owned_check(check, repository, owner)
+        logger.info('execution check bound: pr=%s check=%s attempt=%s',
+                    number, owner['check_id'], owner['attempt_id'])
+        live, pinned = _confirm_created_check(check, repository, owner)
         if live.get('status') != 'in_progress' or pinned['attempt'] != owner['attempt_id']:
             return 'check claim unconfirmed; recovery can replace it'
     except (PermanentError, TransientError) as error:
@@ -229,6 +244,8 @@ def _dispatch(message, runtime, check):
                                            attestation_deadline=deadline, watch_pending=True):
         return 'recovery closed the claim before dispatch'
     owner['status'] = 'sending'
+    logger.info('dispatch reserved: pr=%s check=%s attempt=%s',
+                number, owner['check_id'], owner['attempt_id'])
     run_id = None
     try:
         result = check.dispatch_import(repository, identity, sender, state['comment_id'], delivery,
@@ -236,6 +253,8 @@ def _dispatch(message, runtime, check):
                                        issued_at=issued_at, return_run_details=True)
     except (PermanentError, ValueError):
         # GitHub explicitly rejected the request (or no POST was made).
+        logger.warning('dispatch rejected: pr=%s check=%s attempt=%s',
+                       number, owner['check_id'], owner['attempt_id'])
         return _close(runtime, check, key, owner)
     except TransientError:
         result = None
@@ -244,6 +263,8 @@ def _dispatch(message, runtime, check):
         run_id = result['workflow_run_id']
         status = 'dispatched'
         runtime.metrics.emit('ImportDispatched')
+    logger.info('dispatch result: pr=%s check=%s attempt=%s status=%s run=%s',
+                number, owner['check_id'], owner['attempt_id'], status, run_id)
 
     # The workflow can admit before the dispatch response. Merge its admission
     # into our observation; never regress a state already closed by recovery.
@@ -357,6 +378,8 @@ def _finish_closed(runtime, check, key, owner):
     if not runtime.store.advance_execution(key, owner, 'released', released_at=int(runtime.clock()),
                                             next_check_id=next_check_id):
         return 'replacement already settled'
+    logger.info('execution released: pr=%s check=%s attempt=%s successor=%s',
+                number, owner['check_id'], owner['attempt_id'], next_check_id)
     return 'execution released; original check left intact'
 
 
