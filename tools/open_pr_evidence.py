@@ -141,7 +141,7 @@ def evidence_path(path, *, deletion=False):
         return 'result'
     if deletion and re.fullmatch(
             RECIPE + r'/results/forge-[a-f0-9]{32}-(?:guidellm|aiperf)/'
-            r'configuration-evidence/(?:recipe|platform|deployment|leaderworkerset|lws-patch)\.yaml', path):
+            r'configuration-evidence/(?:recipe|platform|deployment|leaderworkerset|llminferenceservice|lws-patch)\.yaml', path):
         return 'result'
     raise ValueError('publication contains a path outside the evidence allowlist')
 

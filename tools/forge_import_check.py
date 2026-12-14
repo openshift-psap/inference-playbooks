@@ -50,6 +50,7 @@ SELECTION_KEYS = ('repository', 'number', 'head', 'run_id', 'workspace')
 # Baseline checks left behind by the retired in-place refresh path. An immutable
 # publisher never writes an old action, and a click on one must not dispatch.
 SUPERSEDED_TITLES = frozenset({'Superseded'})
+IMPORTED_ACTION_TITLE = 'Latest Forge run already imported — re-import available'
 
 
 class InputFile:
@@ -171,7 +172,41 @@ def pr_snapshot(repository, number):
     if head_repository == repository and branch == 'main':
         raise ValueError('the check never targets main')
     return {'number': number, 'head_repository': head_repository,
-            'head_branch': branch, 'head_sha': head_sha}
+            'head_branch': branch, 'head_sha': head_sha,
+            'changed_files': pr.get('changed_files')}
+
+
+def no_recipe_target(repository, snapshot):
+    """Prove absence of recipe-specific edits from a complete live PR file list.
+
+    Follow the repository's recipe/model/profile selection rules conservatively:
+    any model or hardware-profile edit may target a recipe, including raw intake.
+    Shared tooling/workflow edits alone do not identify a benchmark target.
+    GitHub caps this endpoint at 3000 files; never classify a capped response.
+    """
+    count = snapshot.get('changed_files')
+    if type(count) is not int or not 0 < count < 3000:
+        return False
+    files = github('GET', f"repos/{repository}/pulls/{snapshot['number']}/files?per_page=100",
+                   paginate=True)
+    if not isinstance(files, list) or len(files) != count:
+        return False
+    paths = []
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get('filename'), str):
+            return False
+        if item.get('status') == 'renamed' and not isinstance(item.get('previous_filename'), str):
+            return False
+        paths.extend([item['filename']] + ([item['previous_filename']]
+                                         if 'previous_filename' in item else []))
+    if len({item['filename'] for item in files}) != count:
+        return False
+    if any(not isinstance(path, str) or not path or
+           path.startswith(('models/', 'hardware-profiles/')) for path in paths):
+        return False
+    # Pagination can race a push. Only the same live head/count proves absence.
+    current = pr_snapshot(repository, snapshot['number'])
+    return current is not None and current == snapshot
 
 
 def evidence_present(repository, head_sha, run_id):
@@ -203,7 +238,8 @@ def discover(repository, number):
     except ValueError as error:
         return {**snapshot, 'repository': repository, 'state': 'invalid', 'reason': str(error)}
     if selected is None:
-        return {**snapshot, 'repository': repository, 'state': 'unavailable'}
+        kind = 'not_applicable' if no_recipe_target(repository, snapshot) else 'unavailable'
+        return {**snapshot, 'repository': repository, 'state': kind}
     run_id, comment_id, selected_workspace = selected
     report = next((item for item in comments if item.get('id') == comment_id), None)
     if report is None:
@@ -253,12 +289,19 @@ def check_payload(state, action_enabled=True):
                         'newest check; an outdated check cannot import a different execution. Re-importing '
                         'an execution that is already present revalidates it and makes no commit when the '
                         'evidence matches, so an intentional metadata update is allowed.\n')
-            conclusion = 'action_required'
+            conclusion = 'success' if kind == 'imported' else 'action_required'
+            if kind == 'imported':
+                title = IMPORTED_ACTION_TITLE
         else:
             summary += ('The import button is not enabled for this installation yet. Use the manual '
                         '`Import Forge evidence into open PR` workflow with this PR number and the report '
                         'comment ID above; it performs the same pinned import.\n')
-            conclusion = 'neutral'
+            conclusion = 'success' if kind == 'imported' else 'neutral'
+    elif kind == 'not_applicable':
+        title = 'No recipe-specific benchmark target'
+        summary += ('The complete PR changed-file list identifies no recipe-specific benchmark '
+                    'target. This does not establish that shared changes need no benchmark testing.\n')
+        conclusion = 'skipped'
     elif kind == 'unavailable':
         title = 'No trusted successful Forge run yet'
         summary += ('No successful report from the trusted Forge bot exists on this PR. Run `/test forge` '
@@ -268,7 +311,8 @@ def check_payload(state, action_enabled=True):
     elif kind == 'invalid':
         title = 'Latest Forge report is not importable'
         summary += (f"The latest successful Forge report failed trusted selection: {state['reason']}. "
-                    'The check does not fall back to an older execution. Fix or rerun Forge.\n')
+                    'No importable data is established by this report. The check does not fall back '
+                    'to an older execution. Fix or rerun Forge.\n')
         conclusion = 'neutral'
     else:  # closed, fork
         raise ValueError(f'no check is published for a {kind} PR')
@@ -292,6 +336,22 @@ def published_checks(repository, head_sha):
             if (check.get('app') or {}).get('slug') == app_slug() and check.get('name') == CHECK_NAME]
 
 
+def action_ready(check):
+    """Recognize an enabled publication from GET-visible, App-owned metadata.
+
+    Callers must still verify App ownership, live selection and admission fences.
+    Execution checks and consumed neutral publications never authorize a click.
+    """
+    pinned = parse_external_id(check.get('external_id'))
+    title = (check.get('output') or {}).get('title')
+    return bool(pinned and pinned['run_id'] and pinned['attempt'] is None
+                and check.get('status') == 'completed' and title not in SUPERSEDED_TITLES
+                and (check.get('conclusion') == 'action_required'
+                     or (check.get('conclusion') == 'success'
+                         and pinned['tag'].startswith('imported.')
+                         and title == IMPORTED_ACTION_TITLE)))
+
+
 def same_publication(check, payload):
     """True when a completed check already has the exact identity and conclusion.
 
@@ -301,8 +361,8 @@ def same_publication(check, payload):
     completed check as published and otherwise creates a new, immutable one.
     Enabled actions pin the execution; their human-readable report link can
     become stale. Disabled checks supply the exact comment ID for manual
-    dispatch, so their report link must still match. The conclusion captures
-    readiness because GitHub reads do not include the actions field.
+    dispatch, so their report link must still match. Conclusion plus the dedicated
+    imported/re-import title captures readiness; GET omits the actions field.
 
     A successor's ready suffix distinguishes retries of its creation. An
     ordinary refresh and a click both select by check ID, regardless of that
@@ -312,12 +372,13 @@ def same_publication(check, payload):
     desired = parse_external_id(payload['external_id'])
     if current is None or desired is None:
         return False
-    manual_import = desired['run_id'] is not None and payload['conclusion'] == 'neutral'
+    manual_import = desired['run_id'] is not None and not action_ready(payload)
     return (current['attempt'] is None and
             all(current[key] == desired[key] for key in (*SELECTION_KEYS, 'tag')) and
             (desired['generation'] is None or current['generation'] == desired['generation']) and
             check.get('status') == payload['status'] and
             check.get('conclusion') == payload['conclusion'] and
+            action_ready(check) == action_ready(payload) and
             (not manual_import or check.get('details_url') == payload.get('details_url')))
 
 
@@ -337,10 +398,7 @@ def latest_action_check(checks, selection_external_id):
     enforces the PR's check-ID and reception-time fences.
     """
     current = latest_selection_check(checks, selection_external_id)
-    if (current and current.get('status') == 'completed'
-            and current.get('conclusion') == 'action_required'
-            and parse_external_id(current.get('external_id'))['attempt'] is None
-            and (current.get('output') or {}).get('title') not in SUPERSEDED_TITLES):
+    if current and action_ready(current):
         return current
     return None
 
@@ -511,6 +569,22 @@ def importing_payload(identity, state, attempt_id=None):
                                    'or deploy anything.')}}
 
 
+def consume_action(identity):
+    """Retire the clicked action without trying to reopen a completed check."""
+    github('PATCH', f"repos/{identity['repository']}/check-runs/{identity['check_run_id']}", {
+        'status': 'completed', 'conclusion': 'neutral', 'actions': [],
+        'output': {'title': 'Forge import action consumed',
+                   'summary': 'This action was claimed. Import progress is recorded on a separate '
+                              'execution check. For webhook-owned attempts, recovery accepts '
+                              'this action check ID.'}})
+
+
+def create_execution_check(identity, state, attempt_id):
+    """Create once; callers must not replay an uncertain POST."""
+    return github('POST', f"repos/{identity['repository']}/check-runs", {
+        **importing_payload(identity, state, attempt_id), 'head_sha': identity['head_sha']})
+
+
 def dispatch_import(repository, identity, requester, comment_id, delivery, secret=None,
                     attempt_id=None, issued_at=None, return_run_details=False):
     attempt_id = attempt_id or secrets.token_hex(8)
@@ -612,16 +686,23 @@ def handle_event(payload, delivery=None):
     if latest is not None and latest.get('id') != identity['check_run_id']:
         return {'status': 'stale_check', 'http_status': 409,
                 'reason': 'a newer check carries this import action'}
-    if live.get('status') in {'in_progress', 'queued'}:
+    if not action_ready(live):
         return {'status': 'already_importing', 'http_status': 202,
                 'reason': 'this import was already requested'}
     attempt_id = secrets.token_hex(8)
-    github('PATCH', f"repos/{repository}/check-runs/{identity['check_run_id']}",
-           importing_payload(identity, state, attempt_id))
+    consume_action(identity)
+    created = create_execution_check(identity, state, attempt_id)
+    identity = {**identity, 'check_run_id': created['id']}
     confirmed = github('GET', f"repos/{repository}/check-runs/{identity['check_run_id']}")
-    if confirmed.get('status') != 'in_progress':
+    pinned = parse_external_id(confirmed.get('external_id'))
+    if (confirmed.get('id') != identity['check_run_id']
+            or confirmed.get('name') != CHECK_NAME
+            or (confirmed.get('app') or {}).get('slug') != app_slug()
+            or confirmed.get('head_sha') != identity['head_sha']
+            or not same_selection(confirmed.get('external_id'), identity['external_id'])
+            or pinned['attempt'] != attempt_id or confirmed.get('status') != 'in_progress'):
         return {'status': 'already_importing', 'http_status': 202,
-                'reason': 'another delivery claimed this import'}
+                'reason': 'the execution check could not be confirmed'}
     claims = None
     try:
         claims = dispatch_import(repository, identity, sender, state['comment_id'], delivery,
@@ -663,7 +744,7 @@ def outcome_target(expected):
 def report_outcome(expected, plan, summary, run_url,
                    prepare_outcome, publish_outcome, signature_outcome,
                    upload_outcome='success'):
-    """Replace the button with the import outcome on the authenticated originating check."""
+    """Report the outcome on the authenticated execution check."""
     repository = outcome_target(expected)
     check_run_id = expected['check_run_id']
     check = github('GET', f'repos/{repository}/check-runs/{check_run_id}')
@@ -694,6 +775,9 @@ def report_outcome(expected, plan, summary, run_url,
                 plan.get('workspace')) != (repository, expected['pr_number'],
                                            expected['run_id'], expected['workspace']):
             raise ValueError('prepared plan does not match the authenticated import target')
+    if check.get('status') == 'completed' and check.get('conclusion') not in {None, 'action_required'}:
+        return {'check_run_id': check_run_id, 'conclusion': check['conclusion'],
+                'title': (check.get('output') or {}).get('title')}
     body = f'Workflow run: {run_url}\n\n'
     if plan:
         body += (f"Selected run: `{plan['run_id']}`  \nTested recipe: `{plan['tested_revision']}`  \n"

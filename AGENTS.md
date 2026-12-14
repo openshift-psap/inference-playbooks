@@ -103,6 +103,8 @@ hardware-profiles/
   <hardware-profile>.yaml
 engine-versions/
   index.yaml
+infra/
+  forge-import-webhook/  # Forge import webhook infrastructure
 models/<model-id>/
   model.yaml
   recipes/<recipe-id>/
@@ -301,6 +303,15 @@ target definitions, current authentication, and reviewed sync instructions.
 ## Benchmark evidence
 
 ### Choose the evidence workflow
+
+Direct submission of benchmark result files in a PR is discouraged. Direct new
+contributor-run benchmarks to the
+[contributor bundle workflow](docs/contributor-benchmarks.md), after checking its
+supported-input contract. Contributors return the evidence archive and checksum
+for maintainer review/import rather than hand-authoring normalized results.
+For historical results or unsupported workloads, coordinate the intake path with
+a maintainer; the reviewed manual AIPerf workflow below remains available for
+eligible native exports.
 
 - **Manual native AIPerf exports:** stage sanitized exports and a run record, then
   use `tools/import_local_aiperf.py` (dry-run default; `--apply --reviewed` after

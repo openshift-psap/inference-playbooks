@@ -5,17 +5,17 @@
       "run_id": "001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k",
       "labels": {
         "phase": "benchmark",
-        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_name": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
         "product_version": "3.6",
-        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "deployment_profile": "tp8-aggregated-ep-mtp5",
         "guidellm_loadshape": "IP-8k/1k",
         "gpu_type": "NVIDIA-H200",
         "platform": "OCP",
         "test_harness": "forge-inference-playbooks",
         "benchmark_key": "IP-8k/1k",
         "benchmark_tool": "guidellm",
-        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        "quantization": "native-MXFP8-MXFP4",
+        "served_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+        "quantization": "FP8-block",
         "cluster": "janus",
         "guidellm_version": "0.7.4",
         "prompt_toks": "8000",
@@ -24,14 +24,14 @@
         "prefix_tokens": "",
         "prefix_count": "",
         "request_type": "/v1/chat/completions",
-        "guidellm_start_time_ms": "1796788812140",
-        "guidellm_end_time_ms": "1796790625855",
+        "guidellm_start_time_ms": "1797180390740",
+        "guidellm_end_time_ms": "1797182203659",
         "runtime_args": "",
         "mlflow_run_id": "",
         "mlflow_experiment_id": ""
       },
       "metadata": {
-        "timestamp": "2026-12-09T08:27:11Z",
+        "timestamp": "2026-12-13T21:15:31Z",
         "run_id": "001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k"
       },
       "kpis": [
@@ -40,27 +40,27 @@
           "values": [
             [
               1.0,
-              274.0502380952381
+              296.3733506044905
             ],
             [
               4.0,
-              686.0689743589728
+              629.5877142857155
             ],
             [
               16.0,
-              1166.6666666666688
+              1053.333333333337
             ],
             [
               32.0,
-              1336.6666666666788
+              1216.666666666671
             ],
             [
               128.0,
-              1483.3253477218527
+              1233.2870833333345
             ],
             [
               64.0,
-              1503.333333333292
+              1289.9199519230783
             ]
           ],
           "name": "playbooks_output_tok_per_sec",
@@ -77,27 +77,27 @@
           "values": [
             [
               1.0,
-              2495.6835714285717
+              2674.453350604491
             ],
             [
               4.0,
-              6200.002307692211
+              5679.667714285703
             ],
             [
               16.0,
-              10535.000000000084
+              9496.853333333363
             ],
             [
               32.0,
-              12070.100000000164
+              10969.466666666658
             ],
             [
               128.0,
-              13394.49201438874
+              11119.687083333403
             ],
             [
               64.0,
-              13575.10000000029
+              11630.559951923133
             ]
           ],
           "name": "playbooks_total_tok_per_sec",
@@ -114,27 +114,27 @@
           "values": [
             [
               1.0,
-              0.9996189967791239
+              0.9995928271611532
             ],
             [
               4.0,
-              3.975922429561615
+              3.9603586475054424
             ],
             [
               16.0,
-              15.660363467534383
+              15.590436126391094
             ],
             [
               32.0,
-              30.753986767927806
+              30.627943837642672
             ],
             [
               128.0,
-              112.22082507848741
+              110.46930124918619
             ],
             [
               64.0,
-              59.63931397914887
+              59.08531399965286
             ]
           ],
           "name": "playbooks_measured_concurrency",
@@ -151,27 +151,27 @@
           "values": [
             [
               1.0,
-              0.2733333333333334
+              0.2933333333333334
             ],
             [
               4.0,
-              0.6833333333333335
+              0.6266666666666668
             ],
             [
               16.0,
-              1.1666666666666667
+              1.0533333333333337
             ],
             [
               32.0,
-              1.3366666666666667
+              1.2166666666666668
             ],
             [
               128.0,
-              1.4800000000000004
+              1.2300000000000002
             ],
             [
               64.0,
-              1.5033333333333336
+              1.286666666666667
             ]
           ],
           "name": "playbooks_measured_rps",
@@ -225,27 +225,27 @@
           "values": [
             [
               1.0,
-              83.0
+              89.0
             ],
             [
               4.0,
-              206.0
+              189.0
             ],
             [
               16.0,
-              350.0
+              316.0
             ],
             [
               32.0,
-              401.0
+              365.0
             ],
             [
               128.0,
-              445.0
+              370.0
             ],
             [
               64.0,
-              451.0
+              387.0
             ]
           ],
           "name": "playbooks_completed_requests",
@@ -299,27 +299,27 @@
           "values": [
             [
               1.0,
-              0.39528346061706543
+              0.5679750442504883
             ],
             [
               4.0,
-              0.4070422649383545
+              0.601447582244873
             ],
             [
               16.0,
-              0.42935895919799805
+              0.6438448429107666
             ],
             [
               32.0,
-              0.49323439598083496
+              1.1735782623291016
             ],
             [
               128.0,
-              1.8582968711853027
+              6.715341567993164
             ],
             [
               64.0,
-              0.9034450054168701
+              1.9920063018798828
             ]
           ],
           "name": "playbooks_ttft_median",
@@ -336,27 +336,27 @@
           "values": [
             [
               1.0,
-              0.39820408821105957
+              0.571434736251831
             ],
             [
               4.0,
-              0.4199528694152832
+              1.0920562744140625
             ],
             [
               16.0,
-              1.1274144649505615
+              2.0556859970092773
             ],
             [
               32.0,
-              4.4732513427734375
+              10.32602572441101
             ],
             [
               128.0,
-              39.790451526641846
+              51.75785732269287
             ],
             [
               64.0,
-              15.407672643661499
+              24.395395755767822
             ]
           ],
           "name": "playbooks_ttft_p95",
@@ -373,27 +373,27 @@
           "values": [
             [
               1.0,
-              0.4022815227508545
+              0.5942511558532715
             ],
             [
               4.0,
-              0.7776060104370117
+              4.057660102844238
             ],
             [
               16.0,
-              4.738142251968384
+              8.63106918334961
             ],
             [
               32.0,
-              9.96884799003601
+              14.74604082107544
             ],
             [
               128.0,
-              50.310519218444824
+              56.524643898010254
             ],
             [
               64.0,
-              21.68793034553528
+              29.15645933151245
             ]
           ],
           "name": "playbooks_ttft_p99",
@@ -410,27 +410,27 @@
           "values": [
             [
               1.0,
-              0.39246487617492676
+              0.5661654472351074
             ],
             [
               4.0,
-              0.40334272384643555
+              0.5854899883270264
             ],
             [
               16.0,
-              0.42093753814697266
+              0.614570140838623
             ],
             [
               32.0,
-              0.47279906272888184
+              0.6598179340362549
             ],
             [
               128.0,
-              0.6017587184906006
+              0.9669511318206787
             ],
             [
               64.0,
-              0.5247151851654053
+              0.7304596900939941
             ]
           ],
           "name": "playbooks_ttft_p1",
@@ -447,27 +447,27 @@
           "values": [
             [
               1.0,
-              0.4022815227508545
+              0.5942511558532715
             ],
             [
               4.0,
-              2.3668251037597656
+              4.057722091674805
             ],
             [
               16.0,
-              5.6871912479400635
+              9.524649143218994
             ],
             [
               32.0,
-              11.330237865447998
+              14.855821132659912
             ],
             [
               128.0,
-              51.82180428504944
+              56.65138626098633
             ],
             [
               64.0,
-              22.813319444656372
+              29.24776268005371
             ]
           ],
           "name": "playbooks_ttft_p999",
@@ -484,27 +484,27 @@
           "values": [
             [
               1.0,
-              0.3951312720057477
+              0.5685361637158339
             ],
             [
               4.0,
-              0.4327028943497
+              0.6989419573829286
             ],
             [
               16.0,
-              0.6088821697235107
+              1.1761918233919746
             ],
             [
               32.0,
-              1.0746850902005622
+              2.114945571063316
             ],
             [
               128.0,
-              8.094808065757324
+              14.715403737248602
             ],
             [
               64.0,
-              2.4917727584585116
+              4.836023902400212
             ]
           ],
           "name": "playbooks_ttft_mean",
@@ -521,27 +521,27 @@
           "values": [
             [
               1.0,
-              0.0036185081005096435
+              0.0032801914215087893
             ],
             [
               4.0,
-              0.005769462585449219
+              0.006158136606216431
             ],
             [
               16.0,
-              0.013474493980407716
+              0.014334405660629273
             ],
             [
               32.0,
-              0.022638630390167235
+              0.024361244440078735
             ],
             [
               128.0,
-              0.0714025583267212
+              0.08251438093185424
             ],
             [
               64.0,
-              0.038811923265457154
+              0.043018486499786374
             ]
           ],
           "name": "playbooks_tpot_median",
@@ -558,27 +558,27 @@
           "values": [
             [
               1.0,
-              0.004159697771072388
+              0.0039916832447052
             ],
             [
               4.0,
-              0.006940377473831177
+              0.007529681444168091
             ],
             [
               16.0,
-              0.016155394315719603
+              0.019223677158355712
             ],
             [
               32.0,
-              0.029391005992889404
+              0.0316480073928833
             ],
             [
               128.0,
-              0.10975891327857971
+              0.13065194606781005
             ],
             [
               64.0,
-              0.05433448624610901
+              0.06379628896713258
             ]
           ],
           "name": "playbooks_tpot_p95",
@@ -595,27 +595,27 @@
           "values": [
             [
               1.0,
-              0.0060752322673797605
+              0.004702322006225586
             ],
             [
               4.0,
-              0.008058606386184693
+              0.009773089408874511
             ],
             [
               16.0,
-              0.01905838394165039
+              0.022765741586685182
             ],
             [
               32.0,
-              0.0348334949016571
+              0.03790205454826355
             ],
             [
               128.0,
-              0.12012476801872253
+              0.14199457168579102
             ],
             [
               64.0,
-              0.060057804584503174
+              0.07410818934440613
             ]
           ],
           "name": "playbooks_tpot_p99",
@@ -632,27 +632,27 @@
           "values": [
             [
               1.0,
-              0.0025611326694488525
+              0.002948936939239502
             ],
             [
               4.0,
-              0.004279197692871094
+              0.005105438470840454
             ],
             [
               16.0,
-              0.00921391487121582
+              0.01114415192604065
             ],
             [
               32.0,
-              0.015261527061462402
+              0.019700929164886475
             ],
             [
               128.0,
-              0.042958476066589354
+              0.05764501905441284
             ],
             [
               64.0,
-              0.02523074746131897
+              0.03249600148200989
             ]
           ],
           "name": "playbooks_tpot_p1",
@@ -669,27 +669,27 @@
           "values": [
             [
               1.0,
-              0.0060752322673797605
+              0.004702322006225586
             ],
             [
               4.0,
-              0.008853480815887452
+              0.011052698135375976
             ],
             [
               16.0,
-              0.022186427116394042
+              0.02557430934906006
             ],
             [
               32.0,
-              0.036924014568328854
+              0.0407139892578125
             ],
             [
               128.0,
-              0.1265624656677246
+              0.26486771607398985
             ],
             [
               64.0,
-              0.06417600393295288
+              0.14644864749908448
             ]
           ],
           "name": "playbooks_tpot_p999",
@@ -706,27 +706,27 @@
           "values": [
             [
               1.0,
-              0.003228166320541122
+              0.002714392659184453
             ],
             [
               4.0,
-              0.005363971740753205
+              0.0055330761440762054
             ],
             [
               16.0,
-              0.01297358564428381
+              0.013484410695485524
             ],
             [
               32.0,
-              0.021929502009868145
+              0.023060844228551675
             ],
             [
               128.0,
-              0.06790823048657484
+              0.07190996151905994
             ],
             [
               64.0,
-              0.03734558146517794
+              0.04055505925351316
             ]
           ],
           "name": "playbooks_itl_median",
@@ -743,27 +743,27 @@
           "values": [
             [
               1.0,
-              0.003765063242869334
+              0.0034277188527333485
             ],
             [
               4.0,
-              0.006465862224529217
+              0.006798106270867425
             ],
             [
               16.0,
-              0.015209978884524173
+              0.017149084919804446
             ],
             [
               32.0,
-              0.027134276009178733
+              0.027870697779459757
             ],
             [
               128.0,
-              0.08434583594252518
+              0.10907203609401639
             ],
             [
               64.0,
-              0.04735887134158695
+              0.05224969055320885
             ]
           ],
           "name": "playbooks_itl_p95",
@@ -780,27 +780,27 @@
           "values": [
             [
               1.0,
-              0.0056786293740029095
+              0.00411218303340572
             ],
             [
               4.0,
-              0.007659589683448708
+              0.007614011163110132
             ],
             [
               16.0,
-              0.017233502996099128
+              0.020840662735718506
             ],
             [
               32.0,
-              0.030449800424508983
+              0.03188381085286031
             ],
             [
               128.0,
-              0.09535898198117246
+              0.12757643565043317
             ],
             [
               64.0,
-              0.05456250446575421
+              0.064148809578087
             ]
           ],
           "name": "playbooks_itl_p99",
@@ -817,27 +817,27 @@
           "values": [
             [
               1.0,
-              0.002167844915533209
+              0.002384755943153236
             ],
             [
               4.0,
-              0.003863645626140667
+              0.004424605641637121
             ],
             [
               16.0,
-              0.008769847012616253
+              0.008663437387964747
             ],
             [
               32.0,
-              0.013291869435582433
+              0.010597413247292704
             ],
             [
               128.0,
-              0.03563789538554362
+              0.04308170074218506
             ],
             [
               64.0,
-              0.021002414586904408
+              0.022088053467514756
             ]
           ],
           "name": "playbooks_itl_p1",
@@ -854,27 +854,27 @@
           "values": [
             [
               1.0,
-              0.0056786293740029095
+              0.00411218303340572
             ],
             [
               4.0,
-              0.008043803490914622
+              0.010487994632205448
             ],
             [
               16.0,
-              0.021781867688840575
+              0.023059591278060895
             ],
             [
               32.0,
-              0.03645772881455369
+              0.036292595667643354
             ],
             [
               128.0,
-              0.10852917512735209
+              0.2218689515187337
             ],
             [
               64.0,
-              0.0583141804696084
+              0.14179992174601053
             ]
           ],
           "name": "playbooks_itl_p999",
@@ -891,27 +891,27 @@
           "values": [
             [
               1.0,
-              0.00325168408479972
+              0.0028050941353759394
             ],
             [
               4.0,
-              0.005366031090874959
+              0.005595362051129648
             ],
             [
               16.0,
-              0.012826398294847888
+              0.013629479007138744
             ],
             [
               32.0,
-              0.021954391902166647
+              0.023071532533420102
             ],
             [
               128.0,
-              0.0676260585282713
+              0.07483903568608807
             ],
             [
               64.0,
-              0.03719500894601268
+              0.04096826163865984
             ]
           ],
           "name": "playbooks_itl_mean",
@@ -928,27 +928,27 @@
           "values": [
             [
               1.0,
-              3.618779420852661
+              3.28062105178833
             ],
             [
               4.0,
-              5.769899606704712
+              6.158439874649048
             ],
             [
               16.0,
-              13.475143432617188
+              14.361600160598755
             ],
             [
               32.0,
-              22.63923668861389
+              24.368196487426758
             ],
             [
               128.0,
-              71.40316891670227
+              82.51454162597656
             ],
             [
               64.0,
-              38.872472047805786
+              43.02675104141235
             ]
           ],
           "name": "playbooks_request_latency_median",
@@ -965,27 +965,27 @@
           "values": [
             [
               1.0,
-              2.5617127418518066
+              2.949080467224121
             ],
             [
               4.0,
-              3.9793856143951416
+              4.959867238998413
             ],
             [
               16.0,
-              8.744641542434692
+              9.80593228340149
             ],
             [
               32.0,
-              13.23143458366394
+              17.06223464012146
             ],
             [
               128.0,
-              29.60184359550476
+              52.138659954071045
             ],
             [
               64.0,
-              17.462701320648193
+              31.512747049331665
             ]
           ],
           "name": "playbooks_request_latency_min",
@@ -1002,27 +1002,27 @@
           "values": [
             [
               1.0,
-              6.075809478759766
+              4.702808856964111
             ],
             [
               4.0,
-              8.854279279708862
+              11.053633451461792
             ],
             [
               16.0,
-              22.186711311340332
+              25.574455738067627
             ],
             [
               32.0,
-              36.92465329170227
+              40.7141478061676
             ],
             [
               128.0,
-              126.56296157836914
+              264.86785531044006
             ],
             [
               64.0,
-              64.17628574371338
+              146.4487977027893
             ]
           ],
           "name": "playbooks_request_latency_max",
@@ -1039,27 +1039,27 @@
           "values": [
             [
               1.0,
-              8030.0
+              8016.0
             ],
             [
               4.0,
-              8030.0
+              8016.0
             ],
             [
               16.0,
-              8030.0
+              8016.0
             ],
             [
               32.0,
-              8030.0
+              8016.0
             ],
             [
               128.0,
-              8030.0
+              8016.0
             ],
             [
               64.0,
-              8030.0
+              8016.0
             ]
           ],
           "name": "playbooks_prompt_token_count_mean",
@@ -1076,27 +1076,27 @@
           "values": [
             [
               1.0,
-              8030.0
+              8016.0
             ],
             [
               4.0,
-              8030.0
+              8016.0
             ],
             [
               16.0,
-              8030.0
+              8016.0
             ],
             [
               32.0,
-              8030.0
+              8016.0
             ],
             [
               128.0,
-              8030.0
+              8016.0
             ],
             [
               64.0,
-              8030.0
+              8016.0
             ]
           ],
           "name": "playbooks_prompt_token_count_p99",
@@ -1187,29 +1187,29 @@
     {
       "run_id": "001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4",
       "labels": {
-        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_name": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
         "product_version": "3.6",
-        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "deployment_profile": "tp8-aggregated-ep-mtp5",
         "guidellm_loadshape": "aiperf-agentx-128k",
         "gpu_type": "NVIDIA-H200",
         "platform": "OCP",
         "test_harness": "forge-inference-playbooks",
         "benchmark_key": "aiperf-agentx-128k",
         "benchmark_tool": "aiperf",
-        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        "quantization": "native-MXFP8-MXFP4",
+        "served_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+        "quantization": "FP8-block",
         "phase": "benchmark",
-        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "sweep_id": "b843fe33a1d84ae395607fc783ed8fd4",
         "concurrency": "4"
       },
       "metadata": {
-        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "timestamp": "2026-12-13T21:15:31.997582+00:00",
         "run_id": "001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4"
       },
       "kpis": [
         {
           "kpi_id": "aiperf_request_count_avg",
-          "value": 370.0,
+          "value": 368.0,
           "name": "AI Perf Request count avg",
           "unit": "requests",
           "higher_is_better": true,
@@ -1218,7 +1218,7 @@
         },
         {
           "kpi_id": "aiperf_request_throughput_avg",
-          "value": 0.20218575994752527,
+          "value": 0.20109277908798837,
           "name": "AI Perf Request throughput avg",
           "unit": "requests/sec",
           "higher_is_better": true,
@@ -1227,7 +1227,7 @@
         },
         {
           "kpi_id": "aiperf_output_token_throughput_avg",
-          "value": 160.59614912631932,
+          "value": 119.8452854109792,
           "name": "AI Perf Output token throughput avg",
           "unit": "tokens/sec",
           "higher_is_better": true,
@@ -1236,7 +1236,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_avg",
-          "value": 459.0987844324324,
+          "value": 495.65058434782605,
           "name": "AI Perf Time to first token avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1245,7 +1245,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p50",
-          "value": 309.5014925,
+          "value": 404.663368,
           "name": "AI Perf Time to first token p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1254,7 +1254,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p90",
-          "value": 878.6350656000001,
+          "value": 626.7153649000002,
           "name": "AI Perf Time to first token p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1263,7 +1263,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p95",
-          "value": 1564.7701494000003,
+          "value": 1054.2081521999999,
           "name": "AI Perf Time to first token p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1272,7 +1272,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p99",
-          "value": 2336.0071903099997,
+          "value": 2744.2644016199993,
           "name": "AI Perf Time to first token p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1281,7 +1281,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_avg",
-          "value": 3.704143136041653,
+          "value": 4.0811057693196515,
           "name": "AI Perf Inter token latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1290,7 +1290,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p50",
-          "value": 3.1523520450173095,
+          "value": 3.5641940623807256,
           "name": "AI Perf Inter token latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1299,7 +1299,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p90",
-          "value": 4.2957942762306764,
+          "value": 4.511934209032257,
           "name": "AI Perf Inter token latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1308,7 +1308,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p95",
-          "value": 5.054008578713019,
+          "value": 5.01983946864224,
           "name": "AI Perf Inter token latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1317,7 +1317,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p99",
-          "value": 6.533263995211064,
+          "value": 7.544434273655333,
           "name": "AI Perf Inter token latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1326,7 +1326,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_avg",
-          "value": 3146.915081408108,
+          "value": 2335.8657294510867,
           "name": "AI Perf Request latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1335,7 +1335,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p50",
-          "value": 1660.7805185,
+          "value": 1475.283186,
           "name": "AI Perf Request latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1344,7 +1344,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p90",
-          "value": 7841.003970700001,
+          "value": 4546.6497205000005,
           "name": "AI Perf Request latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1353,7 +1353,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p95",
-          "value": 11428.954568050009,
+          "value": 7174.211535299999,
           "name": "AI Perf Request latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1362,7 +1362,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p99",
-          "value": 23216.822805250013,
+          "value": 14575.455164429992,
           "name": "AI Perf Request latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1374,29 +1374,29 @@
     {
       "run_id": "001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8",
       "labels": {
-        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_name": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
         "product_version": "3.6",
-        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "deployment_profile": "tp8-aggregated-ep-mtp5",
         "guidellm_loadshape": "aiperf-agentx-128k",
         "gpu_type": "NVIDIA-H200",
         "platform": "OCP",
         "test_harness": "forge-inference-playbooks",
         "benchmark_key": "aiperf-agentx-128k",
         "benchmark_tool": "aiperf",
-        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        "quantization": "native-MXFP8-MXFP4",
+        "served_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+        "quantization": "FP8-block",
         "phase": "benchmark",
-        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "sweep_id": "b843fe33a1d84ae395607fc783ed8fd4",
         "concurrency": "8"
       },
       "metadata": {
-        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "timestamp": "2026-12-13T21:15:31.997582+00:00",
         "run_id": "001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8"
       },
       "kpis": [
         {
           "kpi_id": "aiperf_request_count_avg",
-          "value": 552.0,
+          "value": 483.0,
           "name": "AI Perf Request count avg",
           "unit": "requests",
           "higher_is_better": true,
@@ -1405,7 +1405,7 @@
         },
         {
           "kpi_id": "aiperf_request_throughput_avg",
-          "value": 0.3016385034116712,
+          "value": 0.2639342895252477,
           "name": "AI Perf Request throughput avg",
           "unit": "requests/sec",
           "higher_is_better": true,
@@ -1414,7 +1414,7 @@
         },
         {
           "kpi_id": "aiperf_output_token_throughput_avg",
-          "value": 256.1047505606126,
+          "value": 149.53762746530464,
           "name": "AI Perf Output token throughput avg",
           "unit": "tokens/sec",
           "higher_is_better": true,
@@ -1423,7 +1423,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_avg",
-          "value": 539.2689692880434,
+          "value": 517.3730104637681,
           "name": "AI Perf Time to first token avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1432,7 +1432,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p50",
-          "value": 357.47036199999997,
+          "value": 405.963617,
           "name": "AI Perf Time to first token p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1441,7 +1441,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p90",
-          "value": 946.4198845000017,
+          "value": 742.8103233999999,
           "name": "AI Perf Time to first token p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1450,7 +1450,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p95",
-          "value": 1680.495507049993,
+          "value": 1328.2316522999995,
           "name": "AI Perf Time to first token p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1459,7 +1459,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p99",
-          "value": 3461.3703590600035,
+          "value": 3090.20088632,
           "name": "AI Perf Time to first token p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1468,7 +1468,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_avg",
-          "value": 4.689638690990833,
+          "value": 4.724256675147955,
           "name": "AI Perf Inter token latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1477,7 +1477,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p50",
-          "value": 3.6805419864864866,
+          "value": 4.005249524844721,
           "name": "AI Perf Inter token latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1486,7 +1486,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p90",
-          "value": 7.103344222222222,
+          "value": 7.196685184845391,
           "name": "AI Perf Inter token latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1495,7 +1495,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p95",
-          "value": 8.997708776821096,
+          "value": 8.855301691785714,
           "name": "AI Perf Inter token latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1504,7 +1504,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p99",
-          "value": 14.962104690920437,
+          "value": 16.479977062636767,
           "name": "AI Perf Inter token latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1513,7 +1513,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_avg",
-          "value": 3915.0201363188403,
+          "value": 2756.874463192546,
           "name": "AI Perf Request latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1522,7 +1522,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p50",
-          "value": 2067.9515779999997,
+          "value": 1786.750348,
           "name": "AI Perf Request latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1531,7 +1531,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p90",
-          "value": 8146.518567700002,
+          "value": 5583.636941600001,
           "name": "AI Perf Request latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1540,7 +1540,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p95",
-          "value": 15297.47829809999,
+          "value": 7702.219274299995,
           "name": "AI Perf Request latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1549,7 +1549,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p99",
-          "value": 29860.679760180043,
+          "value": 17968.566490580004,
           "name": "AI Perf Request latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1561,29 +1561,29 @@
     {
       "run_id": "001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16",
       "labels": {
-        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_name": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
         "product_version": "3.6",
-        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "deployment_profile": "tp8-aggregated-ep-mtp5",
         "guidellm_loadshape": "aiperf-agentx-128k",
         "gpu_type": "NVIDIA-H200",
         "platform": "OCP",
         "test_harness": "forge-inference-playbooks",
         "benchmark_key": "aiperf-agentx-128k",
         "benchmark_tool": "aiperf",
-        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        "quantization": "native-MXFP8-MXFP4",
+        "served_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+        "quantization": "FP8-block",
         "phase": "benchmark",
-        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "sweep_id": "b843fe33a1d84ae395607fc783ed8fd4",
         "concurrency": "16"
       },
       "metadata": {
-        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "timestamp": "2026-12-13T21:15:31.997582+00:00",
         "run_id": "001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16"
       },
       "kpis": [
         {
           "kpi_id": "aiperf_request_count_avg",
-          "value": 735.0,
+          "value": 736.0,
           "name": "AI Perf Request count avg",
           "unit": "requests",
           "higher_is_better": true,
@@ -1591,8 +1591,17 @@
           "help": ""
         },
         {
+          "kpi_id": "aiperf_error_request_count_avg",
+          "value": 1.0,
+          "name": "AI Perf Error request count avg",
+          "unit": "requests",
+          "higher_is_better": false,
+          "is_curve": false,
+          "help": ""
+        },
+        {
           "kpi_id": "aiperf_request_throughput_avg",
-          "value": 0.4080313554406148,
+          "value": 0.40218549331646103,
           "name": "AI Perf Request throughput avg",
           "unit": "requests/sec",
           "higher_is_better": true,
@@ -1601,7 +1610,7 @@
         },
         {
           "kpi_id": "aiperf_output_token_throughput_avg",
-          "value": 364.5418746870606,
+          "value": 293.4527872762399,
           "name": "AI Perf Output token throughput avg",
           "unit": "tokens/sec",
           "higher_is_better": true,
@@ -1610,7 +1619,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_avg",
-          "value": 450.4788975891156,
+          "value": 704.672627945652,
           "name": "AI Perf Time to first token avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1619,7 +1628,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p50",
-          "value": 313.395351,
+          "value": 476.24384899999995,
           "name": "AI Perf Time to first token p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1628,7 +1637,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p90",
-          "value": 699.673107,
+          "value": 1384.6248435,
           "name": "AI Perf Time to first token p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1637,7 +1646,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p95",
-          "value": 1635.5295891999983,
+          "value": 2176.62968525,
           "name": "AI Perf Time to first token p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1646,7 +1655,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p99",
-          "value": 2580.5495831,
+          "value": 3876.3686067499984,
           "name": "AI Perf Time to first token p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1655,7 +1664,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_avg",
-          "value": 4.446770751404927,
+          "value": 6.9068495287083564,
           "name": "AI Perf Inter token latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1664,7 +1673,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p50",
-          "value": 3.6037989893828795,
+          "value": 4.987785400085588,
           "name": "AI Perf Inter token latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1673,7 +1682,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p90",
-          "value": 6.499523557227388,
+          "value": 12.388573192175572,
           "name": "AI Perf Inter token latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1682,7 +1691,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p95",
-          "value": 8.575086896281798,
+          "value": 16.363611917201833,
           "name": "AI Perf Inter token latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1691,7 +1700,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p99",
-          "value": 15.425781557196727,
+          "value": 28.28692012299999,
           "name": "AI Perf Inter token latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1700,7 +1709,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_avg",
-          "value": 4069.7266852421767,
+          "value": 4201.043267192935,
           "name": "AI Perf Request latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1709,7 +1718,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p50",
-          "value": 1779.043082,
+          "value": 2339.1590965,
           "name": "AI Perf Request latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1718,7 +1727,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p90",
-          "value": 6505.1963160000005,
+          "value": 9315.739199,
           "name": "AI Perf Request latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1727,7 +1736,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p95",
-          "value": 9430.9436099,
+          "value": 14157.30694375,
           "name": "AI Perf Request latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1736,7 +1745,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p99",
-          "value": 34453.79963719994,
+          "value": 27558.697707149968,
           "name": "AI Perf Request latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1748,29 +1757,29 @@
     {
       "run_id": "001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32",
       "labels": {
-        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_name": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
         "product_version": "3.6",
-        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "deployment_profile": "tp8-aggregated-ep-mtp5",
         "guidellm_loadshape": "aiperf-agentx-128k",
         "gpu_type": "NVIDIA-H200",
         "platform": "OCP",
         "test_harness": "forge-inference-playbooks",
         "benchmark_key": "aiperf-agentx-128k",
         "benchmark_tool": "aiperf",
-        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        "quantization": "native-MXFP8-MXFP4",
+        "served_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+        "quantization": "FP8-block",
         "phase": "benchmark",
-        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "sweep_id": "b843fe33a1d84ae395607fc783ed8fd4",
         "concurrency": "32"
       },
       "metadata": {
-        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "timestamp": "2026-12-13T21:15:31.997582+00:00",
         "run_id": "001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32"
       },
       "kpis": [
         {
           "kpi_id": "aiperf_request_count_avg",
-          "value": 1421.0,
+          "value": 1304.0,
           "name": "AI Perf Request count avg",
           "unit": "requests",
           "higher_is_better": true,
@@ -1779,7 +1788,7 @@
         },
         {
           "kpi_id": "aiperf_request_throughput_avg",
-          "value": 0.7765021490996283,
+          "value": 0.7125677516803333,
           "name": "AI Perf Request throughput avg",
           "unit": "requests/sec",
           "higher_is_better": true,
@@ -1788,7 +1797,7 @@
         },
         {
           "kpi_id": "aiperf_output_token_throughput_avg",
-          "value": 452.38435972006664,
+          "value": 609.1328594682446,
           "name": "AI Perf Output token throughput avg",
           "unit": "tokens/sec",
           "higher_is_better": true,
@@ -1797,7 +1806,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_avg",
-          "value": 535.3964710738916,
+          "value": 1101.0157905743865,
           "name": "AI Perf Time to first token avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1806,7 +1815,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p50",
-          "value": 329.112577,
+          "value": 533.572801,
           "name": "AI Perf Time to first token p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1815,7 +1824,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p90",
-          "value": 959.14576,
+          "value": 2696.8411798,
           "name": "AI Perf Time to first token p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1824,7 +1833,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p95",
-          "value": 1837.8176839999999,
+          "value": 4550.84549835,
           "name": "AI Perf Time to first token p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1833,7 +1842,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p99",
-          "value": 4281.148732799996,
+          "value": 8514.2657441,
           "name": "AI Perf Time to first token p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1842,7 +1851,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_avg",
-          "value": 6.673736475696356,
+          "value": 12.026722589896822,
           "name": "AI Perf Inter token latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1851,7 +1860,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p50",
-          "value": 4.8988779389978205,
+          "value": 8.344821532156367,
           "name": "AI Perf Inter token latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1860,7 +1869,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p90",
-          "value": 11.265893193548386,
+          "value": 23.417765838106,
           "name": "AI Perf Inter token latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1869,7 +1878,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p95",
-          "value": 13.740154598647125,
+          "value": 31.648316641072427,
           "name": "AI Perf Inter token latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1878,7 +1887,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p99",
-          "value": 25.255380181960767,
+          "value": 53.350102942949306,
           "name": "AI Perf Inter token latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1887,7 +1896,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_avg",
-          "value": 3937.1847714890923,
+          "value": 8008.321875733895,
           "name": "AI Perf Request latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1896,7 +1905,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p50",
-          "value": 2204.657522,
+          "value": 3922.1812765,
           "name": "AI Perf Request latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -1905,7 +1914,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p90",
-          "value": 9033.393542,
+          "value": 16361.869532400002,
           "name": "AI Perf Request latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -1914,7 +1923,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p95",
-          "value": 13215.419426999999,
+          "value": 27209.034499699974,
           "name": "AI Perf Request latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -1923,7 +1932,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p99",
-          "value": 24690.051202399947,
+          "value": 58821.312667390266,
           "name": "AI Perf Request latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -1935,29 +1944,29 @@
     {
       "run_id": "001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64",
       "labels": {
-        "model_name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model_name": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
         "product_version": "3.6",
-        "deployment_profile": "1x-tp8-aggregated-dspark5",
+        "deployment_profile": "tp8-aggregated-ep-mtp5",
         "guidellm_loadshape": "aiperf-agentx-128k",
         "gpu_type": "NVIDIA-H200",
         "platform": "OCP",
         "test_harness": "forge-inference-playbooks",
         "benchmark_key": "aiperf-agentx-128k",
         "benchmark_tool": "aiperf",
-        "served_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        "quantization": "native-MXFP8-MXFP4",
+        "served_model": "RedHatAI/NVIDIA-Nemotron-3-Ultra-550B-A55B-FP8-block",
+        "quantization": "FP8-block",
         "phase": "benchmark",
-        "sweep_id": "83c2359ef0cf4134884ee72abda2a7d3",
+        "sweep_id": "b843fe33a1d84ae395607fc783ed8fd4",
         "concurrency": "64"
       },
       "metadata": {
-        "timestamp": "2026-12-09T08:27:11.694000+00:00",
+        "timestamp": "2026-12-13T21:15:31.997582+00:00",
         "run_id": "001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64"
       },
       "kpis": [
         {
           "kpi_id": "aiperf_request_count_avg",
-          "value": 2608.0,
+          "value": 414.0,
           "name": "AI Perf Request count avg",
           "unit": "requests",
           "higher_is_better": true,
@@ -1966,7 +1975,7 @@
         },
         {
           "kpi_id": "aiperf_request_throughput_avg",
-          "value": 1.4251350992362775,
+          "value": 0.22499992381514805,
           "name": "AI Perf Request throughput avg",
           "unit": "requests/sec",
           "higher_is_better": true,
@@ -1975,7 +1984,7 @@
         },
         {
           "kpi_id": "aiperf_output_token_throughput_avg",
-          "value": 998.1847327733601,
+          "value": 85.94073177008015,
           "name": "AI Perf Output token throughput avg",
           "unit": "tokens/sec",
           "higher_is_better": true,
@@ -1984,7 +1993,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_avg",
-          "value": 928.6727145161043,
+          "value": 49680.17509158212,
           "name": "AI Perf Time to first token avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -1993,7 +2002,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p50",
-          "value": 381.503712,
+          "value": 49223.535658,
           "name": "AI Perf Time to first token p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -2002,7 +2011,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p90",
-          "value": 2045.8846334,
+          "value": 72823.12705439999,
           "name": "AI Perf Time to first token p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -2011,7 +2020,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p95",
-          "value": 3012.255058050002,
+          "value": 78605.07181774997,
           "name": "AI Perf Time to first token p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -2020,7 +2029,7 @@
         },
         {
           "kpi_id": "aiperf_time_to_first_token_p99",
-          "value": 12313.95193169,
+          "value": 108378.31565405999,
           "name": "AI Perf Time to first token p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -2029,7 +2038,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_avg",
-          "value": 14.568366881156802,
+          "value": 508.9810523822928,
           "name": "AI Perf Inter token latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -2038,7 +2047,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p50",
-          "value": 10.71300390291262,
+          "value": 501.9057220598297,
           "name": "AI Perf Inter token latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -2047,7 +2056,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p90",
-          "value": 27.816890222333445,
+          "value": 632.5510524919056,
           "name": "AI Perf Inter token latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -2056,7 +2065,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p95",
-          "value": 36.256295962330995,
+          "value": 674.8727149192061,
           "name": "AI Perf Inter token latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -2065,7 +2074,7 @@
         },
         {
           "kpi_id": "aiperf_inter_token_latency_p99",
-          "value": 69.83599885042858,
+          "value": 848.5967239760002,
           "name": "AI Perf Inter token latency p99",
           "unit": "ms",
           "higher_is_better": false,
@@ -2074,7 +2083,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_avg",
-          "value": 9240.348257789494,
+          "value": 221551.41183485024,
           "name": "AI Perf Request latency avg",
           "unit": "ms",
           "higher_is_better": false,
@@ -2083,7 +2092,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p50",
-          "value": 4087.5059189999997,
+          "value": 160315.96093099998,
           "name": "AI Perf Request latency p50",
           "unit": "ms",
           "higher_is_better": false,
@@ -2092,7 +2101,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p90",
-          "value": 21774.007906000017,
+          "value": 455632.87156829995,
           "name": "AI Perf Request latency p90",
           "unit": "ms",
           "higher_is_better": false,
@@ -2101,7 +2110,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p95",
-          "value": 34511.35417535,
+          "value": 580373.6637661997,
           "name": "AI Perf Request latency p95",
           "unit": "ms",
           "higher_is_better": false,
@@ -2110,7 +2119,7 @@
         },
         {
           "kpi_id": "aiperf_request_latency_p99",
-          "value": 75388.62962899984,
+          "value": 893306.56403753,
           "name": "AI Perf Request latency p99",
           "unit": "ms",
           "higher_is_better": false,

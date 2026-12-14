@@ -149,7 +149,7 @@ Parameters:
     Description: Maximum automated watch observations per dispatch.
   ImportButtonEnabled:
     Type: String
-    Default: 'false'
+    Default: 'true'
     AllowedValues: ['false', 'true']
     Description: >-
       Allow recovery to publish a fresh action under the repository readiness
