@@ -274,7 +274,8 @@ class ExecutionStore:
                     or check_id < row['next_check_id'] or received_at <= row['released_at']):
             return False
         self.rows[key] = {'attempt_id': attempt_id, 'status': 'claiming',
-                          'check_id': check_id, 'selection': identity['external_id'],
+                          'check_id': check_id, 'action_check_id': check_id,
+                          'selection': identity['external_id'],
                           'delivery_id': delivery}
         return True
 
@@ -283,7 +284,7 @@ class ExecutionStore:
             self.before_update(status)
         row = self.rows[key]
         if any(row.get(field) != owner.get(field) for field in
-               ('attempt_id', 'status', 'admitted_run')):
+               ('attempt_id', 'status', 'check_id', 'admitted_run')):
             return False
         row.update(status=status, **fields)
         return True
@@ -394,6 +395,9 @@ class ImportService:
                 update = json.loads(body)
                 self.patches.append((check_id, update))
                 self.checks[check_id].update(update)
+                assert 'conclusion' not in update or isinstance(update['conclusion'], str)
+                if self.checks[check_id].get('conclusion'):
+                    self.checks[check_id]['status'] = 'completed'
                 if self.after_patch:
                     self.after_patch()
             result = dict(self.checks[check_id])
@@ -470,6 +474,137 @@ def service(monkeypatch):
     return ImportService(monkeypatch)
 
 
+def test_separate_execution_identity_binds_dispatch_admission_and_outcome(service, monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(service.check, 'utcnow',
+                        lambda: datetime.fromtimestamp(service.now, timezone.utc))
+    service.click()
+    owner = service.owner
+    execution = owner['check_id']
+    assert owner['action_check_id'] == CHECK_ID and execution > CHECK_ID
+    action = copy.deepcopy(service.checks[CHECK_ID])
+    assert action['status'] == 'completed' and action['conclusion'] == 'neutral'
+    assert action['actions'] == []
+    assert service.checks[execution]['status'] == 'in_progress'
+    assert not service.checks[execution].get('conclusion')
+    inputs = service.posts[0]['inputs']
+    claims = service.check.verify_attestation(inputs['import_attestation'], DISPATCH_SECRET, {
+        'check_run_id': execution, 'attempt_id': owner['attempt_id']})
+    assert claims['check_run_id'] != CHECK_ID
+    assert not service.store.admit_execution(service.key, CHECK_ID, owner['attempt_id'], 101, service.now)
+    assert service.admit() == 204
+    service.click('duplicate-original-click')
+    assert len(service.posts) == 1 and len(service.checks) == 2
+    target = {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': execution,
+              'head_sha': HEAD, 'run_id': RUN, 'workspace': WORKSPACE,
+              'attempt_id': owner['attempt_id']}
+    plan = {**target, 'mode': 'unchanged', 'tested_revision': HEAD}
+    service.check.report_outcome(target, plan, '', 'https://github.com/example/actions/runs/101',
+                                 'success', 'skipped', 'success')
+    result = copy.deepcopy(service.checks[execution])
+    service.new_run('completed', 'success')
+    service.recover(check_id=execution)
+    assert service.owner['status'] == 'released'
+    assert service.owner['next_check_id'] > execution
+    assert service.checks[execution] == result and service.checks[CHECK_ID] == action
+    service.check.report_outcome(target, plan, '', 'https://github.com/example/actions/runs/101',
+                                 'failure', 'failure', 'failure')
+    assert service.checks[execution] == result
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'crash'])
+def test_execution_creation_lost_response_never_replays_or_dispatches(service, failure):
+    def lose_response():
+        service.after_post_check = None
+        if failure == 'timeout':
+            raise TransientError('creation accepted, response lost')
+        raise RuntimeError('worker terminated after check creation')
+
+    service.after_post_check = lose_response
+    if failure == 'crash':
+        with pytest.raises(RuntimeError):
+            service.click()
+    else:
+        service.click()
+    assert service.owner['status'] == 'claiming'
+    assert service.owner['check_id'] == service.owner['action_check_id'] == CHECK_ID
+    assert len(service.checks) == 2 and not service.posts
+    orphan = copy.deepcopy(service.checks[CHECK_ID + 1])
+    service.click('redelivered-original')
+    assert len(service.checks) == 2 and not service.posts
+    service.recover()
+    assert service.owner['status'] == 'released'
+    assert service.owner['next_check_id'] > CHECK_ID + 1
+    assert service.checks[CHECK_ID + 1] == orphan
+    assert not service.posts
+
+
+def test_recovery_between_execution_creation_and_binding_fences_returned_id(service):
+    def recover_before_bind():
+        service.after_post_check = None
+        service.recover()
+
+    service.after_post_check = recover_before_bind
+    service.click()
+    assert service.owner['status'] == 'released'
+    assert service.owner['check_id'] == CHECK_ID
+    assert not service.posts and not service.queue.sent
+    assert service.checks[CHECK_ID + 1]['status'] == 'in_progress'
+    assert service.owner['next_check_id'] > CHECK_ID + 1
+    assert not service.store.admit_execution(service.key, CHECK_ID + 1,
+                                             service.owner['attempt_id'], 101, service.now)
+
+
+def test_late_creation_result_cannot_replace_a_successor_owner(service):
+    def replace_before_bind():
+        service.after_post_check = None
+        service.recover()
+        service.now += 1
+        service.click('new-owner', service.owner['next_check_id'])
+
+    service.after_post_check = replace_before_bind
+    service.click()
+    assert service.owner['status'] == 'dispatched'
+    assert service.owner['action_check_id'] == CHECK_ID + 2
+    assert service.owner['check_id'] == CHECK_ID + 3
+    assert len(service.posts) == 1
+    assert service.posts[0]['inputs']['check_run_id'] == str(CHECK_ID + 3)
+    assert service.checks[CHECK_ID + 1]['status'] == 'in_progress'
+
+
+def test_lost_binding_acknowledgement_never_dispatches_on_redelivery(service):
+    def lose_binding_ack(status):
+        if status == 'claiming':
+            service.store.before_update = None
+            service.store.rows[service.key]['check_id'] = CHECK_ID + 1
+            raise TransientError('binding accepted; response lost')
+
+    service.store.before_update = lose_binding_ack
+    service.click()
+    assert service.owner['check_id'] == CHECK_ID + 1
+    service.click('retry-binding')
+    assert not service.posts and len(service.checks) == 2
+    service.recover()
+    assert service.owner['status'] == 'released'
+    assert not service.posts
+
+
+@pytest.mark.parametrize('attempt_written', [False, True])
+def test_legacy_claiming_row_recovers_without_reopening_completed_check(service, attempt_written):
+    service.store.rows[service.key] = {
+        'attempt_id': ATTEMPT, 'status': 'claiming', 'check_id': CHECK_ID,
+        'selection': service.action_ids[CHECK_ID], 'delivery_id': DELIVERY}
+    if attempt_written:
+        service.checks[CHECK_ID]['external_id'] += f':{ATTEMPT}'
+    legacy = copy.deepcopy(service.checks[CHECK_ID])
+    service.recover()
+    assert service.owner['status'] == 'released'
+    assert service.checks[CHECK_ID] == legacy
+    assert service.checks[service.owner['next_check_id']]['conclusion'] == 'action_required'
+    assert not service.posts and not service.patches
+
+
 @pytest.mark.parametrize('change_head', [False, True])
 def test_atomic_pr_claim_prevents_cross_check_dispatch_and_delayed_clicks(service, change_head):
     def concurrent_click():
@@ -496,7 +631,8 @@ def test_atomic_pr_claim_prevents_cross_check_dispatch_and_delayed_clicks(servic
     assert len(service.posts) == 1
     service.click('intentional-reimport', replacement_id)
     assert len(service.posts) == 2
-    assert service.posts[1]['inputs']['check_run_id'] == str(replacement_id)
+    assert service.posts[1]['inputs']['check_run_id'] == str(service.owner['check_id'])
+    assert service.owner['action_check_id'] == replacement_id
 
 
 def test_recovery_fences_worker_before_post_and_preserves_old_check(service):
@@ -508,11 +644,11 @@ def test_recovery_fences_worker_before_post_and_preserves_old_check(service):
     service.click()
     assert not service.posts
     assert service.owner['status'] == 'released'
-    assert service.checks[CHECK_ID]['status'] == 'in_progress'
+    assert service.checks[CHECK_ID]['conclusion'] == 'neutral'
     assert len(service.patches) == 1
 
 
-def test_claim_patch_accepted_confirmation_get_failed_then_recover(service):
+def test_execution_created_and_bound_confirmation_get_failed_then_recover(service):
     def fail_confirmation():
         service.after_get = None
         raise TransientError('confirmation GET unavailable')
@@ -520,17 +656,18 @@ def test_claim_patch_accepted_confirmation_get_failed_then_recover(service):
     service.after_patch = lambda: setattr(service, 'after_get', fail_confirmation)
     service.click()
     assert service.owner['status'] == 'claiming'
-    assert service.checks[CHECK_ID]['status'] == 'in_progress'
+    assert service.checks[service.owner['check_id']]['status'] == 'in_progress'
     assert service.posts == []
     service.recover()
     assert service.owner['status'] == 'released'
-    assert service.checks[CHECK_ID + 1]['conclusion'] == 'action_required'
+    successor = service.owner['next_check_id']
+    assert service.checks[successor]['conclusion'] == 'action_required'
     service.recover('replayed-after-release')
     service.now += 1
     service.after_patch = None
-    service.click('new-click', CHECK_ID + 1)
+    service.click('new-click', successor)
     service.recover('replayed-after-successor')
-    assert service.owner['check_id'] == CHECK_ID + 1 and len(service.posts) == 1
+    assert service.owner['action_check_id'] == successor and len(service.posts) == 1
 
 
 def test_crash_after_reserving_post_never_allows_redelivery_to_dispatch(service):
@@ -573,7 +710,7 @@ def test_worker_admission_callback_uses_actual_signed_workflow_run_id(service, m
 
     monkeypatch.setattr(service.check, 'build_opener', lambda *_: Opener())
     service.click()
-    claims = {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': CHECK_ID,
+    claims = {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': service.owner['check_id'],
               'attempt_id': service.owner['attempt_id']}
     url = 'https://example.test' + worker.ADMISSION_PATH
     service.check.admit_dispatch(url, 101, claims, DISPATCH_SECRET)
@@ -592,17 +729,17 @@ def test_terminal_report_accepted_even_if_reporter_failed_and_read_was_stale(ser
 
     def outcome_after_last_read():
         service.after_get = None
-        service.checks[CHECK_ID].update(status='completed', conclusion='success')
+        service.checks[service.owner['check_id']].update(status='completed', conclusion='success')
 
     service.after_get = outcome_after_last_read
     service.imported = True
     service.recover()
-    assert service.checks[CHECK_ID]['conclusion'] == 'success'
+    assert service.checks[service.owner['check_id']]['conclusion'] == 'success'
     assert service.owner['status'] == 'released'
-    assert service.checks[CHECK_ID + 1]['external_id'].split(':')[3].startswith('imported.')
+    assert service.checks[service.owner['next_check_id']]['external_id'].split(':')[3].startswith('imported.')
     assert [check_id for check_id, _ in service.patches] == [CHECK_ID]
     service.watch(0)
-    assert len(service.checks) == 2
+    assert len(service.checks) == 3
 
 
 @pytest.mark.parametrize('status', ['waiting', 'pending', 'queued', 'in_progress', 'unknown'])
@@ -613,14 +750,14 @@ def test_known_active_or_approval_waiting_run_never_expires_the_pr_owner(service
     service.recover()
     service.watch()
     assert service.owner['status'] == 'dispatched'
-    assert len(service.checks) == 1
+    assert len(service.checks) == 2
     assert service.admit() == 409
     # Even a report that has already landed cannot prove the run is terminal.
-    service.checks[CHECK_ID].update(status='completed', conclusion='success')
+    service.checks[service.owner['check_id']].update(status='completed', conclusion='success')
     refreshed = service.publish()
     service.click('click-while-run-is-owned', refreshed)
     assert service.owner['status'] == 'dispatched'
-    assert service.owner['check_id'] == CHECK_ID
+    assert service.owner['check_id'] == CHECK_ID + 1
     assert len(service.posts) == 1
 
 
@@ -650,13 +787,13 @@ def test_fresh_click_reconciles_a_report_after_the_last_watch(service):
     service.now += 60
     assert service.admit() == 204
     run.update(status='completed', conclusion='success')
-    target = {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': CHECK_ID,
+    target = {'repository': REPOSITORY, 'pr_number': 34, 'check_run_id': service.owner['check_id'],
               'head_sha': HEAD, 'run_id': RUN, 'workspace': WORKSPACE,
               'attempt_id': service.owner['attempt_id']}
     plan = {**target, 'mode': 'unchanged', 'tested_revision': HEAD}
     service.check.report_outcome(target, plan, '', 'https://github.com/example/actions/runs/101',
                                  'success', 'skipped', 'success')
-    outcome = copy.deepcopy(service.checks[CHECK_ID])
+    outcome = copy.deepcopy(service.checks[service.owner['check_id']])
     assert outcome['output']['title'] == 'Evidence already current'
 
     refreshed = service.publish()
@@ -668,9 +805,9 @@ def test_fresh_click_reconciles_a_report_after_the_last_watch(service):
     assert service.owner['status'] == 'released'
     successor = service.owner['next_check_id']
     assert successor > refreshed
-    assert service.checks[CHECK_ID] == outcome
+    assert service.checks[target['check_run_id']] == outcome
     assert len(service.posts) == 1
-    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID]
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, target['check_run_id']]
 
     service.now += 1
     service.click('settle-late-report', refreshed)  # A redelivery cannot dispatch.
@@ -706,7 +843,7 @@ def test_ambiguous_dispatch_requires_expiry_and_a_fresh_click(service):
     assert len(service.posts) == 1
     service.dispatch_error = None
     service.now += 1
-    service.click('fresh-authorization', CHECK_ID + 1)
+    service.click('fresh-authorization', service.owner['next_check_id'])
     assert len(service.posts) == 2
 
 
@@ -736,7 +873,7 @@ def test_pending_workflow_admission_wins_race_against_recovery(service):
     service.recover()
     assert service.owner['status'] == 'uncertain'
     assert service.owner['admitted_run'] == 101
-    assert len(service.checks) == 1
+    assert len(service.checks) == 2
     assert service.admit(run_id=102) == 409
     assert service.admit(secret='wrong') == 401
 
@@ -753,7 +890,7 @@ def test_lost_watch_handoff_redelivers_without_another_dispatch(service):
     assert service.owner['watch_pending'] is False
     assert len(service.posts) == len(service.queue.sent) == 1
     service.new_run()
-    service.checks[CHECK_ID].update(status='completed', conclusion='success')
+    service.checks[service.owner['check_id']].update(status='completed', conclusion='success')
     service.watch()
     assert service.owner['status'] == 'released'
     assert service.checks[service.owner['next_check_id']]['head_sha'] == service.head
@@ -797,7 +934,7 @@ def test_empty_workflow_listing_observations_honor_the_real_queue_budget(service
     assert [message['iteration'] for message, _ in service.queue.sent] == [1, 2, 3]
     assert service.owner['status'] == 'uncertain'
     assert len(service.posts) == 1
-    assert len(service.checks) == 1
+    assert len(service.checks) == 2
 
 
 def test_known_run_404_is_reobserved_but_never_authorizes_recovery(service):
@@ -813,7 +950,7 @@ def test_known_run_404_is_reobserved_but_never_authorizes_recovery(service):
     service.watch(0)
     assert [message['iteration'] for message, _ in service.queue.sent] == [1, 2]
     service.new_run()
-    service.checks[CHECK_ID].update(status='completed', conclusion='success')
+    service.checks[service.owner['check_id']].update(status='completed', conclusion='success')
     service.watch(1)
     assert service.owner['status'] == 'released'
 
@@ -824,13 +961,13 @@ def test_watch_can_close_before_handoff_acknowledgement_without_regression(servi
     def consume_before_return(message, delay_seconds):
         original_send(message, delay_seconds)
         service.new_run('completed', 'success')
-        service.checks[CHECK_ID].update(status='completed', conclusion='success')
+        service.checks[service.owner['check_id']].update(status='completed', conclusion='success')
         service.watch()
 
     monkeypatch.setattr(service.queue, 'send', consume_before_return)
     service.click()
     assert service.owner['status'] == 'released'
-    assert len(service.posts) == 1 and len(service.checks) == 2
+    assert len(service.posts) == 1 and len(service.checks) == 3
 
 
 def test_recovery_resumes_after_lost_successor_creation_without_overwriting(service):
@@ -847,7 +984,7 @@ def test_recovery_resumes_after_lost_successor_creation_without_overwriting(serv
     assert service.owner['status'] == 'closed'
     service.recover()
     assert service.owner['status'] == 'released'
-    assert sorted(service.checks) == [CHECK_ID, CHECK_ID + 1]
+    assert sorted(service.checks) == [CHECK_ID, CHECK_ID + 1, CHECK_ID + 2]
 
 
 def test_recovery_resumes_when_successor_creation_precedes_release_ack(service):
@@ -863,11 +1000,11 @@ def test_recovery_resumes_when_successor_creation_precedes_release_ack(service):
     with pytest.raises(TransientError):
         service.recover()
     assert service.owner['status'] == 'closed'
-    created = copy.deepcopy(service.checks[CHECK_ID + 1])
+    created = copy.deepcopy(service.checks[CHECK_ID + 2])
     service.recover()
     assert service.owner['status'] == 'released'
-    assert service.checks[CHECK_ID + 1] == created
-    assert len(service.checks) == 2 and len(service.patches) == 1
+    assert service.checks[CHECK_ID + 2] == created
+    assert len(service.checks) == 3 and len(service.patches) == 1
 
 
 def test_a_late_recovery_creation_cannot_overwrite_or_retire_a_new_owner(service):
@@ -878,20 +1015,22 @@ def test_a_late_recovery_creation_cannot_overwrite_or_retire_a_new_owner(service
         service.before_post_check = None
         service.recover('concurrent-recovery')
         service.now += 1
-        service.click('click-replacement', CHECK_ID + 1)
+        service.click('click-replacement', service.owner['next_check_id'])
 
     service.before_post_check = second_recovery_wins
     service.recover()
     assert service.owner['status'] == 'dispatched'
-    assert service.owner['check_id'] == CHECK_ID + 1
-    assert service.checks[CHECK_ID + 1]['status'] == 'in_progress'
-    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID + 1]
-    service.click('late-old-generation', CHECK_ID + 2)
+    assert service.owner['check_id'] == CHECK_ID + 3
+    assert service.checks[CHECK_ID + 3]['status'] == 'in_progress'
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID + 2]
+    service.click('late-old-generation', CHECK_ID + 4)
     assert len(service.posts) == 2
 
 
-def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service):
+@pytest.mark.parametrize('imported', [False, True])
+def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service, imported):
     service.click()
+    service.imported = imported
     service.new_run()
     first_attempt = service.owner['attempt_id']
 
@@ -899,38 +1038,89 @@ def test_delayed_successor_is_clickable_after_a_second_owner_has_settled(service
         service.before_post_check = None
         service.recover('concurrent-first-recovery')
         service.now += 1
-        service.click('click-first-replacement', CHECK_ID + 1)
+        service.click('click-first-replacement', service.owner['next_check_id'])
         service.new_run(run_id=102)
-        service.checks[CHECK_ID + 1].update(status='completed', conclusion='success')
+        service.checks[service.owner['check_id']].update(status='completed', conclusion='success')
         service.watch()
         assert service.owner['status'] == 'released'
-        assert service.owner['next_check_id'] == CHECK_ID + 2
+        assert service.owner['next_check_id'] == CHECK_ID + 4
 
     # Pause the first recovery inside the check creation request, after all
     # its reads. A second publisher settles A, then B dispatches and settles.
     service.before_post_check = finish_second_owner_before_first_post
     service.recover()
-    delayed = CHECK_ID + 3
+    delayed = CHECK_ID + 5
     assert service.checks[delayed]['external_id'].endswith(f':ready-{first_attempt}')
     assert service.publish() == delayed
-    assert len(service.checks) == 4
-    assert service.checks[CHECK_ID]['status'] == 'in_progress'
-    assert service.checks[CHECK_ID + 1]['conclusion'] == 'success'
-    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID + 1]
+    assert len(service.checks) == 6
+    assert service.checks[CHECK_ID + 1]['status'] == 'in_progress'
+    assert service.checks[CHECK_ID + 3]['conclusion'] == 'success'
+    assert [check_id for check_id, _ in service.patches] == [CHECK_ID, CHECK_ID + 2]
 
     service.now += 1
-    service.click('click-obsolete-second-successor', CHECK_ID + 2)
+    service.click('click-obsolete-second-successor', CHECK_ID + 4)
     assert len(service.posts) == 2
     service.click('click-newest-publication', delayed)
     assert len(service.posts) == 3
-    assert service.posts[-1]['inputs']['check_run_id'] == str(delayed)
+    assert service.posts[-1]['inputs']['check_run_id'] == str(service.owner['check_id'])
+    assert service.owner['action_check_id'] == delayed
+    if imported:
+        assert service.checks[CHECK_ID + 4]['conclusion'] == 'success'
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_imported_success_worker_click_requires_enabled_publication(service, enabled):
+    service.imported = True
+    publication = service.add_check(enabled=enabled)
+    assert service.checks[publication]['conclusion'] == 'success'
+    # Simulate an action event even for a disabled green check.
+    service.click('imported-click', publication)
+    assert len(service.posts) == int(enabled)
+    if enabled:
+        assert service.owner['action_check_id'] == publication
+        assert service.checks[publication]['conclusion'] == 'neutral'
+        assert service.checks[service.owner['check_id']]['status'] == 'in_progress'
+    else:
+        assert service.owner is None
+
+
+def test_execution_success_with_reimport_title_cannot_be_clicked(service):
+    service.imported = True
+    publication = service.publish()
+    service.click('imported-click', publication)
+    execution = service.owner['check_id']
+    service.checks[execution].update(status='completed', conclusion='success',
+                                    output={'title': service.check.IMPORTED_ACTION_TITLE})
+    service.new_run()
+    service.recover(check_id=publication)
+    successor = service.owner['next_check_id']
+    assert service.checks[successor]['conclusion'] == 'success'
+    assert service.check.action_ready(service.checks[successor])
+    service.now += 1
+    service.click('forged-outcome-click', execution)
+    assert len(service.posts) == 1
+    service.click('intentional-reimport', successor)
+    assert len(service.posts) == 2
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_recovery_publishes_green_imported_successor_with_readiness(service, enabled):
+    service.click()
+    service.new_run()
+    service.imported = True
+    service.runtime.settings = worker_settings(action_enabled=enabled)
+    service.recover()
+    assert service.owner['status'] == 'released'
+    successor = service.owner['next_check_id']
+    assert service.checks[successor]['conclusion'] == 'success'
+    assert service.check.action_ready(service.checks[successor]) is enabled
 
 
 @pytest.mark.parametrize('restore_head', [False, True])
 def test_released_owner_reprompts_only_when_action_is_below_the_pr_floor(service, restore_head):
     service.click()
     service.new_run('completed', 'success')
-    service.checks[CHECK_ID].update(status='completed', conclusion='neutral')
+    service.checks[service.owner['check_id']].update(status='completed', conclusion='neutral')
     old_action = service.publish()
     service.head = 'b' * 40
     service.click('settle-on-b', service.publish())
@@ -945,7 +1135,7 @@ def test_released_owner_reprompts_only_when_action_is_below_the_pr_floor(service
         count = len(service.checks)
         service.click('exact-floor', floor)
         assert len(service.posts) == 2
-        assert len(service.checks) == count  # A click at the floor does not republish.
+        assert len(service.checks) == count + 1  # Only the execution check is created.
         return
 
     service.head = HEAD
@@ -968,7 +1158,8 @@ def test_released_owner_reprompts_only_when_action_is_below_the_pr_floor(service
     assert len(service.checks) == count + 1 and len(service.posts) == 1
     service.click('fresh-restored-head', successor)
     assert len(service.posts) == 2
-    assert service.posts[-1]['inputs']['check_run_id'] == str(successor)
+    assert service.posts[-1]['inputs']['check_run_id'] == str(service.owner['check_id'])
+    assert service.owner['action_check_id'] == successor
 
 
 def test_recovery_waits_for_reopened_pr_to_publish_successor(service):
@@ -977,18 +1168,18 @@ def test_recovery_waits_for_reopened_pr_to_publish_successor(service):
     service.open = False
     service.recover()
     assert service.owner['status'] == 'closed'
-    assert len(service.checks) == 1
+    assert len(service.checks) == 2
     assert service.admit() == 409
 
     service.open = True
-    assert service.publish() == CHECK_ID  # Ordinary reopen refresh preserves the old check.
+    assert service.publish() == CHECK_ID + 1  # Reopen preserves the execution check.
     service.recover('recovery-after-reopen')
     assert service.owner['status'] == 'released'
-    assert service.owner['next_check_id'] == CHECK_ID + 1
-    assert service.checks[CHECK_ID]['status'] == 'in_progress'
+    assert service.owner['next_check_id'] == CHECK_ID + 2
+    assert service.checks[CHECK_ID + 1]['status'] == 'in_progress'
     assert [check_id for check_id, _ in service.patches] == [CHECK_ID]
     service.now += 1
-    service.click('click-after-reopen', CHECK_ID + 1)
+    service.click('click-after-reopen', service.owner['next_check_id'])
     assert len(service.posts) == 2
 
 
@@ -1014,12 +1205,12 @@ def test_enabled_recovery_waits_for_an_actionable_successor(service, monkeypatch
     assert len(service.posts) == 1
 
     monkeypatch.setattr(service.check, 'discover', original)
-    assert service.publish() == CHECK_ID
+    assert service.publish() == CHECK_ID + 1
     service.recover('report-valid-again')
     assert service.owner['status'] == 'released'
     successor = service.owner['next_check_id']
     assert service.checks[successor]['conclusion'] == 'action_required'
-    assert service.checks[CHECK_ID]['status'] == 'in_progress'
+    assert service.checks[CHECK_ID + 1]['status'] == 'in_progress'
     assert [check_id for check_id, _ in service.patches] == [CHECK_ID]
     service.now += 1
     service.click('fresh-after-recovery', successor)
@@ -1037,10 +1228,10 @@ def test_recovery_rechecks_live_permission_and_does_not_enable_readiness(service
     service.permission = 'maintain'
     service.runtime.settings = replace(service.runtime.settings, action_enabled=False)
     service.recover('authorized')
-    assert service.checks[CHECK_ID + 1]['conclusion'] == 'neutral'
+    assert service.checks[service.owner['next_check_id']]['conclusion'] == 'neutral'
     assert service.owner['status'] == 'released'
     service.now += 1
-    service.click('forged-click-on-neutral', CHECK_ID + 1)
+    service.click('forged-click-on-neutral', service.owner['next_check_id'])
     assert len(service.posts) == 1
 
 
@@ -1065,10 +1256,10 @@ def test_legacy_watch_cannot_touch_successor_and_bad_queue_records_are_retried(s
     service.new_run()
     service.recover()
     service.now += 1
-    service.click('fresh', CHECK_ID + 1)
+    service.click('fresh', service.owner['next_check_id'])
     worker.process({'v': 1, 'stage': 'reconcile', 'payload': click_payload(),
                     'delivery': 'legacy-restore'}, service.runtime, service.check)
-    assert service.owner['check_id'] == CHECK_ID + 1
+    assert service.owner['check_id'] == CHECK_ID + 3
     assert len(service.patches) == 2
     response = worker.handler({'Records': [{'messageId': 'bad', 'body': 'not JSON'}]})
     assert response == {'batchItemFailures': [{'itemIdentifier': 'bad'}]}
@@ -1142,10 +1333,10 @@ def test_store_update_request_contract_covers_every_durable_method():
     assert key != store.execution_key(REPOSITORY, 35)
     assert key != store.execution_key('other/repo', 34)
     assert store.claim_execution(key, identity(), ATTEMPT, DELIVERY, 42)
-    assert store.advance_execution(key, {'attempt_id': ATTEMPT, 'status': 'claiming'},
+    assert store.advance_execution(key, {'attempt_id': ATTEMPT, 'status': 'claiming', 'check_id': CHECK_ID},
                                    'sending', watch_pending=True, attestation_deadline=942)
     assert store.admit_execution(key, CHECK_ID, ATTEMPT, 11, 42)
-    owner = {'attempt_id': ATTEMPT, 'status': 'sending', 'admitted_run': 11}
+    owner = {'attempt_id': ATTEMPT, 'status': 'sending', 'admitted_run': 11, 'check_id': CHECK_ID}
     assert store.advance_execution(key, owner, 'closed', watch_pending=False)
     owner['status'] = 'closed'
     assert store.advance_execution(key, owner, 'released', released_at=44, next_check_id=901)
@@ -1183,6 +1374,19 @@ def test_store_rejects_a_malformed_update_request_before_dynamodb():
         store._update('k', 'SET x = :value', {':value': 1},
                       'attribute_exists(pk) AND attempt_id = :attempt')
     assert table.calls == []
+
+
+def test_execution_binding_cas_compares_the_previous_check_identity():
+    table = Table()
+    store = DurableStore(table=table)
+    owner = {'attempt_id': ATTEMPT, 'status': 'claiming', 'check_id': CHECK_ID}
+    assert store.advance_execution('key', owner, 'claiming', check_id=CHECK_ID + 1)
+    call = table.calls[-1]
+    _assert_dynamodb_update_contract(call)
+    assert 'check_id = :check' in call['ConditionExpression']
+    assert call['ExpressionAttributeValues'][':check'] == CHECK_ID
+    assert call['ExpressionAttributeValues'][':new_check_id'] == CHECK_ID + 1
+    assert 'attribute_not_exists(admitted_run)' in call['ConditionExpression']
 
 
 def test_queue_sends_json_and_clamps_delay():

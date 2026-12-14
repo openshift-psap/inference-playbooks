@@ -15,9 +15,22 @@ reviews:
           should contain. Explain the benefit and give the landing order, noting
           when either order works. Keep tests, docs, and generated outputs with
           the change they support.
-          If the diff is cohesive but the description omits an impact, identify
-          that impact and ask the author to update the description. Otherwise,
-          if no split or description update is warranted, pass.
+          Fail if you recommend a specific split. Otherwise, pass, even if the
+          PR description omits an impact. Give description feedback only in the
+          separate "PR description covers material impacts" check.
+      - name: PR description covers material impacts
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Compare the full diff with the author-written PR description, excluding
+          generated summaries. Evaluate coverage regardless of whether a split
+          is warranted.
+          Warn only if the description omits a material impact on users,
+          operators, contributors, compatibility, or shared behavior. For each
+          omission, identify the concrete impact and the changed path that shows
+          it, and suggest concise text the author can add to the description.
+          Otherwise, pass. Accept equivalent wording; do not require a
+          file-by-file inventory or implementation minutiae.
   finishing_touches:
     autofix:
       enabled: false
