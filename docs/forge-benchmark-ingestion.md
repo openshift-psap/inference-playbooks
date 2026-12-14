@@ -12,6 +12,11 @@ retain the audit trail without publishing private node-selector values.
 
 This page describes post-merge ingestion and backfill. For importing directly
 into an open recipe PR, see the [maintainer workflow](../tests/forge/README.md#maintainer-workflow-open-pr).
+The optional App-owned **Import latest data** check action is described in
+[Forge import check action](forge-import-check.md); the deployable AWS receiver
+and worker and their approval-gated runbook are in
+[Forge import webhook on AWS](forge-import-webhook-aws.md). The service is not
+deployed until that runbook is approved.
 Bot commit signing and PR-wide signature verification are described under
 [commit signatures and PR verification](#commit-signatures-and-pr-verification-issue-100).
 
@@ -245,11 +250,21 @@ Create protected environment `forge-evidence`, with:
   an organization-owned GitHub App installed only on this repository, with
   Contents and Pull requests read/write (Metadata read is implicit). The
   model-coverage workflow reuses this App and additionally requires
-  organization Projects write and repository Issues write. No webhooks
-  or event subscriptions are needed. Restrict the `forge-evidence` environment
-  deployment branch policy to `main` before storing the App private key.
+  organization Projects write and repository Issues write. The optional
+  [import check action](forge-import-check.md) additionally requires Checks
+  write, Actions write, Issues read, a `check_run` event subscription, and the
+  [AWS webhook service](forge-import-webhook-aws.md) with matching webhook and
+  dispatch secrets. The App slug is `psap-playbooks-evidence`; the report author
+  is the separate `psap-forge-bot[bot]` identity. Without that service the
+  repository uses the manual dispatch path; the publisher adds the action only
+  when `FORGE_IMPORT_BUTTON_ENABLED` is `true`, and a check published while it
+  was enabled can keep a visible button that GitHub cannot remove.
+  Restrict the `forge-evidence` environment deployment branch policy to `main`
+  before storing the App private key.
   The workflow mints a repository-scoped installation token only for publication
   and revokes it at job completion. Discovery uses the read-only `GITHUB_TOKEN`.
+  On the optional check-action path it additionally mints a Checks-write token to
+  report the outcome on the originating check run.
   PR authorship and commit author/committer use the App's `[bot]` identity, not
   the dispatching user. App-authored PRs trigger normal PR CI.
   App credentials are required: there is no personal-token or `GITHUB_TOKEN`
@@ -312,7 +327,10 @@ import does not repair earlier history.
 - **Open-PR path** (`benchmark-import-pr.yml`): keep the existing
   `createCommitOnBranch` GraphQL publication. GitHub already signs that commit
   and `expectedHeadOid` still provides the atomic head guard; it must not be
-  replaced with an unsigned push.
+  replaced with an unsigned push. The same workflow backs the optional
+  App-owned [import check action](forge-import-check.md); an attested dispatch
+  revalidates the requester and cannot select a different execution than the
+  one the check pinned.
 - **Patch delivery** (fork or oversized evidence): the contributor applies and
   commits the patch in their own environment. The resulting commit is signed
   only if the contributor signs it; it is not treated as a bot publication and
