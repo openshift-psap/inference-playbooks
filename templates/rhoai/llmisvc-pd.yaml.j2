@@ -30,10 +30,10 @@
           requests:
             cpu: "{{ resources.requests.cpu | default('8') }}"
             memory: {{ resources.requests.memory | default('32Gi') }}
-            nvidia.com/gpu: "{{ role.gpu_count }}"
+            {{ gpu_resource }}: "{{ role.gpu_count }}"
           limits:
             memory: {{ resources.limits.memory | default('64Gi') }}
-            nvidia.com/gpu: "{{ role.gpu_count }}"
+            {{ gpu_resource }}: "{{ role.gpu_count }}"
         startupProbe:
           httpGet:
             path: /health

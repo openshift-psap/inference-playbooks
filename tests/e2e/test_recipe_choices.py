@@ -85,6 +85,8 @@ def test_maturity_and_scope_badges_are_visible_and_preserve_status(page, served,
     payload = copy.deepcopy(served[1])
     entry = payload['entries'][0]
     entry.update(maturity=maturity, scope='single-node')
+    # Exercise legacy single-label rendering; derived labels have their own suite.
+    entry.pop('maturity_labels', None)
     payload['entries'] = [entry]
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.set_viewport_size({'width': 390, 'height': 844})

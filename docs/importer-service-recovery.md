@@ -1,61 +1,51 @@
 # Importer service recovery proposal
 
-**2026-12-11 — source review only; no recovery or IAM update authorized here.**
+**2026-12-13 — source-only readiness enablement prepared; deployment pending.**
 Account `194365112018`, region `us-east-1`. The importer service stack is
-`forge-import-webhook`; its infrastructure names are unchanged. Keep deployment
-approval off until the cleanup prerequisite below is verified, and importer
-readiness off until the pre-enablement prerequisites pass and enablement is
-explicitly approved. Operational acceptance requires the subsequent authorized
-live verification gates. This record supersedes
-the pre-deployment status in the [AWS runbook](forge-import-webhook-aws.md).
+`forge-import-webhook`; its infrastructure names are unchanged. Operational
+acceptance still requires separately authorized live verification.
 
-## Current status: stage proof verified, full update prepared
+## Current status: full service verified, readiness deployment pending
 
-PR #261 merged as `7ff6caf02a5e42d3120f1307498945657b95e1f4`.
-[Run 48904836076](https://github.com/openshift-psap/inference-playbooks/actions/runs/48904836076)
-succeeded. Independent read-only AWS verification confirmed `forge-import-webhook`
-is `CREATE_COMPLETE` and owns only `HttpApiStage`: API `7zohb6zkd9`, stage
-`$default`, `AutoDeploy: true`. The exact stage-collection literal
-`apigateway:TagResource` grant was applied and resolved the runtime denial.
-Full-service deployment was skipped; **stage proof is not an operational importer**.
+The parent verification recorded successful full-service
+[run 48910677552](https://github.com/openshift-psap/inference-playbooks/actions/runs/48910677552)
+at `474c3d150bfabfe0c811f28a5db0aeb1a1ad004c`: `UPDATE_COMPLETE`,
+27 resources, API `7zohb6zkd9`, and health HTTP `200`. It also verified App
+subscriptions (`check_run`, `issue_comment`, `pull_request`), signed `204`
+deliveries, Actions/Checks write permissions, the dispatch secret copied into
+`forge-evidence`, and the admission URL.
 
-Source metadata now selects `service`, keeping `ImportButtonEnabled: 'false'`
-and the same API ID. Before approving this full update, verify separately
-authorized cleanup of the retained generated webhook/dispatch secrets and
-`forge-import-webhook-idempotency` table; no imports have ever run. Preserve
-the IAM roles, bootstrap API/bucket, and separately provisioned App credentials
-secret. Cleanup verification is a deployment prerequisite, not established by
-this source change.
+After correcting `forge-evidence`'s
+`FORGE_INGEST_APP_SLUG=psap-playbooks-evidence`, publisher
+[run 49087329184](https://github.com/openshift-psap/inference-playbooks/actions/runs/49087329184)
+succeeded. Check `151095770449` selects PR #236's fresh successful report
+`7668979092`, execution `d343a2ac9d8a4206980cbe8d20937ca9` in
+`forge-inference-playbooks`, at head `f9cccaf5f023794849516b60198ecc7f0458a9e3`,
+with no import button.
 
-The full update retains the same stack and `HttpApiStage` logical/physical
-identity without replacement, adding routes, per-route settings, and remaining
-service resources. The proof template, phase guards, capabilities, and
-`--disable-rollback` behavior remain unchanged. Before readiness enablement,
-require full-service stack completion, health, approved App webhook configuration
-and signed ping, correct dispatch secret/admission URL configuration, and a
-disabled publisher check with no import button, as detailed in the runbook's
-[pre-enablement prerequisites](forge-import-webhook-aws.md#pre-enablement-prerequisites).
-Then obtain explicit readiness approval and follow the
-[enablement sequence](forge-import-webhook-aws.md#sequencing): deploy the reviewed
-readiness flip, verify the worker's applied setting, then enable the publisher.
-Only afterward perform a **separately authorized live click on an explicitly
-selected test PR** and all remaining
+The approved source preparation changes only the service template's
+`ImportButtonEnabled` default from `'false'` to `'true'`, retaining phase
+`service` and the API ID. Follow the
+[enablement sequence](forge-import-webhook-aws.md#sequencing): merge the reviewed
+change, approve the protected deployment, and verify the worker's applied
+parameter is `true`. Keep publisher `FORGE_IMPORT_BUTTON_ENABLED` unset until
+that verification, then enable it separately. Source preparation does not
+establish live readiness or trigger an import.
+
+**A live import on PR #236 is not yet authorized.** PR #210 remains read-only.
+Only after separate authorization for the selected test PR perform the
 [live verification gates](forge-import-webhook-aws.md#post-enablement-verification).
-PR #210 remains read-only; it is not an authorized test target. Do not claim an
-operational importer until all gates pass. If verification fails, disable the
-button and settle accepted work through the documented
+Do not claim an operational importer until all gates pass. If verification
+fails, disable the button and settle accepted work through the documented
 [rollback path](forge-import-webhook-aws.md#rollback).
 
 ## Historical plans — superseded, not execution instructions
 
 **Everything below is historical, including the older preserve/import proposal,
 approval sequence, resource inventories, and import/adoption prerequisites. Do
-not execute these plans or use their identifiers as a cleanup manifest.** The
-current path is separately authorized cleanup of unused retained generated
-secrets/table, verification of that cleanup, then a full-service update of the
-existing stage-owning stack as described above. Preserve IAM roles, bootstrap
-API/bucket, and separately provisioned App credentials. The older proposal to
-preserve and import the generated secrets/table is superseded.
+not execute these plans or use their identifiers as a cleanup manifest.**
+Full-service deployment has completed as recorded above. The older proposal to
+preserve and import generated secrets/table is superseded.
 
 ## Historical stage-proof plan (before the successful proof)
 
