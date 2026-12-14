@@ -53,5 +53,5 @@ deployment:
       access_modes: [ReadWriteOnce]
     why: Pre-populated verified checkpoint under GLM-5.3-Flash; the overlay selects that subdirectory.
 benchmark_runs:
-- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-guidellm/run.yaml
-- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-aiperf/run.yaml
+- results/forge-622c071b5bc24679beb6a47b43b4a0ad-guidellm/run.yaml
+- results/forge-622c071b5bc24679beb6a47b43b4a0ad-aiperf/run.yaml
