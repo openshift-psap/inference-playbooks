@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: gpt-oss-20b
+name: GPT-OSS 20B
+family: openai
+huggingface_id: openai/gpt-oss-20b
+source: huggingface
+model_type: gpt_oss
+architectures:
+- GptOssForCausalLM
+quantizations:
+- name: MXFP4
+  huggingface_id: openai/gpt-oss-20b
