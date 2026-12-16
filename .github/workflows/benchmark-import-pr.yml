@@ -169,6 +169,7 @@ jobs:
 
           plan = json.load(open(sys.argv[1], encoding='utf-8'))
           print(f"mode={plan['mode']}")
+          print(f"prepared_head={plan['head_sha']}")
           print(f"same_repo={str(plan['head_repository'] == plan['repository']).lower()}")
           PY
       - name: Verify every PR commit has a GitHub-verified signature
@@ -178,10 +179,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
-        run: >-
-          python3 trusted/tools/verify_pr_signatures.py
-          --repository "$REPOSITORY"
-          --pr-number "$PR_NUMBER"
+          MODE: ${{ steps.delivery.outputs.mode }}
+          PREPARED_HEAD: ${{ steps.delivery.outputs.prepared_head }}
+          PUBLISHED_HEAD: ${{ steps.publish.outputs.published_head }}
+        run: |
+          args=(--expected-head "$PREPARED_HEAD")
+          if [[ "$MODE" == publish ]]; then
+            args=(--expected-head "${PUBLISHED_HEAD:?missing published commit}" --previous-head "$PREPARED_HEAD")
+          fi
+          python3 trusted/tools/verify_pr_signatures.py \
+            --repository "$REPOSITORY" --pr-number "$PR_NUMBER" "${args[@]}"
       - name: Mint check-reporting App token
         if: ${{ always() && steps.requester.outcome == 'success' }}
         id: check-token
