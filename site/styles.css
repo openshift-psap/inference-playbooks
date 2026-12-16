@@ -1330,6 +1330,8 @@ code {
 }
 /* Comparison controls stay outside recipe radio labels. */
 .recipe-card { position: relative; min-width: 0; }
+.recipe-card:has(.rhoai-benchmark-link) .recipe-option { padding-bottom: 42px; }
+.recipe-card > .rhoai-benchmark-link { position: absolute; bottom: 10px; left: 36px; font-size: 13px; }
 .recipe-card .recipe-option { height: 100%; }
 .recipe-card:has(.recipe-compare) .recipe-option__name { padding-right: 90px; }
 .recipe-compare { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 8px; font-size: 12px; }

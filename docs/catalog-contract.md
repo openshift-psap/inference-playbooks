@@ -180,14 +180,24 @@ recorded run/result or their raw bodies:
   the manifest link remains null with an explicit limitation. Dirty previews
   retain local run/result paths; recorded tested revision links remain historical.
 
+Recipe cards offer Compare only for runs tested on that exact stack and version.
+The Benchmark tab prefers those same direct runs on either stack. When no
+direct results match the selected workload, RHOAI may show explicitly labeled
+standalone vLLM reference results. Standalone vLLM never displays RHOAI numbers;
+when the same recipe has an available RHOAI entry with direct results, its card
+and panel link to `?model=…&entry=…&tab=benchmark`. Historical same-stack
+versions are a labeled fallback in the unfiltered view. Unknown or conflicting
+identities cannot supply results for a platform; the run inventory retains them.
+
 Before each run's numbers/charts, show “Measured on …”. Other-platform runs add
 “The selected platform, …, was not benchmarked by this run”, plus a panel-top
-notice. Unknown identities get an explicit qualification. These are recorded
+notice. These are recorded
 measurements, never “derived” or “expected” performance. Configuration caveats,
 manual/contributor qualifications, private pre-release status and recorded engine
 differences remain visible independently. Multiple runs are assessed separately;
 the badge-winning run does not determine another run's applicability.
-Workload filtering still requires exact recorded top-level platform identity.
+Workload discovery still requires exact recorded top-level platform identity.
+Reference measurements are filtered by recorded workload without granting coverage.
 PR #44 owns adapting catalog/UI consumption to its future platform-local
 verification contract; this attribution addition does not alter evidence ingestion.
 
@@ -270,8 +280,7 @@ source permalinks. CI passes `--require-clean --source-sha "$GITHUB_SHA"`.
 
 ## Featured initial selection
 
-The featured target is GLM-5.3 (`glm-5.3`) on `vllm` / `v0.31.0`, the only
-non-blocked stack/version for that model when selected. No recipe ID is pinned.
+The featured target is GLM-5.3 (`glm-5.3-dep8-mtp3-hisparse`) on RHOAI 3.6.
 To change it, edit `site/settings.yaml` in a normal reviewed source PR, then run
 the normal site build:
 
@@ -284,7 +293,7 @@ featured:
 ```
 
 The file is optional; `{}` or an omitted file preserves the existing first-model,
-first-available-entry default. These are the only supported keys. Fields must be
+first-available-recipe default. These are the only supported keys. Fields must be
 non-empty strings (quote numeric-looking versions); malformed settings fail the
 build. The catalog carries the optional `featured` object without another fetch.
 A well-formed missing or blocked target emits a build warning and stays intact
@@ -294,7 +303,9 @@ Only URLs with neither `model` nor `entry` use this default. Unrelated query
 parameters do not suppress it. Explicit parameters, including empty values,
 entry-only URLs, missing recipes, unknown models and mismatched entries, retain
 the existing recovery: unknown model → first catalog model; unmatched entry →
-that model's first non-blocked entry, otherwise its first blocked entry.
+that model's first non-blocked recipe, otherwise its first blocked entry.
+For an automatically selected recipe, prefer an available RHOAI sibling over
+standalone vLLM within the current filters. Explicit entry choices take priority.
 
 Featured resolution matches exact model, stack, version and, when supplied,
 recipe ID. Among matching non-blocked entries, choose the lexicographically

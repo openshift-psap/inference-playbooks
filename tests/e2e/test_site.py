@@ -2,6 +2,7 @@
 import copy
 from urllib.parse import urlencode
 
+import pytest
 from playwright.sync_api import expect
 
 
@@ -9,6 +10,49 @@ def intercepted(page, served, payload, entry=None):
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     query = '?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}) if entry else ''
     page.goto(served[0] + query)
+
+
+@pytest.mark.parametrize('measured', [(), ('rhoai',), ('vllm',), ('vllm', 'rhoai')])
+def test_platform_benchmark_presentation(page, served, measured):
+    payload = copy.deepcopy(served[1])
+    pair = {entry['platform']['stack']: entry for entry in payload['entries']
+            if entry['recipe_id'] == 'glm-5.3-dep8-mtp3-hisparse'}
+    payload['entries'] = [pair['vllm'], pair['rhoai']]
+    source = pair['rhoai']['evidence'][0]
+    for stack, entry in pair.items():
+        entry['evidence'] = []
+        for origin in measured:
+            item = copy.deepcopy(source)
+            platform = pair[origin]['platform']
+            item['run'].update(run_id=origin, platform=platform)
+            item['attribution'].update(tested_platform=platform, origin_entry_id=pair[origin]['id'],
+                                       origin='same-platform' if stack == origin else 'other-platform')
+            entry['evidence'].append(item)
+    page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
+    page.goto(served[0] + '/?model=glm-5.3')
+    selected = page.locator('input[name="catalog-recipe"]:checked')
+    expect(selected).to_have_value(pair['rhoai']['id'])
+    page.get_by_role('button', name='Benchmark', exact=True).click()
+    panel = page.locator('.panel')
+    for stack in ('rhoai', 'vllm'):
+        if stack == 'vllm':
+            page.locator('.recipe-option').first.click()
+        expect(selected).to_have_value(pair[stack]['id'])
+        if stack in measured:
+            expect(panel.locator('.evidence-detail > summary')).to_have_text(f'Run: {stack}')
+            expect(panel.locator('.companion-notice, .rhoai-benchmark-link')).to_have_count(0)
+        elif not measured:
+            expect(panel).to_contain_text('No committed benchmark evidence')
+        elif stack == 'rhoai':
+            expect(panel.locator('.companion-notice')).to_contain_text('Upstream reference only')
+            expect(panel.locator('.evidence-attribution')).to_contain_text('Measured on vllm')
+        else:
+            expect(panel.locator('.benchmark-run, canvas, .stat-card')).to_have_count(0)
+            link = panel.get_by_role('link', name='View RHOAI 3.6 benchmarks')
+            expect(page.locator('.recipe-card .rhoai-benchmark-link')).to_have_attribute('href', link.get_attribute('href'))
+            link.click()
+            expect(selected).to_have_value(pair['rhoai']['id'])
+            expect(panel.locator('.evidence-detail > summary')).to_have_text('Run: rhoai')
 
 
 def test_all_recipe_platform_entries_reachable(page, served):
@@ -25,7 +69,11 @@ def test_all_recipe_platform_entries_reachable(page, served):
         page.get_by_role('button', name='Benchmark', exact=True).click()
         if entry['evidence']:
             for item in entry['evidence']:
-                expect(page.get_by_text(f"Run: {item['run']['run_id']}", exact=True)).to_be_visible()
+                run = page.get_by_text(f"Run: {item['run']['run_id']}", exact=True)
+                if item['attribution']['origin'] == 'same-platform':
+                    expect(run).to_be_visible()
+                elif entry['platform']['stack'] == 'vllm' and (item['attribution']['tested_platform'] or {}).get('stack') == 'rhoai':
+                    expect(run).to_have_count(0)
             expect(page.locator('.panel')).not_to_contain_text('No committed benchmark evidence for this recipe')
         else:
             expect(page.locator('.panel')).to_contain_text('No committed benchmark evidence for this recipe')
@@ -109,7 +157,7 @@ def test_clipboard_rejection_is_not_reported_as_copied(page, served):
 
 def test_metrics_preserve_zero_unknown_units_and_unfamiliar_fields(page, served):
     payload = copy.deepcopy(served[1]); entry = payload['entries'][0]
-    entry['evidence'] = [{'run': {'run_id': 'synthetic-run'}, 'result': {'metrics': {
+    entry['evidence'] = [{'run': {'run_id': 'synthetic-run', 'platform': entry['platform']}, 'result': {'metrics': {
         'zero': {'value': 0, 'unit': None, 'statistic': 'unknown-statistic', 'unfamiliar': 'kept'}, 'missing': None}},
         'source': {'path': 'synthetic/run.yaml', 'url': None}, 'result_source': {'path': 'synthetic/result.json', 'url': None},
         'run_body': 'run_id: synthetic-run\n', 'result_body': '{"synthetic":true}\n'}]

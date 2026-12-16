@@ -17,7 +17,7 @@ def catalog(served):
     entries = []
     for index, gpu in enumerate(['h200', 'B200', 'H100']):
         entry = copy.deepcopy(base)
-        entry.update(id=f'hardware-{index}', model_id=payload['models'][index // 2]['id'],
+        entry.update(id=f'hardware-{index}', recipe_id=f'recipe-{index}', model_id=payload['models'][index // 2]['id'],
                      blocked=index == 2, reason='Synthetic blocked recipe', evidence=[],
                      scope='single-node' if index == 0 else 'multi-node',
                      workload_profile='guidellm-8k1k' if index == 0 else 'aiperf-agentx-128k')
