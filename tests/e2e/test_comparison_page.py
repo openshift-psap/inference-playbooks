@@ -148,7 +148,9 @@ def test_single_run_card_and_private_qualification(page, served):
     url, original = served
     catalog = copy.deepcopy(original)
     run = eligible_group(catalog)[0]
-    entry = next(entry for entry in catalog["entries"] if entry["id"] == run["evidence_ref"]["entry_id"])
+    entry = next(entry for entry in catalog["entries"]
+                 if entry["id"] in run["entry_ids"] and entry["platform"] == run["tested"]["platform"])
+    run["evidence_ref"]["entry_id"] = entry["id"]
     entry["evidence"] = [item for item in entry["evidence"] if item["run"]["run_id"] == run["id"]]
     entry["evidence"][0]["run"]["environment"]["image_visibility"] = "private"
     run["tested"]["image_qualification"] = "private pre-release image"
