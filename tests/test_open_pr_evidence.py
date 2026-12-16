@@ -605,6 +605,10 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     assert publisher['id'] == 'publish'
     assert 'MLFLOW_PASSWORD' not in publisher['env']
     assert 'trusted/tools/open_pr_evidence.py publish' in publisher['run']
+    signatures = next(step for step in steps if step.get('id') == 'signatures')
+    assert signatures['env']['PUBLISHED_HEAD'] == '${{ steps.publish.outputs.published_head }}'
+    assert signatures['env']['PREPARED_HEAD'] == '${{ steps.delivery.outputs.prepared_head }}'
+    assert '--previous-head "$PREPARED_HEAD"' in signatures['run']
     upload = next(step for step in steps if 'upload-artifact@' in step.get('uses', ''))
     assert upload['id'] == 'artifacts'
     assert steps.index(upload) < steps.index(publisher)
