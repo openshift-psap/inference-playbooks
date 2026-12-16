@@ -110,7 +110,8 @@ class DurableStore:
         return self._update(
             key,
             'SET #status = :claiming, attempt_id = :attempt, check_id = :check, '
-            'selection = :selection, delivery_id = :delivery, clicked_at = :clicked '
+            'action_check_id = :check, selection = :selection, '
+            'delivery_id = :delivery, clicked_at = :clicked '
             'REMOVE admitted_run, dispatched_run, attestation_deadline, dispatch_at, watch_pending',
             {':claiming': 'claiming', ':released': 'released', ':attempt': attempt_id,
              ':check': identity['check_run_id'], ':selection': identity['external_id'],
@@ -122,10 +123,10 @@ class DurableStore:
         return self._get(key)
 
     def advance_execution(self, key, owner, status, **fields):
-        """Compare owner, phase and admission together before crossing a fence."""
+        """Compare owner, bound check, phase and admission before crossing a fence."""
         values = {':attempt': owner['attempt_id'], ':previous': owner['status'],
-                  ':status': status}
-        condition = 'attempt_id = :attempt AND #status = :previous'
+                  ':check': owner['check_id'], ':status': status}
+        condition = 'attempt_id = :attempt AND #status = :previous AND check_id = :check'
         if owner.get('admitted_run') is None:
             condition += ' AND attribute_not_exists(admitted_run)'
         else:

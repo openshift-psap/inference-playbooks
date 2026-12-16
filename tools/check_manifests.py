@@ -22,6 +22,7 @@ from jinja2 import TemplateError
 from recipe_evidence import affected_recipes, git_lines
 from manifest_policy import report_service_policy_errors, validate_recipe_manifest_files
 from render import COMPONENT_KIND, load_yaml_file, render_recipe
+from validate import contained_path
 
 
 def check_recipe(repo: Path, recipe_dir: Path) -> list[str]:
@@ -55,6 +56,12 @@ def check_recipe(repo: Path, recipe_dir: Path) -> list[str]:
             destination = scratch / "models" / recipe["model_id"] / "model.yaml"
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(model, destination)
+        profile_ref = recipe.get("hardware_profile")
+        profile = contained_path(repo, profile_ref)
+        destination = contained_path(scratch, profile_ref)
+        if profile and profile.is_file() and destination:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(profile, destination)
         with contextlib.redirect_stdout(io.StringIO()):
             _, errors = render_recipe(scratch, target / "recipe.yaml")
         if errors:

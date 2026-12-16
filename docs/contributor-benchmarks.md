@@ -87,8 +87,9 @@ the generated package; make any necessary changes in the source checkout instead
   network access to PyPI, the pinned Forge archive, and the OpenShift mirror.
 - Provide a self-contained kubeconfig with embedded credentials/certificates and
   an explicit context. External exec authentication plugins are unsupported.
-- Use an existing namespace with enough NVIDIA GPU capacity, required controllers,
-  image/model access, and any manifest-referenced Secrets or populated model PVCs.
+- Use an existing namespace with enough capacity for the manifest's GPU resource
+  (`nvidia.com/gpu` or `amd.com/gpu`), required controllers, image/model access,
+  and any manifest-referenced Secrets or populated model PVCs.
 - Allow the cluster to reach the required image registries and model/tokenizer
   downloads. Operators, permissions, storage, and network setup are prerequisites;
   the runner does not install or repair them.

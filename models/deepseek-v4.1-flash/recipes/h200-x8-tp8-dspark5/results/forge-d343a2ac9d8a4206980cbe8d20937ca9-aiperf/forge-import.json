@@ -1,0 +1,68 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "d343a2ac9d8a4206980cbe8d20937ca9",
+      "configuration_sha256": "sha256:ca91ab829b165e7e9a8eda678f48d20269bb11d8b38f49fbd9c0204f7201fd55",
+      "files": {
+        "kpis.json": "e1499e6f7ea80dc910dd0ddc29ae4969fe96e9cb",
+        "result.json": "06cf770c3d391c7dfa6273ea3e00718ce54cc64b",
+        "run.yaml": "24696e7b2f25590e4a76c7e7ebdf874d66bba20f"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/recipe.yaml",
+      "run_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/results/forge-d343a2ac9d8a4206980cbe8d20937ca9-aiperf/run.yaml",
+      "tested_model": {
+        "declaration": {
+          "architectures": [
+            "DeepseekV41ForCausalLM"
+          ],
+          "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "model_id": "deepseek-v4.1-flash",
+          "model_type": "deepseek_v41",
+          "quantizations": [
+            {
+              "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+              "name": "native-MXFP8-MXFP4"
+            }
+          ]
+        },
+        "serving_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+      }
+    },
+    {
+      "benchmark_run_id": "d343a2ac9d8a4206980cbe8d20937ca9",
+      "configuration_sha256": "sha256:ca91ab829b165e7e9a8eda678f48d20269bb11d8b38f49fbd9c0204f7201fd55",
+      "files": {
+        "kpis.json": "e1499e6f7ea80dc910dd0ddc29ae4969fe96e9cb",
+        "result.json": "14a1e473afce5b2a0e9c3f2114610c4815a0c620",
+        "run.yaml": "c9c134db2ec583a15dcd14bbff40c4a1bac373fa"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/recipe.yaml",
+      "run_path": "models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/results/forge-d343a2ac9d8a4206980cbe8d20937ca9-guidellm/run.yaml",
+      "tested_model": {
+        "declaration": {
+          "architectures": [
+            "DeepseekV41ForCausalLM"
+          ],
+          "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "model_id": "deepseek-v4.1-flash",
+          "model_type": "deepseek_v41",
+          "quantizations": [
+            {
+              "huggingface_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+              "name": "native-MXFP8-MXFP4"
+            }
+          ]
+        },
+        "serving_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+      }
+    }
+  ],
+  "parent_run_id": "d343a2ac9d8a4206980cbe8d20937ca9",
+  "pr_number": 236,
+  "tested_revision": "f9cccaf5f023794849516b60198ecc7f0458a9e3",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 2,
+  "workspace": "forge-inference-playbooks"
+}

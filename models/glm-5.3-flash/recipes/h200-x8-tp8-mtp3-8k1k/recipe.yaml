@@ -10,6 +10,9 @@ workload_profile: guidellm-8k1k
 deployment_mode: tp8-mtp3
 optimization_intent: latency
 maturity: day-zero
+authorship:
+  author: thameem-abbas
+  pr: 152
 quantization: FP8
 serving:
   image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
@@ -50,5 +53,5 @@ deployment:
       access_modes: [ReadWriteOnce]
     why: Pre-populated verified checkpoint under GLM-5.3-Flash; the overlay selects that subdirectory.
 benchmark_runs:
-- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-guidellm/run.yaml
-- results/forge-abde9cfe45c04aa2a4509e1960cd1b84-aiperf/run.yaml
+- results/forge-622c071b5bc24679beb6a47b43b4a0ad-guidellm/run.yaml
+- results/forge-622c071b5bc24679beb6a47b43b4a0ad-aiperf/run.yaml

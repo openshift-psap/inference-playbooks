@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from gpu_allocation import validate_gpu_allocation
 from gpu_topology import (UnknownAllocation, declared_allocation, deployment_total,
-                          runtime_allocation, validate_declaration)
+                          gpu_resource_for_profile, runtime_allocation, validate_declaration)
 from import_contributor import validate_allocation_export
 
 
@@ -25,6 +25,18 @@ def pod(gpus=2):
 def deployment(replicas=3):
     return {'apiVersion': 'apps/v1', 'kind': 'Deployment',
             'spec': {'replicas': replicas, 'template': {'spec': pod()}}}
+
+
+@pytest.mark.parametrize(('vendor', 'resource'), [
+    ('nvidia', 'nvidia.com/gpu'),
+    ('amd', 'amd.com/gpu'),
+])
+def test_gpu_resource_matches_profile_vendor(vendor, resource):
+    assert gpu_resource_for_profile({'accelerators': {'vendor': vendor}}) == resource
+
+
+def test_gpu_resource_defaults_to_nvidia_when_vendor_is_omitted():
+    assert gpu_resource_for_profile({}) == 'nvidia.com/gpu'
 
 
 def test_final_topology_uses_resources_and_replicas():
