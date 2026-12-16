@@ -91,7 +91,7 @@ correction_log:
         directory, _, _ = self.make_repo()
         result = self.run_validator(directory)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("--working-tree", result.stderr)
+        self.assertIn("error: pass --working-tree", result.stderr)
 
     def test_conflicting_and_incomplete_modes_fail_clearly(self) -> None:
         directory, _, _ = self.make_repo()
@@ -139,7 +139,7 @@ correction_log:
         self.assertEqual(result.returncode, 0)
         self.assertIn("--working-tree", result.stdout)
         self.assertIn("--current", result.stdout)
-        self.assertIn("uncommitted edits", result.stdout)
+        self.assertIn("uncommitted edits", " ".join(result.stdout.split()))
 
 
 if __name__ == "__main__":
