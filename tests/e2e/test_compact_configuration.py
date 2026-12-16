@@ -51,6 +51,7 @@ def test_configuration_geometry(page, served, model, count, width, height):
 
 def test_single_version_metadata_preserves_selection_and_navigation(page, served):
     page.goto(f'{served[0]}?model=kimi-k3')
+    page.get_by_role('radiogroup', name='Recipes').get_by_role('radio', name='vllm ').check()
     selected = page.locator('input[name="catalog-recipe"]:checked').input_value()
     platform = page.get_by_role('radiogroup', name='Platform', exact=True)
     platform.get_by_role('radio', name='vLLM', exact=True).check()

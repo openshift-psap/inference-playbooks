@@ -92,12 +92,12 @@ def test_inventory_keyboard_graphs_and_hidden_selection(page, served):
 
 def test_compare_only_on_tested_platform_card(page, served):
     url, catalog = served
-    tested, other = next(
-        (a, b) for a in catalog["entries"] for b in catalog["entries"]
-        if a["model_id"] == b["model_id"] and a["recipe_id"] == b["recipe_id"]
-        and a["platform"] != b["platform"] and len(a["evidence"]) > 1
-        and all(item["attribution"]["tested_platform"] == a["platform"] for item in a["evidence"])
-    )
+    pair = {entry["platform"]["stack"]: entry for entry in catalog["entries"]
+            if entry["recipe_id"] == "glm-5.3-dep8-mtp3-hisparse"}
+    tested, other = pair["rhoai"], pair["vllm"]
+    assert tested["platform"]["version"] == "3.6"
+    assert other["platform"]["version"] == "v0.31.0"
+    assert all(item["attribution"]["tested_platform"] == tested["platform"] for item in tested["evidence"])
     page.goto(url + "/index.html?" + urlencode({"model": tested["model_id"], "entry": other["id"]}))
     cards = page.locator(".recipe-card")
     tested_card = cards.filter(has=page.locator(f"""input[value='{tested["id"]}']"""))
