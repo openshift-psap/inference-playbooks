@@ -17,7 +17,9 @@ def test_all_recipe_platform_entries_reachable(page, served):
     for entry in payload['entries']:
         page.goto(url + '/?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
         expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(entry['id'])
-        expect(page.locator('.model-card')).to_contain_text(f"Recipe maturity: {entry['maturity']}")
+        labels = entry.get('maturity_labels', [entry['maturity']])
+        maturity = page.locator('.model-meta > span').filter(has_text='Recipe maturity:')
+        expect(maturity).to_have_text(f"Recipe maturity: {' '.join(labels)}")
         for artifact in entry['artifacts']:
             expect(page.locator('pre').filter(has_text=artifact['body']).first).to_be_visible()
         page.get_by_role('button', name='Benchmark', exact=True).click()
