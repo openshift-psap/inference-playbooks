@@ -90,9 +90,29 @@ def test_inventory_keyboard_graphs_and_hidden_selection(page, served):
     expect(page.locator(".comparison-graph")).to_have_count(3)
 
 
+def test_compare_only_on_tested_platform_card(page, served):
+    url, catalog = served
+    tested, other = next(
+        (a, b) for a in catalog["entries"] for b in catalog["entries"]
+        if a["model_id"] == b["model_id"] and a["recipe_id"] == b["recipe_id"]
+        and a["platform"] != b["platform"] and len(a["evidence"]) > 1
+        and all(item["attribution"]["tested_platform"] == a["platform"] for item in a["evidence"])
+    )
+    page.goto(url + "/index.html?" + urlencode({"model": tested["model_id"], "entry": other["id"]}))
+    cards = page.locator(".recipe-card")
+    tested_card = cards.filter(has=page.locator(f"""input[value='{tested["id"]}']"""))
+    other_card = cards.filter(has=page.locator(f"""input[value='{other["id"]}']"""))
+    expect(other_card).to_be_visible()
+    tested_card.get_by_role("button", name="Compare benchmarks:").click()
+    expect(tested_card.get_by_role("checkbox")).to_have_count(len(tested["evidence"]))
+    expect(other_card.locator(".recipe-compare")).to_have_count(0)
+
+
 def test_card_picker_carries_selection_without_switching_recipe(page, served):
     url, catalog = served
-    entry = next(entry for entry in catalog["entries"] if len(entry["evidence"]) > 1)
+    entry = next(entry for entry in catalog["entries"] if sum(
+        item["attribution"]["tested_platform"] == entry["platform"] for item in entry["evidence"]
+    ) > 1)
     page.goto(url + "/index.html?" + urlencode({"model": entry["model_id"], "entry": entry["id"]}))
     card = page.locator(".recipe-card").filter(has=page.locator('input[name="catalog-recipe"]:checked'))
     card.get_by_role("button", name="Compare benchmarks:", exact=False).click()

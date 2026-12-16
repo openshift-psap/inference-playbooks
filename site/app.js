@@ -388,7 +388,10 @@ function renderContributorLabels(entry) {
   return result;
 }
 function renderCompareToggle(entry) {
-  const runs = Comparison.getComparisonRuns(CATALOG).filter(run => run.entry_ids.includes(entry.id));
+  const runs = Comparison.getComparisonRuns(CATALOG).filter(run =>
+    run.entry_ids.includes(entry.id) &&
+    run.tested.platform?.stack === entry.platform.stack &&
+    run.tested.platform?.version === entry.platform.version);
   if (!runs.length) return node('span');
   const control = node('div', null, 'recipe-compare');
   control.dataset.runIds = JSON.stringify(runs.map(run => run.id));
