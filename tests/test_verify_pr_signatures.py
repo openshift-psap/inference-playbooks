@@ -57,6 +57,29 @@ def run(monkeypatch, api, number=7):
     return signatures.main(['--repository', REPOSITORY, '--pr-number', str(number)])
 
 
+def test_publication_waits_for_new_head_then_checks_new_commit(monkeypatch, capsys):
+    old, new = '1' * 40, '2' * 40
+    api = FakeAPI([pull(old, 1), pull(new, 2)], {1: [commit(old), commit(new)]})
+    monkeypatch.setattr(signatures, 'gh_json', api)
+    delays = []
+    monkeypatch.setattr(signatures.time, 'sleep', delays.append)
+    assert signatures.main(['--repository', REPOSITORY, '--pr-number', '7',
+                            '--expected-head', new, '--previous-head', old]) == 0
+    assert delays == [1]
+    assert f'{new}: verified' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('observed,error', [('1', 'timed out'), ('3', 'PR head differs')])
+def test_publication_rejects_stale_or_unrelated_head(monkeypatch, observed, error):
+    api = FakeAPI([pull(observed * 40, 1)], {1: [commit(observed * 40)]})
+    delays = []
+    monkeypatch.setattr(signatures.time, 'sleep', delays.append)
+    with pytest.raises(signatures.VerificationError, match=error):
+        signatures.verify(REPOSITORY, 7, api, expected_head='2' * 40, previous_head='1' * 40)
+    assert len(delays) == (4 if observed == '1' else 0)
+    assert not any('/commits?' in call for call in api.calls)
+
+
 def test_all_verified_across_three_pages(monkeypatch, capsys):
     shas = [f'{index:040x}' for index in range(230)]
     api = FakeAPI([pull(shas[-1], len(shas))],
@@ -231,4 +254,3 @@ def test_pull_request_and_merge_group_modes_are_exclusive(capsys):
         signatures.main(['--repository', REPOSITORY, '--pr-number', '7',
                          '--merge-group-base', 'a' * 40, '--merge-group-head', 'b' * 40])
     assert 'exactly one' in capsys.readouterr().err
-

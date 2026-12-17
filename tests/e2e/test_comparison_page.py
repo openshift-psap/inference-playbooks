@@ -90,9 +90,29 @@ def test_inventory_keyboard_graphs_and_hidden_selection(page, served):
     expect(page.locator(".comparison-graph")).to_have_count(3)
 
 
+def test_compare_only_on_tested_platform_card(page, served):
+    url, catalog = served
+    pair = {entry["platform"]["stack"]: entry for entry in catalog["entries"]
+            if entry["recipe_id"] == "glm-5.3-dep8-mtp3-hisparse"}
+    tested, other = pair["rhoai"], pair["vllm"]
+    assert tested["platform"]["version"] == "3.6"
+    assert other["platform"]["version"] == "v0.31.0"
+    assert all(item["attribution"]["tested_platform"] == tested["platform"] for item in tested["evidence"])
+    page.goto(url + "/index.html?" + urlencode({"model": tested["model_id"], "entry": other["id"]}))
+    cards = page.locator(".recipe-card")
+    tested_card = cards.filter(has=page.locator(f"""input[value='{tested["id"]}']"""))
+    other_card = cards.filter(has=page.locator(f"""input[value='{other["id"]}']"""))
+    expect(other_card).to_be_visible()
+    tested_card.get_by_role("button", name="Compare benchmarks:").click()
+    expect(tested_card.get_by_role("checkbox")).to_have_count(len(tested["evidence"]))
+    expect(other_card.locator(".recipe-compare")).to_have_count(0)
+
+
 def test_card_picker_carries_selection_without_switching_recipe(page, served):
     url, catalog = served
-    entry = next(entry for entry in catalog["entries"] if len(entry["evidence"]) > 1)
+    entry = next(entry for entry in catalog["entries"] if sum(
+        item["attribution"]["tested_platform"] == entry["platform"] for item in entry["evidence"]
+    ) > 1)
     page.goto(url + "/index.html?" + urlencode({"model": entry["model_id"], "entry": entry["id"]}))
     card = page.locator(".recipe-card").filter(has=page.locator('input[name="catalog-recipe"]:checked'))
     card.get_by_role("button", name="Compare benchmarks:", exact=False).click()
@@ -128,7 +148,9 @@ def test_single_run_card_and_private_qualification(page, served):
     url, original = served
     catalog = copy.deepcopy(original)
     run = eligible_group(catalog)[0]
-    entry = next(entry for entry in catalog["entries"] if entry["id"] == run["evidence_ref"]["entry_id"])
+    entry = next(entry for entry in catalog["entries"]
+                 if entry["id"] in run["entry_ids"] and entry["platform"] == run["tested"]["platform"])
+    run["evidence_ref"]["entry_id"] = entry["id"]
     entry["evidence"] = [item for item in entry["evidence"] if item["run"]["run_id"] == run["id"]]
     entry["evidence"][0]["run"]["environment"]["image_visibility"] = "private"
     run["tested"]["image_qualification"] = "private pre-release image"

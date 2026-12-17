@@ -54,11 +54,19 @@ def test_smoke_stats_without_charts(benchmark_page):
     expect(benchmark_page.locator('canvas')).to_have_count(0)
 
 
+def show_direct_runs(page, *items):
+    platform = {'stack': 'vllm', 'version': 'v1'}
+    for item in items:
+        item['run']['platform'] = platform
+    page.evaluate('entry => document.getElementById("app").replaceChildren(renderBenchmark(entry))',
+                  {'platform': platform, 'validation': {}, 'evidence': items})
+
+
 def test_private_image_qualification_is_visible_beside_results(benchmark_page):
     item = {'run': {'run_id': 'private-rc', 'harness': 'guidellm',
                     'environment': {'image_visibility': 'private'}},
             'result': {'metrics': {'output_tok_s': 1200}}}
-    benchmark_page.evaluate('(item) => { document.getElementById("app").replaceChildren(renderBenchmark({validation: {}, evidence: [item]})); }', item)
+    show_direct_runs(benchmark_page, item)
     expect(benchmark_page.locator('.evidence-qualification')).to_be_visible()
     expect(benchmark_page.locator('.evidence-qualification')).to_contain_text('private pre-release image')
     assert benchmark_page.locator('.evidence-detail').get_attribute('open') is None
@@ -89,7 +97,7 @@ def test_missing_chart_library_preserves_stats_and_evidence(benchmark_page):
     item = {'run': {'run_id': 'full-sweep', 'harness': 'guidellm'},
             'result': {'metrics': {'output_tok_s': 1120}, 'sweep': points,
                        'completeness': 'full-sweep'}}
-    benchmark_page.evaluate('(item) => { document.getElementById("app").replaceChildren(renderBenchmark({validation: {}, evidence: [item]})); }', item)
+    show_direct_runs(benchmark_page, item)
     expect(benchmark_page.locator('.stat-card').first).to_be_visible()
     expect(benchmark_page.get_by_text('Charts unavailable.', exact=False)).to_be_visible()
     expect(benchmark_page.locator('canvas')).to_have_count(0)
@@ -106,7 +114,7 @@ def test_provenance_links_and_no_cross_run_sweep(benchmark_page):
         'tested_revision': 'a' * 40, 'completeness': 'smoke'}}
     item = {'run': run, 'result': {'metrics': {}, 'sweep': [
         {'concurrency': c, 'output_tok_s': c * 10} for c in (1, 5)]}}
-    benchmark_page.evaluate('(item) => { document.getElementById("app").replaceChildren(renderBenchmark({validation: {}, evidence: [item, item]})); }', item)
+    show_direct_runs(benchmark_page, item, item)
     expect(benchmark_page.locator('canvas')).to_have_count(0)
     expect(benchmark_page.locator('.stat-card')).to_have_count(2)
     expect(benchmark_page.get_by_role('link', name='View run in MLflow', include_hidden=True)).to_have_count(2)
@@ -195,23 +203,20 @@ def test_mixed_origins_qualified_before_numbers_and_filter_transitions(benchmark
                 'source_note': 'Exact tested manifest link is unavailable.'},
             'result': {'metrics': {}, 'completeness': 'smoke', 'sweep': [{'concurrency': 1, 'output_tok_s': 42}]}})
     page.evaluate('entry => {window.testEntry = entry; state.filters = {}; document.getElementById("app").replaceChildren(renderBenchmark(entry));}', entry)
-    expect(page.locator('.companion-notice')).to_be_visible()
+    expect(page.locator('.companion-notice')).to_have_count(0)
     blocks = page.locator('.evidence-attribution')
     expect(blocks.nth(0)).to_contain_text('Measured on vllm')
     expect(blocks.nth(0)).to_contain_text('Configuration differs.')
     expect(blocks.nth(0)).not_to_contain_text('was not benchmarked')
-    expect(blocks.nth(1)).to_contain_text('Measured on rhoai 3.5.')
-    expect(blocks.nth(1)).to_contain_text('was not benchmarked by this run')
-    expect(blocks.nth(2)).to_contain_text('unknown or conflicting')
+    expect(blocks).to_have_count(1)
     assert page.locator('.benchmark-run').evaluate_all("""runs => runs.every(run =>
         !!(run.querySelector('.evidence-attribution').compareDocumentPosition(run.querySelector('.stat-card')) & Node.DOCUMENT_POSITION_FOLLOWING)
         && !run.querySelector('details').open)""")
-    expect(page.locator('.benchmark-run > .evidence-qualification')).to_have_count(3)
-    expect(blocks.nth(1).get_by_role('link', name='Tested recipe revision')).to_have_attribute('href', 'https://github.com/example/repo/tree/' + 'b' * 40)
-    expect(blocks.nth(1).get_by_role('link', name='Browse originating platform (current configuration)')).to_have_attribute('href', '?model=synthetic&entry=origin-current')
+    expect(page.locator('.benchmark-run > .evidence-qualification')).to_have_count(1)
+    expect(blocks.get_by_role('link', name='Tested recipe revision')).to_have_attribute('href', 'https://github.com/example/repo/tree/' + 'b' * 40)
     assert 'derived' not in page.locator('#app').inner_text().lower()
     page.evaluate('state.filters = {workload: "agentic"}; document.getElementById("app").replaceChildren(renderBenchmark(testEntry))')
     expect(page.locator('.benchmark-run')).to_have_count(1)
     expect(page.locator('.companion-notice')).to_have_count(0)
     page.evaluate('state.filters = {}; document.getElementById("app").replaceChildren(renderBenchmark(testEntry))')
-    expect(page.locator('.benchmark-run')).to_have_count(3)
+    expect(page.locator('.benchmark-run')).to_have_count(1)
