@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: seed-oss-36b-instruct
+name: Seed-OSS-36B
+family: ByteDance-Seed
+huggingface_id: ByteDance-Seed/Seed-OSS-36B-Instruct
+source: huggingface
+model_type: seed_oss
+architectures:
+- SeedOssForCausalLM
+quantizations:
+- name: BF16
+  huggingface_id: ByteDance-Seed/Seed-OSS-36B-Instruct

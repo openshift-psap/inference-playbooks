@@ -1,0 +1,59 @@
+schema_version: 4
+recipe_id: b200-x1-bf16-tp1-8k1k
+model_id: seed-oss-36b-instruct
+quantization: BF16
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: day-zero
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: ByteDance-Seed/Seed-OSS-36B-Instruct
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: The recipe's tool_calling feature (automatic tool choice for the Seed-OSS parser) is carried verbatim from the upstream single_node_tp base command; the RHAIIS image's vLLM 0.31.0 postdates the recipe's min_vllm_version 0.11.0, so the flag stands as-is for flag_check to confirm.
+  - flag: --tool-call-parser
+    required: true
+    why: The Seed-OSS tool-call parser named by the recipe's tool_calling feature, carried verbatim from the upstream base command so tool-call parsing behaves as upstream publishes for this model.
+    value: seed_oss
+  - flag: --revision
+    value: 811c816cef800da6502fd2d8c6e2f133a62d8e91
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: seed-oss-36b-instruct-weights
