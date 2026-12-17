@@ -1,0 +1,182 @@
+schema_version: 2
+evidence_source: local-guidellm
+run_id: recipe-port-20261217-playbook_recipe-port_01a2855d-a18a-7139-8359-40763916305a-1797533836-guidellm-8k1k
+recipe_id: b200-x1-bf16-tp1-8k1k
+deployment_scope: single-node
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+hardware_profile_revision: 1
+platform:
+  stack: vllm
+  version: v0.31.0
+harness: guidellm
+result: result.json
+command: '["guidellm", "run", "--backend", "kind=openai_http,target=$(ENDPOINT),model=$(MODEL)", "--tokenizer", "kind=huggingface_auto,model=$(TOKENIZER)", "--data", "kind=synthetic_text,prompt_tokens=8000,output_tokens=1000", "--profile", "{\"kind\":\"concurrent\",\"streams\":[1,4,16,32,64,128]}", "--constraint", "kind=max_duration,seconds=300", "--output", "kind=json,path=/results/guidellm-8k1k.json", "--output", "kind=csv,path=/results/guidellm-8k1k.csv", "--metrics", "kind=generative,sample_size=0"]'
+workload:
+  profile: guidellm-8k1k
+  source: openshift-psap/inference-playbooks@677ce00d885a91274141c282f105746bf07acbb3:benchmarks/manifests/guidellm-8k1k-job.yaml
+  job: benchmarks/guidellm-8k1k-job.yaml
+  concurrencies:
+  - 1
+  - 4
+  - 16
+  - 32
+  - 64
+  - 128
+  harness_image: ghcr.io/vllm-project/guidellm@sha256:15372f9f3f407366495470706b7a07f64addcce5d134a49cab64149b44ab1233
+environment:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_digest: sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  vllm_version: 0.31.0
+  platform:
+    stack: vllm
+    version: v0.31.0
+  model: google/gemma-4-12B-it
+  model_revision: 43c9d014b231474fa7212dbb48a762566c2b255d
+  served_model: google/gemma-4-12B-it
+  validation_origin: recipe-port
+  rig_adaptations:
+  - env HF_HOME=/home/nobody/.cache/huggingface set
+  - env HF_HUB_OFFLINE=0 set
+  - env HOME=/home/nobody/.cache set
+  - nodeAffinity kubernetes.io/hostname NotIn <a node the rig excluded> set (rig.avoid_nodes)
+  - nodeSelector nvidia.com/gpu.product=NVIDIA-B200 set (the declared GPU product)
+  - pod securityContext.runAsUser=65534 dropped (the namespace assigns it)
+  catalog_compatibility:
+    model_id: gemma-4-12b-it
+    checkpoint: google/gemma-4-12B-it
+    model_revision: 43c9d014b231474fa7212dbb48a762566c2b255d
+    hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+    hardware_profile_revision: 1
+    hardware_sha256: eef4ad9eecbd67244f11053f9a4e5d7b0f5192dcd5a64e721ebaae60e806d1e6
+    scope: single-node
+    parallelism:
+      mode: tp
+      tp: 1
+      pp: 1
+      dp: 1
+    workload_profile: guidellm-8k1k
+    workload_sha256: 2bc27c03e9f93b795b25b1580fd5462f57e635a683ca0c05a4c0ac8b1b80cdbe
+    serving:
+      model: google/gemma-4-12B-it
+      parallelism:
+        mode: tp
+        tp: 1
+        pp: 1
+        dp: 1
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+        limits:
+          cpu: '32'
+          memory: 512Gi
+      env: []
+      port: 8000
+    roles:
+      serving:
+      - flag: --enable-auto-tool-choice
+        required: true
+        why: Part of upstream's tool_calling feature, enabled in the upstream_base rendering of single_node_tp for the default variant on b200 (UPSTREAM.json variants.default.strategies.single_node_tp argv); carried verbatim so the Gemma 4 tool-use protocol works as upstream serves it.
+      - flag: --tool-call-parser
+        required: true
+        why: Gemma 4's dedicated tool-call parser, named in upstream's tool_calling feature args and present in upstream_base; carried verbatim. The image's vLLM accepted it in flag_check (only the chat-template value failed), so the parser exists in the image.
+        value: gemma4
+      - flag: --reasoning-parser
+        required: true
+        why: 'Upstream''s reasoning feature: parses Gemma 4''s structured thinking delimiters into reasoning_content; present in upstream_base; carried verbatim. The image''s vLLM accepted it in flag_check.'
+        value: gemma4
+      - flag: --revision
+        value: 43c9d014b231474fa7212dbb48a762566c2b255d
+        required: true
+        why: Pins the checkpoint commit this recipe was validated against.
+    storage:
+      type: pvc
+      pvc:
+        name: gemma-4-12b-it-weights
+    final_runtime:
+    - name: vllm
+      command:
+      - /bin/bash
+      - -c
+      - 'vllm serve "$@"
+
+        '
+      - --
+      args:
+      - google/gemma-4-12B-it
+      - --served-model-name=google/gemma-4-12B-it
+      - --enable-auto-tool-choice
+      - --tool-call-parser=gemma4
+      - --reasoning-parser=gemma4
+      - --revision=43c9d014b231474fa7212dbb48a762566c2b255d
+      env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: hf-token
+            key: HF_TOKEN
+      ports:
+      - name: http
+        containerPort: 8000
+        protocol: TCP
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+          nvidia.com/gpu: '1'
+        limits:
+          cpu: '32'
+          memory: 512Gi
+          nvidia.com/gpu: '1'
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+      startupProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        failureThreshold: 60
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        timeoutSeconds: 10
+        failureThreshold: 5
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 10
+        timeoutSeconds: 5
+      volumeMounts:
+      - name: hf-cache
+        mountPath: /home/nobody/.cache
+      - name: tmp
+        mountPath: /tmp
+    volume_bindings:
+    - - name: hf-cache
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+    model_storage: []
+artifacts:
+- type: raw-output
+  path: raw/guidellm-8k1k.json
+  checksum: sha256:6da8e25cccb7a42cc252447e2b50222067b83ca395b61d47295cb9d425807e02
+  size_bytes: 9951690
+  description: 'GuideLLM''s JSON report, as GuideLLM wrote it. GuideLLM ran with --metrics sample_size=0: every request is in the report with all its timings, token counts, status and error, but without its prompt (request_args), output, reasoning_output or tool_calls. The prompts are GuideLLM''s seeded synthetic data and regenerate from the report''s args; the outputs are not kept.'
+- type: other
+  path: accuracy.json
+  checksum: sha256:d5458a4e2a742975df292ce0dbc8149ff7ed0525db0c6096456b089b81dd6f9a
+  description: lm-eval scores against the reference, tolerance and verdict
+- type: other
+  path: served-manifest.json
+  checksum: sha256:fe46c8636d18a8d871546ac80c2951a2c05bf5c1974d6ed2f520e641764d27ce
+  description: the rendered Deployment as served, with the rig's adaptations
+crucible:
+  run_id: playbook_recipe-port_01a2855d-a18a-7139-8359-40763916305a-1797533836
+  playbook: recipe-port

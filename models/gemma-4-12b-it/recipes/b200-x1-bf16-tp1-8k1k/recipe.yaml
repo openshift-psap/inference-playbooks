@@ -1,0 +1,72 @@
+schema_version: 4
+recipe_id: b200-x1-bf16-tp1-8k1k
+model_id: gemma-4-12b-it
+quantization: BF16
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: validated
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: google/gemma-4-12B-it
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: Part of upstream's tool_calling feature, enabled in the upstream_base rendering of single_node_tp for the default variant on b200 (UPSTREAM.json variants.default.strategies.single_node_tp argv); carried verbatim so the Gemma 4 tool-use protocol works as upstream serves it.
+  - flag: --tool-call-parser
+    required: true
+    why: Gemma 4's dedicated tool-call parser, named in upstream's tool_calling feature args and present in upstream_base; carried verbatim. The image's vLLM accepted it in flag_check (only the chat-template value failed), so the parser exists in the image.
+    value: gemma4
+  - flag: --reasoning-parser
+    required: true
+    why: 'Upstream''s reasoning feature: parses Gemma 4''s structured thinking delimiters into reasoning_content; present in upstream_base; carried verbatim. The image''s vLLM accepted it in flag_check.'
+    value: gemma4
+  - flag: --revision
+    value: 43c9d014b231474fa7212dbb48a762566c2b255d
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: gemma-4-12b-it-weights
+image:
+  recommended:
+    ref: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    status:
+      state: verified
+      date: '2026-12-17'
+      method: 'recipe-port: served on b200 with smoke, lm-eval accuracy and guidellm-8k1k benchmarks'
+benchmark_runs:
+- results/recipe-port-20261217-playbook_recipe-port_01a2855d-a18a-7139-8359-40763916305a-1797533836-guidellm-8k1k/run.yaml
