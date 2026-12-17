@@ -536,13 +536,20 @@ code {
 .model-options,
 .recipe-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: var(--space-sm);
   width: 100%;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+/* Leave room for the recipe metadata and keep actions near their cards. */
+@media (min-width: 75rem) {
+  .recipe-options {
+    grid-template-columns: repeat(auto-fit, minmax(calc((100% - 3 * var(--space-sm)) / 4), 1fr));
+  }
 }
 
 .model-options legend,
@@ -607,14 +614,20 @@ code {
 }
 
 .recipe-option > :not(input) {
-  grid-column: 2;
+  grid-column: 1 / -1;
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: 13.5px;
   line-height: 1.4;
 }
 
-.recipe-option > :nth-child(2) {
+.recipe-option input[type="radio"] {
+  grid-row: 1;
+  align-self: start;
+}
+
+.recipe-option > .recipe-option__name {
+  grid-column: 2;
   font-weight: 600;
 }
 
@@ -1556,7 +1569,18 @@ code {
   border-radius: var(--radius);
 }
 .compare-picker label { display: flex; gap: var(--space-sm); padding-block: var(--space-sm); overflow-wrap: anywhere; }
-.recipe-compare button { font: inherit; padding: 6px 10px; margin: 4px; }
+.recipe-compare button {
+  font: inherit;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--surface);
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.recipe-compare button:hover { background: var(--selected); }
+.recipe-compare button[aria-pressed="true"] { background: var(--primary); color: var(--surface); }
 .comparison-page {
   --comparison-inset: var(--space-lg);
   max-width: 1400px;

@@ -21,7 +21,7 @@ def test_qwen_singleton_readable_card_and_technical_identity(page, served):
     expect(card).to_have_count(1)
     expect(card).to_contain_text('Agentic workload (128K)')
     expect(card).to_contain_text('16 H200 GPUs per replica (declared)')
-    expect(card.locator('.recipe-option__platform')).to_have_text(f"rhoai 3.5 · Engine: {entry['engine']['version'] or 'Unknown'}")
+    expect(card.locator('.recipe-option__platform')).to_contain_text(f"RHOAI 3.5 · Engine: {entry['engine']['version'] or 'Unknown'}")
     expect(card.locator('.status-badge--scope')).to_have_text('Multi-node')
     expect(card.locator('.recipe-option__badges .status-badge--pending')).to_have_text('day-zero')
     expect(card).not_to_contain_text(entry['recipe_id'])
@@ -37,6 +37,26 @@ def test_qwen_singleton_readable_card_and_technical_identity(page, served):
         expect(technical.get_by_role('link', name='Recipe source')).to_have_attribute('href', entry['source']['url'])
     else:
         expect(technical).to_contain_text(entry['source']['path'])
+
+
+def test_standalone_recipe_versions_and_parallelism(page, served):
+    payload = copy.deepcopy(served[1])
+    entry = next(item for item in payload['entries'] if item['platform']['stack'] == 'vllm')
+    payload['entries'] = []
+    for index, engine in enumerate(['0.34.0', '0.33.0', None]):
+        variant = copy.deepcopy(entry)
+        variant['id'] = f'version-{index}'
+        variant['platform']['version'] = 'v0.34.0'
+        variant['engine']['version'] = engine
+        variant['serving']['parallelism'] = {'tp': 4, 'dp': 2}
+        payload['entries'].append(variant)
+    page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
+    page.goto(f"{served[0]}?model={entry['model_id']}")
+    expect(page.locator('.recipe-option__platform')).to_have_text([
+        'vLLM 0.34.0 · TP4 · DP2',
+        'vLLM 0.34.0 · Engine: 0.33.0 · TP4 · DP2',
+        'vLLM 0.34.0 · Engine: Unknown · TP4 · DP2',
+    ])
 
 
 def test_glm_card_selection_updates_details_artifacts_evidence_and_url(page, served):

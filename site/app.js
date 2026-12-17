@@ -16,6 +16,22 @@ function currentModel() { return CATALOG.models.find(model => model.id === state
 function modelEntries() { return CATALOG.entries.filter(entry => entry.model_id === state.modelId); }
 function currentView() { return modelEntries().find(entry => entry.id === state.entryId); }
 function platformKey(entry) { return `${entry.platform.stack} ${entry.platform.version}`; }
+function recipePlatform(entry) {
+  const {stack, version} = entry.platform;
+  const engine = entry.engine.version;
+  if (stack === 'vllm') {
+    const release = version.replace(/^v(?=\d)/, '');
+    if (engine && release === engine) return `vLLM ${release}`;
+    return `vLLM ${release} · Engine: ${engine || 'Unknown'}`;
+  }
+  const platform = stack === 'rhoai' ? `RHOAI ${version}` : platformKey(entry);
+  return `${platform} · Engine: ${engine || 'Unknown'}`;
+}
+function recipeParallelism(entry) {
+  const parallelism = entry.serving.parallelism;
+  return ['tp', 'pp', 'dp'].filter(key => parallelism?.[key] > 1)
+    .map(key => `${key.toUpperCase()}${parallelism[key]}`).join(' · ');
+}
 function workloadLabel(value) {
   return { 'guidellm-8k1k': '8k/1k', 'aiperf-agentx-128k': 'Agentic workload (128K)', 'aiperf-agentx-1m': 'Agentic workload (1M)', 'aiperf-agentx-unlimited-context': 'Agentic workload (unlimited)' }[value] || value;
 }
@@ -547,11 +563,14 @@ function renderSelectors() {
       const radio = node('input');
       radio.type = 'radio'; radio.name = 'catalog-recipe'; radio.value = entry.id; radio.checked = selected;
       radio.dataset.focusKey = `recipe:${entry.id}`;
-      radio.setAttribute('aria-label', recipeLabel(entry));
+      const parallelism = recipeParallelism(entry);
+      const routing = entry.serving.router?.strategy === 'disaggregated' ? 'Disaggregated' : '';
+      radio.setAttribute('aria-label', [recipeLabel(entry), parallelism, routing].filter(Boolean).join(' — '));
       radio.addEventListener('change', () => { state.entryId = radio.value; updateUrl(); render(); });
       const badges = node('span', null, 'recipe-option__badges');
       const scope = node('span', { 'single-node': 'Single-node', 'multi-node': 'Multi-node' }[entry.scope] || entry.scope, 'status-badge status-badge--scope');
       badges.append(scope);
+      if (routing) badges.append(node('span', routing, 'status-badge status-badge--neutral'));
       if (!entry.blocked && entry.platform.stack === 'rhoai' &&
           entries.some(other => other.recipe_id === entry.recipe_id && other.platform.stack === 'vllm')) {
         badges.append(node('span', 'Recommended deployment', 'status-badge status-badge--neutral'));
@@ -560,7 +579,7 @@ function renderSelectors() {
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
-        node('span', `${platformKey(entry)} · Engine: ${entry.engine.version || 'Unknown'}`, 'recipe-option__platform'), badges);
+        node('span', [recipePlatform(entry), parallelism].filter(Boolean).join(' · '), 'recipe-option__platform'), badges);
       if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       const card = node('div', null, 'recipe-card');
       card.append(label);
