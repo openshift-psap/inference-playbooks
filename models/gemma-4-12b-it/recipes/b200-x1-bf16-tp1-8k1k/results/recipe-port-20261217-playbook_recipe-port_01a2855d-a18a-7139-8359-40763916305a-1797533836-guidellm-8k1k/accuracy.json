@@ -1,0 +1,229 @@
+{
+  "chat": {
+    "max_gen_toks": 8192,
+    "reference": {
+      "chartqa": 0.1424,
+      "gsm8k": 0.9401061410159212,
+      "ifeval": 0.8872458410351202,
+      "minerva_math500": 0.93,
+      "mmlu_pro": 0.7779255319148937
+    },
+    "rhaiis": {
+      "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-chat-completions --model_args model=google/gemma-4-12B-it,base_url=http://rp-2cb07d3f18-serve.crucible-kueue-e2e.svc.cluster.local:8000/v1/chat/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600,max_images=1 --tasks gsm8k,mmlu_pro,minerva_math500,ifeval,chartqa --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code --apply_chat_template --fewshot_as_multiturn --gen_kwargs max_gen_toks=8192",
+      "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+      "interface": "chat-completions",
+      "job": "rp-2cb07d3f18-eval-chat",
+      "log": "evidence/logs/rp-2cb07d3f18-eval-chat.log",
+      "scores": {
+        "chartqa": {
+          "metric": "relaxed_accuracy,none",
+          "samples": 2500,
+          "stderr": 0.0069659481604092775,
+          "value": 0.1412
+        },
+        "gsm8k": {
+          "metric": "exact_match,flexible-extract",
+          "samples": 1319,
+          "stderr": 0.006536148151288681,
+          "value": 0.9401061410159212
+        },
+        "ifeval": {
+          "metric": "prompt_level_strict_acc,none",
+          "samples": 541,
+          "stderr": 0.013707853566060982,
+          "value": 0.8853974121996303
+        },
+        "minerva_math500": {
+          "metric": "math_verify,none",
+          "samples": 500,
+          "stderr": 0.012417584015643749,
+          "value": 0.916
+        },
+        "mmlu_pro": {
+          "metric": "exact_match,custom-extract",
+          "samples": null,
+          "stderr": 0.003641534939639218,
+          "value": 0.777842420212766
+        }
+      }
+    },
+    "upstream": {
+      "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-chat-completions --model_args model=google/gemma-4-12B-it,base_url=http://rp-2cb07d3f18-ref.crucible-kueue-e2e.svc.cluster.local:8000/v1/chat/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600,max_images=1 --tasks gsm8k,mmlu_pro,minerva_math500,ifeval,chartqa --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code --apply_chat_template --fewshot_as_multiturn --gen_kwargs max_gen_toks=8192",
+      "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+      "interface": "chat-completions",
+      "job": "rp-2cb07d3f18-eval-ref-chat",
+      "log": "evidence/logs/rp-2cb07d3f18-eval-ref-chat.log",
+      "scores": {
+        "chartqa": {
+          "metric": "relaxed_accuracy,none",
+          "samples": 2500,
+          "stderr": 0.0069905967826324345,
+          "value": 0.1424
+        },
+        "gsm8k": {
+          "metric": "exact_match,flexible-extract",
+          "samples": 1319,
+          "stderr": 0.006536148151288681,
+          "value": 0.9401061410159212
+        },
+        "ifeval": {
+          "metric": "prompt_level_strict_acc,none",
+          "samples": 541,
+          "stderr": 0.013611042535042835,
+          "value": 0.8872458410351202
+        },
+        "minerva_math500": {
+          "metric": "math_verify,none",
+          "samples": 500,
+          "stderr": 0.011421949126295709,
+          "value": 0.93
+        },
+        "mmlu_pro": {
+          "metric": "exact_match,custom-extract",
+          "samples": null,
+          "stderr": 0.003640554250591435,
+          "value": 0.7779255319148937
+        }
+      }
+    }
+  },
+  "comparison": [
+    {
+      "delta": -0.0015163002274450332,
+      "interface": "completions",
+      "metric": "exact_match,flexible-extract",
+      "ours": 0.287338893100834,
+      "reference": 0.288855193328279,
+      "task": "gsm8k",
+      "two_sigma": 0.03528307913040665
+    },
+    {
+      "delta": 0.0,
+      "interface": "chat-completions",
+      "metric": "exact_match,flexible-extract",
+      "ours": 0.9401061410159212,
+      "reference": 0.9401061410159212,
+      "task": "gsm8k",
+      "two_sigma": 0.018487018722464568
+    },
+    {
+      "delta": -8.31117021277139e-05,
+      "interface": "chat-completions",
+      "metric": "exact_match,custom-extract",
+      "ours": 0.777842420212766,
+      "reference": 0.7779255319148937,
+      "task": "mmlu_pro",
+      "two_sigma": 0.010298429388622824
+    },
+    {
+      "delta": -0.014000000000000012,
+      "interface": "chat-completions",
+      "metric": "math_verify,none",
+      "ours": 0.916,
+      "reference": 0.93,
+      "task": "minerva_math500",
+      "two_sigma": 0.03374358099723611
+    },
+    {
+      "delta": -0.001848428835489857,
+      "interface": "chat-completions",
+      "metric": "prompt_level_strict_acc,none",
+      "ours": 0.8853974121996303,
+      "reference": 0.8872458410351202,
+      "task": "ifeval",
+      "two_sigma": 0.03863499596372781
+    },
+    {
+      "delta": -0.0012000000000000066,
+      "interface": "chat-completions",
+      "metric": "relaxed_accuracy,none",
+      "ours": 0.1412,
+      "reference": 0.1424,
+      "task": "chartqa",
+      "two_sigma": 0.019737565923979617
+    }
+  ],
+  "gate": {
+    "by_task": {
+      "ifeval": 0.06,
+      "minerva_math500": 0.065
+    },
+    "floor_by_task": {
+      "mmlu_pro": 0.2
+    },
+    "max_detectable_drop": 0.05,
+    "min_reference_score": 0.1,
+    "tolerance_abs": 0.02
+  },
+  "interface_tasks": {
+    "chat-completions": [
+      "gsm8k",
+      "mmlu_pro",
+      "minerva_math500",
+      "ifeval",
+      "chartqa"
+    ],
+    "completions": [
+      "gsm8k"
+    ]
+  },
+  "pass": true,
+  "plan": {
+    "chat_max_gen_toks": 8192,
+    "extra_tasks": [],
+    "reference": "upstream-image-ab"
+  },
+  "problems": [],
+  "raw_outputs": {
+    "eval-chat/google__gemma-4-12B-it__results_2026-12-17T21-14-36.523423.json": "a7ca1561c3fd82854abe1a80f1f7a6c955e4795712185f8fbb904a5a96edcd22",
+    "eval-chat/pip-freeze.txt": "f400bbe654fe6579c936030b908e312d56a433b52c434e194d32b88d23eb82de",
+    "eval-ref-chat/google__gemma-4-12B-it__results_2026-12-17T21-14-21.536520.json": "551a17c83e3924e9002585d52216eb336b9b4efcfe4bf03630e6c70915d99d07",
+    "eval-ref-chat/pip-freeze.txt": "f400bbe654fe6579c936030b908e312d56a433b52c434e194d32b88d23eb82de",
+    "eval-ref/google__gemma-4-12B-it__results_2026-12-17T20-57-31.419513.json": "e2ae413a2a8664bf98824acd4df20eff1eb8e9b6768f920e907c1004ece6864b",
+    "eval-ref/pip-freeze.txt": "f400bbe654fe6579c936030b908e312d56a433b52c434e194d32b88d23eb82de",
+    "eval/google__gemma-4-12B-it__results_2026-12-17T20-57-31.678312.json": "56e34535c2f9f0442b83d8b799efed6cedf071fcffa9fec8d121adfdae94fbdc",
+    "eval/pip-freeze.txt": "f400bbe654fe6579c936030b908e312d56a433b52c434e194d32b88d23eb82de"
+  },
+  "reference": {
+    "gsm8k": 0.288855193328279
+  },
+  "reference_image": "docker.io/vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3",
+  "rhaiis": {
+    "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-completions --model_args model=google/gemma-4-12B-it,base_url=http://rp-2cb07d3f18-serve.crucible-kueue-e2e.svc.cluster.local:8000/v1/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600 --tasks gsm8k --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code",
+    "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+    "interface": "completions",
+    "job": "rp-2cb07d3f18-eval",
+    "log": "evidence/logs/rp-2cb07d3f18-eval.log",
+    "scores": {
+      "gsm8k": {
+        "metric": "exact_match,flexible-extract",
+        "samples": 1319,
+        "stderr": 0.012464677060107078,
+        "value": 0.287338893100834
+      }
+    }
+  },
+  "tasks": [
+    "gsm8k",
+    "mmlu_pro",
+    "minerva_math500",
+    "ifeval",
+    "chartqa"
+  ],
+  "tolerance_abs": 0.02,
+  "upstream": {
+    "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-completions --model_args model=google/gemma-4-12B-it,base_url=http://rp-2cb07d3f18-ref.crucible-kueue-e2e.svc.cluster.local:8000/v1/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600 --tasks gsm8k --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code",
+    "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+    "interface": "completions",
+    "job": "rp-2cb07d3f18-eval-ref",
+    "log": "evidence/logs/rp-2cb07d3f18-eval-ref.log",
+    "scores": {
+      "gsm8k": {
+        "metric": "exact_match,flexible-extract",
+        "samples": 1319,
+        "stderr": 0.012484219800126666,
+        "value": 0.288855193328279
+      }
+    }
+  }
+}

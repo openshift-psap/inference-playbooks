@@ -13,7 +13,7 @@ hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
 workload_profile: guidellm-8k1k
 deployment_mode: tp1
 optimization_intent: latency
-maturity: day-zero
+maturity: validated
 serving:
   image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
   image_usage:
@@ -42,14 +42,14 @@ serving:
   args:
   - flag: --enable-auto-tool-choice
     required: true
-    why: Upstream's tool_calling feature turns on automatic tool choice so the served gemma4 tool-call parser can act; it is in the single_node_tp base rendering for the default variant and is carried verbatim. flag_check round 1 confirmed the RHAIIS image accepts this flag.
+    why: Part of upstream's tool_calling feature, enabled in the upstream_base rendering of single_node_tp for the default variant on b200 (UPSTREAM.json variants.default.strategies.single_node_tp argv); carried verbatim so the Gemma 4 tool-use protocol works as upstream serves it.
   - flag: --tool-call-parser
     required: true
-    why: Upstream pins vLLM's Gemma 4 tool-call parser, which reads the model's dedicated tool-call special tokens; carried verbatim from the base rendering. flag_check round 1 validated this parser name against the image's vLLM 0.31.0+rhaiv.8.
+    why: Gemma 4's dedicated tool-call parser, named in upstream's tool_calling feature args and present in upstream_base; carried verbatim. The image's vLLM accepted it in flag_check (only the chat-template value failed), so the parser exists in the image.
     value: gemma4
   - flag: --reasoning-parser
     required: true
-    why: Upstream pins the Gemma 4 reasoning parser so structured thinking output is separated from the answer; carried verbatim from the base rendering, and validated by flag_check round 1. The model's thinking mode is also why accuracy_plan.chat_max_gen_toks is raised above the tasks' own budgets.
+    why: 'Upstream''s reasoning feature: parses Gemma 4''s structured thinking delimiters into reasoning_content; present in upstream_base; carried verbatim. The image''s vLLM accepted it in flag_check.'
     value: gemma4
   - flag: --revision
     value: 43c9d014b231474fa7212dbb48a762566c2b255d
@@ -61,3 +61,12 @@ deployment:
     type: pvc
     pvc:
       name: gemma-4-12b-it-weights
+image:
+  recommended:
+    ref: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    status:
+      state: verified
+      date: '2026-12-17'
+      method: 'recipe-port: served on b200 with smoke, lm-eval accuracy and guidellm-8k1k benchmarks'
+benchmark_runs:
+- results/recipe-port-20261217-playbook_recipe-port_01a2855d-a18a-7139-8359-40763916305a-1797533836-guidellm-8k1k/run.yaml
