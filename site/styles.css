@@ -1561,13 +1561,28 @@ code {
 }
 .recipe-compare { margin-top: var(--space-sm); font-size: 0.875rem; }
 .compare-picker {
-  min-width: 0;
-  margin: var(--space-sm) 0 0;
-  padding: var(--space-sm);
+  width: min(21rem, 100vw - 2rem);
+  max-height: min(24rem, 80dvh);
+  overflow: auto;
+  padding: var(--space-md);
   background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: 0 4px 16px #15151529;
 }
+@supports (position-area: bottom span-right) {
+  .compare-picker {
+    inset: auto;
+    margin: var(--space-sm) 0;
+    position-area: bottom span-right;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    max-height: min(24rem, 100% - 1rem);
+    max-width: 100%;
+  }
+}
+.compare-picker fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.compare-picker legend { padding: 0; font-weight: 600; }
 .compare-picker__run {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

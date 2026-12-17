@@ -485,7 +485,8 @@ function renderCompareToggle(entry) {
   function toggle(id, checked) {
     if (!ComparisonSelection.toggle(id, checked)) {
       const warning = node('p', 'Browser storage unavailable. Add this run by ID on the comparison page.', 'banner');
-      warning.setAttribute('role', 'status'); control.append(warning);
+      warning.setAttribute('role', 'status');
+      (control.querySelector('.compare-picker') || control).append(warning);
     }
     const ids = selected();
     for (const other of document.querySelectorAll('.recipe-compare')) {
@@ -503,10 +504,11 @@ function renderCompareToggle(entry) {
       button.setAttribute('aria-pressed', String(selected().includes(runs[0].id)));
     });
   } else {
-    const picker = node('fieldset', null, 'compare-picker');
-    picker.hidden = true;
+    const popup = node('div', null, 'compare-picker');
+    popup.popover = 'auto';
+    button.popoverTargetElement = popup;
+    const picker = node('fieldset');
     picker.append(node('legend', 'Choose benchmark runs'));
-    button.setAttribute('aria-expanded', 'false');
     for (const run of runs) {
       const row = node('div', null, 'compare-picker__run');
       const label = node('label');
@@ -522,11 +524,8 @@ function renderCompareToggle(entry) {
       row.append(label, runIdTag(run.id));
       picker.append(row);
     }
-    button.addEventListener('click', () => {
-      picker.hidden = !picker.hidden;
-      button.setAttribute('aria-expanded', String(!picker.hidden));
-    });
-    control.append(picker);
+    popup.append(picker);
+    control.append(popup);
   }
   return control;
 }
