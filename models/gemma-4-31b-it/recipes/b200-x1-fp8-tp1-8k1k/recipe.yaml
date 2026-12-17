@@ -1,0 +1,76 @@
+schema_version: 4
+recipe_id: b200-x1-fp8-tp1-8k1k
+model_id: gemma-4-31b-it
+quantization: FP8
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: validated
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: RedHatAI/gemma-4-31B-it-FP8-dynamic
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --kv-cache-dtype
+    required: true
+    why: "The fp8 variant ships an FP8 KV cache alongside the FP8 (E4M3) weights \u2014 the recipe's guide notes it saves ~50% KV memory (recipe line 388). Carried verbatim from the upstream base command."
+    value: fp8
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: Upstream's tool-calling feature is part of the base single_node_tp rendering for this variant; carried verbatim so the served command matches the base. flag_check round 2 validated it against the image (the only failure was the chat-template file).
+  - flag: --tool-call-parser
+    required: true
+    why: Gemma 4's custom tool-use protocol needs the dedicated gemma4 output parser; part of the upstream base command, carried verbatim. The parser name is accepted by the image's vLLM 0.31.0+rhaiv.8 per flag_check round 2.
+    value: gemma4
+  - flag: --reasoning-parser
+    required: true
+    why: Gemma 4's structured thinking output (<|channel>thought ... <channel|> delimiters) needs the gemma4 reasoning parser; part of the upstream base command, carried verbatim.
+    value: gemma4
+  - flag: --revision
+    value: 260f2143947c491ee6c2885706df5564d80473b7
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: gemma-4-31b-it-weights
+image:
+  recommended:
+    ref: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    status:
+      state: verified
+      date: '2026-12-17'
+      method: 'recipe-port: served on b200 with smoke, lm-eval accuracy and guidellm-8k1k benchmarks'
+benchmark_runs:
+- results/recipe-port-20261217-playbook_recipe-port_01a2855f-96a3-74eb-aafc-dabc9dee2da9-1797533964-guidellm-8k1k/run.yaml
