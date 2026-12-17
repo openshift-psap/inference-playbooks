@@ -2,19 +2,19 @@
   "apiVersion": "apps/v1",
   "kind": "Deployment",
   "metadata": {
-    "name": "rp-2316e1678e-serve"
+    "name": "rp-d054e358bf-serve"
   },
   "spec": {
     "replicas": 1,
     "selector": {
       "matchLabels": {
-        "app.kubernetes.io/name": "rp-2316e1678e-serve"
+        "app.kubernetes.io/name": "rp-d054e358bf-serve"
       }
     },
     "template": {
       "metadata": {
         "labels": {
-          "app.kubernetes.io/name": "rp-2316e1678e-serve"
+          "app.kubernetes.io/name": "rp-d054e358bf-serve"
         }
       },
       "spec": {

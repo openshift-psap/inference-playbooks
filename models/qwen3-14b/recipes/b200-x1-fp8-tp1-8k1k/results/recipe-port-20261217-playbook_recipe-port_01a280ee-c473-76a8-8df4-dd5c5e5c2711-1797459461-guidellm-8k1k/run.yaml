@@ -1,6 +1,6 @@
 schema_version: 2
 evidence_source: local-guidellm
-run_id: recipe-port-20261217-playbook_recipe-port_01a280f3-3c7b-73c3-ad9b-e3d144188df5-1797459754-guidellm-8k1k
+run_id: recipe-port-20261217-playbook_recipe-port_01a280ee-c473-76a8-8df4-dd5c5e5c2711-1797459461-guidellm-8k1k
 recipe_id: b200-x1-fp8-tp1-8k1k
 deployment_scope: single-node
 hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
@@ -76,10 +76,10 @@ environment:
       serving:
       - flag: --enable-auto-tool-choice
         required: true
-        why: 'Upstream''s tool_calling feature, carried verbatim from the base command: `vllm serve Qwen/Qwen3-14B-FP8 --tensor-parallel-size 1 --enable-auto-tool-choice --tool-call-parser hermes`.'
+        why: The recipe's tool_calling feature, present verbatim in the base rendering (inputs/upstream_command/UPSTREAM.json variants.fp8.strategies.single_node_tp.rendering.argv) for this variant and strategy; carried unchanged. The flag has existed in vLLM since long before the image's 0.31.0 (recipe min_vllm_version 0.8.5), so flag_check accepts it.
       - flag: --tool-call-parser
         required: true
-        why: Upstream's recipe enables automatic tool choice with the Hermes parser; carried verbatim from the base command.
+        why: The Hermes parser the recipe's tool_calling feature names, present verbatim in the base rendering for this variant and strategy; carried unchanged.
         value: hermes
       - flag: --revision
         value: 9a283b4a5efbc09ce247e0ae5b02b744739e525a
@@ -161,17 +161,17 @@ environment:
 artifacts:
 - type: raw-output
   path: raw/guidellm-8k1k.json
-  checksum: sha256:4f2a00c0fb4f7c30e732a2032a1dcbcd39d8c7b7cc147cb2972bdefd3cb4a501
-  size_bytes: 8569374
+  checksum: sha256:bfa71389c618eac6293362b9db14240cc39045972204e68c52300fb6da52cd24
+  size_bytes: 8588897
   description: 'GuideLLM''s JSON report, as GuideLLM wrote it. GuideLLM ran with --metrics sample_size=0: every request is in the report with all its timings, token counts, status and error, but without its prompt (request_args), output, reasoning_output or tool_calls. The prompts are GuideLLM''s seeded synthetic data and regenerate from the report''s args; the outputs are not kept.'
 - type: other
   path: accuracy.json
-  checksum: sha256:9c8b6f0291ad022b2fde1be6fba0b720ba7c172a6b27f8bea3d074886a004950
+  checksum: sha256:d4ff5fc04210dbb5bf2a0b23a4bbff92c1116ef9a6b1085ea145d14c023418fc
   description: lm-eval scores against the reference, tolerance and verdict
 - type: other
   path: served-manifest.json
-  checksum: sha256:9ecc8641df1ebf83e3e05c96905e679f082973b80af95dee63bf8fe838d53dde
+  checksum: sha256:928d439367e9814c2b126e7e6e74712d5e6b0ef35f7fcb0ab301b8ae31c8ad2a
   description: the rendered Deployment as served, with the rig's adaptations
 crucible:
-  run_id: playbook_recipe-port_01a280f3-3c7b-73c3-ad9b-e3d144188df5-1797459754
+  run_id: playbook_recipe-port_01a280ee-c473-76a8-8df4-dd5c5e5c2711-1797459461
   playbook: recipe-port

@@ -42,10 +42,10 @@ serving:
   args:
   - flag: --enable-auto-tool-choice
     required: true
-    why: 'Upstream''s tool_calling feature, carried verbatim from the base command: `vllm serve Qwen/Qwen3-14B-FP8 --tensor-parallel-size 1 --enable-auto-tool-choice --tool-call-parser hermes`.'
+    why: The recipe's tool_calling feature, present verbatim in the base rendering (inputs/upstream_command/UPSTREAM.json variants.fp8.strategies.single_node_tp.rendering.argv) for this variant and strategy; carried unchanged. The flag has existed in vLLM since long before the image's 0.31.0 (recipe min_vllm_version 0.8.5), so flag_check accepts it.
   - flag: --tool-call-parser
     required: true
-    why: Upstream's recipe enables automatic tool choice with the Hermes parser; carried verbatim from the base command.
+    why: The Hermes parser the recipe's tool_calling feature names, present verbatim in the base rendering for this variant and strategy; carried unchanged.
     value: hermes
   - flag: --revision
     value: 9a283b4a5efbc09ce247e0ae5b02b744739e525a
@@ -65,4 +65,4 @@ image:
       date: '2026-12-17'
       method: 'recipe-port: served on b200 with smoke, lm-eval accuracy and guidellm-8k1k benchmarks'
 benchmark_runs:
-- results/recipe-port-20261217-playbook_recipe-port_01a280f3-3c7b-73c3-ad9b-e3d144188df5-1797459754-guidellm-8k1k/run.yaml
+- results/recipe-port-20261217-playbook_recipe-port_01a280ee-c473-76a8-8df4-dd5c5e5c2711-1797459461-guidellm-8k1k/run.yaml
