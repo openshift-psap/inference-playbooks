@@ -29,6 +29,14 @@ def test_catalog_fluid_width_filter_pair_and_compact_metadata(page, served, widt
         assert page.locator('.model-meta').evaluate('el => el.getBoundingClientRect().height') <= 48
         assert page.locator('.model-card').evaluate('el => el.getBoundingClientRect().height') <= 220
     assert page.locator('.model-meta').evaluate('el => el.scrollWidth <= el.clientWidth')
+    for card in page.locator('.recipe-option').all():
+        badges = card.locator('.recipe-option__badges').bounding_box()
+        platform = card.locator('.recipe-option__platform').bounding_box()
+        if width == 2560:
+            assert badges['x'] >= platform['x'] + platform['width']
+            assert badges['y'] < platform['y']
+        else:
+            assert badges['y'] >= platform['y'] + platform['height']
     assert page.locator('.drawer__code').first.evaluate('el => getComputedStyle(el).overflowX') == 'auto'
 
 

@@ -1556,6 +1556,7 @@ code {
 }
 /* Share the card surface without nesting actions inside the radio label. */
 .recipe-card {
+  container: recipe / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
@@ -1575,6 +1576,29 @@ code {
   place-self: end;
   margin: 0 var(--space-sm) 4px;
   font-size: 0.875rem;
+}
+@container recipe (min-width: 27rem) {
+  .recipe-card > .recipe-option {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .recipe-option > :not(input) {
+    grid-column: 2;
+  }
+  .recipe-option > .recipe-option__badges {
+    grid-area: 1 / 3 / span 3;
+    align-content: start;
+    justify-content: end;
+    margin-top: 0;
+  }
+  .recipe-card:has(> .recipe-compare, > .rhoai-benchmark-link) > .recipe-option {
+    padding-bottom: var(--space-sm);
+  }
+  .recipe-card:has(> .recipe-compare, > .rhoai-benchmark-link) .recipe-option__badges {
+    padding-bottom: 2rem;
+  }
+  .recipe-card > .rhoai-benchmark-link {
+    justify-self: end;
+  }
 }
 .compare-picker {
   width: min(21rem, 100vw - 2rem);
