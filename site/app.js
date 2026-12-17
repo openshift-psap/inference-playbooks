@@ -110,7 +110,6 @@ function matchesWorkload(entry, value) {
 }
 function dimension(entry, key) {
   if (key === 'platform') return { vllm: 'vllm', rhoai: 'rhoai/rhaii', rhaii: 'rhoai/rhaii', 'llm-d': 'llm-d' }[entry.platform.stack] || null;
-  if (key === 'version') return entry.platform.version;
   if (key === 'gpu_model') return String(entry.hardware.data.accelerators.model || '').toUpperCase();
   if (key === 'workload') return workloadGroup(entry.workload_profile);
   return entry[key];
@@ -118,6 +117,7 @@ function dimension(entry, key) {
 function matchingEntries() {
   return modelEntries().filter(entry => Object.entries(state.filters).every(([key, value]) => {
     if (!value) return true;
+    if (key === 'version') return !value.length || value.includes(entry.platform.version);
     if (key === 'custom_label') return (entry.custom_labels || []).includes(value);
     return key === 'workload' ? matchesWorkload(entry, value) : dimension(entry, key) === value;
   }));
@@ -286,7 +286,7 @@ function chooseLocation() {
 }
 function selectFilter(key, value) {
   state.filters[key] = value;
-  if (key === 'platform') state.filters.version = '';
+  if (key === 'platform') delete state.filters.version;
   // Filters are strict: an unavailable combination remains visible as no results.
   const matches = matchingEntries();
   if (!matches.some(entry => entry.id === state.entryId)) {
@@ -310,28 +310,35 @@ function compareVersions(left, right) {
   } else if (a || b) return a ? -1 : 1;
   return left < right ? -1 : left > right ? 1 : 0;
 }
-function filterOptions(key, label, options, disabled = false) {
+function filterOptions(key, label, options) {
   const group = node('fieldset', null, 'filter-options');
-  group.disabled = disabled;
+  const multiple = key === 'version';
+  const versions = state.filters.version || [];
   group.dataset.filter = key;
-  group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', label);
+  if (!multiple) group.setAttribute('role', 'radiogroup');
+  group.setAttribute('aria-label', label);
   group.append(node('legend', label));
   for (const [value, text] of options) {
-    const selected = (state.filters[key] || '') === value;
+    const selected = multiple ? versions.includes(value) : (state.filters[key] || '') === value;
     const unavailable = ['platform', 'gpu_model', 'scope'].includes(key) && value !== '' && !modelEntries().some(entry => dimension(entry, key) === value);
     const option = node('label', null, `filter-option${selected ? ' filter-option--selected' : ''}${unavailable ? ' filter-option--unavailable' : ''}`);
-    const radio = node('input');
-    radio.type = 'radio'; radio.name = `catalog-filter-${key}`; radio.value = value; radio.checked = selected;
-    radio.disabled = unavailable;
+    const input = node('input');
+    input.type = multiple ? 'checkbox' : 'radio';
+    input.name = `catalog-filter-${key}`; input.value = value; input.checked = selected;
+    input.disabled = unavailable;
     if (unavailable && key === 'platform') option.title = 'No recipes for this platform family and selected model.';
-    radio.dataset.focusKey = `filter:${key}:${value}`;
-    radio.addEventListener('change', () => { if (!radio.disabled && !group.disabled) selectFilter(key, radio.value); });
-    option.append(radio, node('span', text));
+    input.dataset.focusKey = `filter:${key}:${value}`;
+    input.addEventListener('change', () => {
+      if (input.disabled) return;
+      const next = multiple ? Array.from(group.querySelectorAll('input:checked'), el => el.value) : value;
+      selectFilter(key, next);
+    });
+    option.append(input, node('span', text));
     if (unavailable && ['gpu_model', 'scope'].includes(key)) {
       const description = node('span', 'No recipe available', 'filter-option-description');
       description.id = `filter-${key}-${value}-description`;
-      radio.setAttribute('aria-label', text);
-      radio.setAttribute('aria-describedby', description.id);
+      input.setAttribute('aria-label', text);
+      input.setAttribute('aria-describedby', description.id);
       option.append(description);
     }
     group.append(option);
@@ -573,13 +580,14 @@ function renderSelectors() {
     filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
     filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
   const family = state.filters.platform || '';
-  const versions = family ? [...new Set(entries.filter(entry => dimension(entry, 'platform') === family).map(entry => entry.platform.version))].sort(compareVersions) : [];
+  const familyEntries = family ? entries.filter(entry => dimension(entry, 'platform') === family) : entries;
+  const versions = [...new Set(familyEntries.map(entry => entry.platform.version))].sort(compareVersions);
   if (versions.length === 1) {
     const version = node('div', null, 'version-metadata');
     version.append(node('strong', 'Version'), node('span', versions[0]));
     filters.append(version);
-  } else {
-    filters.append(filterOptions('version', 'Version', [['', 'All versions'], ...versions.map(value => [value, value])], !versions.length));
+  } else if (versions.length) {
+    filters.append(filterOptions('version', 'Version', versions.map(value => [value, value])));
   }
   filterSection.append(filters);
   if (family && !versions.length) filterSection.append(node('p', 'No versions are available for this platform family and model.', 'platform-unavailable'));
@@ -612,7 +620,7 @@ function renderSelectors() {
       for (const label of displayedMaturityLabels(entry)) badges.append(maturityBadge(label));
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
-        node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
+        node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? '?'}x${entry.hardware.data.accelerators.model} / replica`, 'recipe-option__allocation'),
         node('span', [recipePlatform(entry), parallelism].filter(Boolean).join(' · '), 'recipe-option__platform'), badges);
       if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       const card = node('div', null, 'recipe-card');

@@ -29,7 +29,7 @@ def test_configuration_geometry(page, served, model, count, width, height):
     expect(page.locator('.recipe-option')).to_have_count(count)
     page.evaluate('document.fonts.ready')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    fields = page.locator('.configuration-filters > fieldset')
+    fields = page.locator('.configuration-filters > :is(fieldset, .version-metadata)')
     boxes = fields.evaluate_all('els => els.map(el => el.getBoundingClientRect().toJSON())')
     if width == 1678:
         assert boxes[0]['top'] == boxes[1]['top'] == boxes[2]['top']
@@ -78,7 +78,7 @@ def test_single_version_metadata_preserves_selection_and_navigation(page, served
     expect(page.get_by_role('radiogroup', name='Version', exact=True)).to_have_count(0)
     entry = next(entry for entry in served[1]['entries'] if entry['id'] == selected)
     expect(page.locator('.version-metadata')).to_have_text('Version' + entry['platform']['version'])
-    assert page.evaluate("state.filters.version") == ''
+    assert page.evaluate("state.filters.version") is None
     page.keyboard.press('Tab')
     expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()
     expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(selected)
@@ -88,7 +88,7 @@ def test_single_version_metadata_preserves_selection_and_navigation(page, served
     expect(page.locator('.recipe-option')).to_have_count(1)
     expect(page.locator('.version-metadata')).to_contain_text(entry['platform']['version'])
     platform.get_by_role('radio', name='All', exact=True).check()
-    expect(page.get_by_role('radiogroup', name='Version', exact=True).get_by_role('radio')).to_be_disabled()
+    expect(page.get_by_role('group', name='Version', exact=True).locator('input:checked')).to_have_count(0)
     expect(scope.get_by_role('radio', name='Multi-node', exact=True)).to_be_checked()
     page.goto(f'{served[0]}?model=gemma-4')
     page.go_back()

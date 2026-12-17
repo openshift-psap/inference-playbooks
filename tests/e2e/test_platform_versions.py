@@ -10,7 +10,7 @@ def platform(page, name):
 
 
 def versions(page):
-    return page.get_by_role('radiogroup', name='Version', exact=True)
+    return page.get_by_role('group', name='Version', exact=True)
 
 
 def synthetic(page, served):
@@ -40,7 +40,7 @@ def synthetic(page, served):
 
 
 def option_values(page):
-    return versions(page).locator('input[type="radio"]').evaluate_all('(els) => els.map(el => el.value)')
+    return versions(page).get_by_role('checkbox').evaluate_all('(els) => els.map(el => el.value)')
 
 
 def recipe_values(page):
@@ -51,16 +51,14 @@ def test_fixed_families_all_union_and_actual_model_versions(page, served):
     payload = synthetic(page, served)
     for name in ['All', 'vLLM', 'RHOAI / RHAII', 'llm-d']:
         expect(platform(page, name)).to_be_visible()
-    expect(versions(page).get_by_role('radio', name='All versions', exact=True)).to_be_disabled()
-    assert option_values(page) == ['']
+    assert option_values(page) == ['v0.23.1', 'v0.24.0', '3.5', '3.6-preview']
     assert recipe_values(page) == ['platform-0', 'platform-1', 'platform-2', 'platform-3']
     platform(page, 'vLLM').check()
-    expect(versions(page).get_by_role('radio', name='All versions', exact=True)).to_be_enabled()
-    assert option_values(page) == ['', 'v0.23.1', 'v0.24.0']
+    assert option_values(page) == ['v0.23.1', 'v0.24.0']
     assert 'v9.99.99' not in option_values(page)
     page.locator('input[name="catalog-model"]').nth(1).check()
     expect(platform(page, 'All')).to_be_checked()
-    expect(versions(page).get_by_role('radio', name='All versions', exact=True)).to_be_disabled()
+    expect(page.locator('.version-metadata')).to_contain_text('v0.22.0')
     platform(page, 'vLLM').check()
     expect(versions(page)).to_have_count(0)
     expect(page.locator('.version-metadata')).to_have_text('Version' + payload['entries'][-1]['platform']['version'])
@@ -75,8 +73,7 @@ def test_unavailable_family_honest_and_keyboard_recovery(page, served):
     # Deliberately click a disabled label to prove the browser leaves state intact.
     unavailable.locator('..').click(force=True)
     expect(platform(page, 'All')).to_be_checked()
-    expect(versions(page).get_by_role('radio', name='All versions', exact=True)).to_be_disabled()
-    assert option_values(page) == ['']
+    assert len(option_values(page)) == 4
     assert len(recipe_values(page)) == 4
     platform(page, 'RHOAI / RHAII').focus()
     page.keyboard.press('ArrowRight')
@@ -87,20 +84,20 @@ def test_unavailable_family_honest_and_keyboard_recovery(page, served):
 def test_family_change_clears_only_version_preserves_strict_criteria(page, served):
     synthetic(page, served)
     platform(page, 'vLLM').check()
-    versions(page).get_by_role('radio', name='v0.24.0', exact=True).check()
+    versions(page).get_by_role('checkbox', name='v0.24.0', exact=True).check()
     page.get_by_role('radiogroup', name='Scope').get_by_role('radio', name='Multi-node').check()
     expect(page.locator('.recipe-option')).to_have_count(0)
     expect(versions(page).locator('input:checked')).to_have_value('v0.24.0')
     platform(page, 'RHOAI / RHAII').check()
-    expect(versions(page).locator('input:checked')).to_have_value('')
-    assert option_values(page) == ['', '3.5', '3.6-preview']
+    expect(versions(page).locator('input:checked')).to_have_count(0)
+    assert option_values(page) == ['3.5', '3.6-preview']
     expect(page.get_by_role('radiogroup', name='Scope').get_by_role('radio', name='Multi-node')).to_be_checked()
     assert recipe_values(page) == ['platform-3']
     expect(page.locator('.recipe-option')).to_contain_text('rhaii 3.6-preview')
     page.locator('.recipe-technical summary').click()
     expect(page.locator('.recipe-technical')).to_contain_text('rhaii 3.6-preview')
     platform(page, 'All').check()
-    expect(versions(page).get_by_role('radio', name='All versions', exact=True)).to_be_disabled()
+    expect(versions(page).locator('input:checked')).to_have_count(0)
     assert recipe_values(page) == ['platform-1', 'platform-3']
 
 
@@ -117,9 +114,12 @@ def test_focus_order_and_native_platform_navigation(page, served):
     expect(platform(page, 'vLLM')).to_be_checked()
     expect(platform(page, 'vLLM')).to_be_focused()
     page.keyboard.press('Tab')
-    expect(versions(page).get_by_role('radio', name='All versions', exact=True)).to_be_focused()
-    versions(page).get_by_role('radio', name='v0.23.1', exact=True).check()
-    expect(versions(page).get_by_role('radio', name='v0.23.1', exact=True)).to_be_focused()
-    expect(versions(page).get_by_role('radio', name='v0.23.1', exact=True)).to_have_attribute('data-focus-key', 'filter:version:v0.23.1')
+    first = versions(page).get_by_role('checkbox', name='v0.23.1', exact=True)
+    expect(first).to_be_focused()
+    page.keyboard.press('Space')
+    expect(first).to_be_checked()
+    expect(first).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(versions(page).get_by_role('checkbox', name='v0.24.0', exact=True)).to_be_focused()
     page.keyboard.press('Tab')
     expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()

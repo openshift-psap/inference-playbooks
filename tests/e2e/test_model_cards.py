@@ -53,7 +53,7 @@ def test_all_models_visible_in_catalog_order(page, served):
 def test_model_switch_resets_filters_and_updates_detail_url(page, served):
     open_models(page, served)
     page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='vLLM', exact=True).check()
-    page.get_by_role('radiogroup', name='Version', exact=True).get_by_role('radio', name='2', exact=True).check()
+    page.get_by_role('group', name='Version', exact=True).get_by_role('checkbox', name='2', exact=True).check()
     for group, option in [('GPU model', 'H200'), ('Scope', 'Multi-node'), ('Workload', 'Agentic workload')]:
         page.get_by_role('radiogroup', name=group, exact=True).get_by_role('radio', name=option, exact=True).check()
     page.get_by_role('button', name='Benchmark', exact=True).click()
@@ -63,8 +63,7 @@ def test_model_switch_resets_filters_and_updates_detail_url(page, served):
     expect(page.locator('.model-card h1')).to_have_text('Model 1')
     expect(page.locator('.model-option--selected .model-option__id')).to_have_text('model-1')
     expect(page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='All', exact=True)).to_be_checked()
-    expect(page.get_by_role('radiogroup', name='Version', exact=True).locator('input:checked')).to_have_value('')
-    expect(page.get_by_role('radiogroup', name='Version', exact=True).get_by_role('radio', name='All versions', exact=True)).to_be_disabled()
+    expect(page.locator('input[name="catalog-filter-version"]:checked')).to_have_count(0)
     for group in ['GPU model', 'Scope', 'Workload']:
         expect(page.get_by_role('radiogroup', name=group, exact=True).get_by_role('radio', name='All', exact=True)).to_be_checked()
     expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value('entry-1-0')

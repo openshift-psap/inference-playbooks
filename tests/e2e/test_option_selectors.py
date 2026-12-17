@@ -35,7 +35,7 @@ def test_fixed_groups_always_visible_on_single_recipe_models(page, served, model
         expect(group(page, label).get_by_role('radio', name='All', exact=True)).to_be_checked()
     assert_single_checked(page)
     expect(page.get_by_role('radiogroup', name='Platform', exact=True)).to_be_visible()
-    expect(page.get_by_role('radiogroup', name='Version', exact=True)).to_be_visible()
+    expect(page.locator('[data-filter="version"], .version-metadata')).to_be_visible()
     expect(page.locator('select[aria-label="Accelerators"], select[aria-label="Workload"], select[aria-label="Scope"]')).to_have_count(0)
 
 

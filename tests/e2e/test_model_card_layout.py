@@ -33,6 +33,8 @@ def test_model_cards_wrap_without_hiding_choices(page, served, width):
     })''')
     widths = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().width)')
     assert max(widths) - min(widths) < 1
+    heights = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().height)')
+    assert max(heights) - min(heights) < 1
     if width > 600:
         expected_width = 280 if width >= 1440 else 240
         assert all(abs(card_width - expected_width) < 1 for card_width in widths)

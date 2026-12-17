@@ -47,7 +47,7 @@ def test_single_recipe_model_still_shows_all_filter_options(page, served, width)
     expect(page.locator('.recipe-option')).to_have_count(1)
     assert_options_fit(page)
     expect(page.get_by_role('radiogroup', name='Platform', exact=True)).to_be_visible()
-    expect(page.get_by_role('radiogroup', name='Version', exact=True)).to_be_visible()
+    expect(page.locator('.version-metadata')).to_be_visible()
 
     expect(page.get_by_role('radiogroup', name='GPU model').get_by_role('radio', name='B300', exact=True)).to_be_disabled()
     entry = next(entry for entry in payload['entries'] if entry['model_id'] == model['id'])

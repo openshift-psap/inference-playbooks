@@ -20,7 +20,7 @@ def test_qwen_singleton_readable_card_and_technical_identity(page, served):
     card = page.locator('.recipe-option')
     expect(card).to_have_count(1)
     expect(card).to_contain_text('Agentic workload (128K)')
-    expect(card).to_contain_text('16 H200 GPUs per replica (declared)')
+    expect(card.locator('.recipe-option__allocation')).to_have_text('16xH200 / replica')
     expect(card.locator('.recipe-option__platform')).to_contain_text(f"RHOAI 3.5 · Engine: {entry['engine']['version'] or 'Unknown'}")
     expect(card.locator('.status-badge--scope')).to_have_text('Multi-node')
     expect(card.locator('.recipe-option__badges .status-badge--pending')).to_have_text('day-zero')

@@ -536,7 +536,9 @@ code {
 .model-options,
 .recipe-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  /* Size every row to the tallest visible card, including any actions. */
+  grid-auto-rows: 1fr;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: var(--space-sm);
   width: 100%;
   min-width: 0;
@@ -548,7 +550,7 @@ code {
 /* Leave room for the recipe metadata and keep actions near their cards. */
 @media (min-width: 75rem) {
   .recipe-options {
-    grid-template-columns: repeat(auto-fit, minmax(calc((100% - 3 * var(--space-sm)) / 4), 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -761,7 +763,7 @@ code {
   cursor: pointer;
 }
 
-.filter-option input[type="radio"] {
+.filter-option input {
   flex: none;
   margin: 0;
   accent-color: var(--primary);
@@ -1552,18 +1554,20 @@ code {
   margin: 8px 14px;
   width: calc(100% - 28px);
 }
-/* Share the card surface without nesting a button inside the radio label. */
+/* Share the card surface without nesting actions inside the radio label. */
 .recipe-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-self: start;
+  grid-template-rows: 1fr;
   min-width: 0;
 }
 .recipe-card > .recipe-option { grid-area: 1 / 1; }
-.recipe-card:has(> .recipe-compare) > .recipe-option { padding-bottom: 2.5rem; }
+.recipe-card:has(> .recipe-compare, > .rhoai-benchmark-link) > .recipe-option { padding-bottom: 2.5rem; }
 .recipe-card > .rhoai-benchmark-link {
-  justify-self: start;
-  margin: var(--space-sm) 0 0;
+  grid-area: 1 / 1;
+  place-self: end start;
+  margin: 4px 12px;
+  line-height: 2rem;
   font-size: 0.875rem;
 }
 .recipe-compare {

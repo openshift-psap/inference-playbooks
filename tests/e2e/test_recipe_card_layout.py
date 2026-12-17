@@ -41,19 +41,15 @@ def test_glm_recipe_cards_fit_and_show_selection(page, served, width):
         assert len(set(positions)) == len(entries)
     else:
         assert len(set(positions)) < len(entries)
-        # Extra content on one recipe must not stretch its neighbors.
-        cards.first.evaluate('''card => {
-            const link = document.createElement('a');
-            link.className = 'rhoai-benchmark-link';
-            link.textContent = 'View RHOAI benchmarks';
-            card.after(link);
-        }''')
-        assert cards.evaluate_all('''cards => cards.every(card => {
-            const bottom = card.lastElementChild.getBoundingClientRect().bottom;
-            const style = getComputedStyle(card);
-            const inset = parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth);
-            return card.getBoundingClientRect().bottom - bottom <= inset + 1;
-        })''')
+    # A new tallest card must resize even the rows above it without a reload.
+    initial_height = cards.first.bounding_box()['height']
+    cards.last.evaluate('card => card.append(document.createElement("span"))')
+    cards.last.locator('span').last.evaluate('el => el.style.height = "100px"')
+    heights = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().height)')
+    assert min(heights) > initial_height
+    assert max(heights) - min(heights) < 1
+    cards.last.evaluate('card => card.lastElementChild.remove()')
+    assert cards.first.bounding_box()['height'] == initial_height
     selected = page.locator('.recipe-option--selected')
     expect(selected).to_have_count(1)
     radio = selected.locator('input[type=radio]')
