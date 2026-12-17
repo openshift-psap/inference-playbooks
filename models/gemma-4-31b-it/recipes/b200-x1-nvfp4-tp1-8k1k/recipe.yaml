@@ -1,0 +1,76 @@
+schema_version: 4
+recipe_id: b200-x1-nvfp4-tp1-8k1k
+model_id: gemma-4-31b-it
+quantization: NVFP4
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: validated
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: nvidia/gemma-4-31B-it-NVFP4
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --kv-cache-dtype
+    required: true
+    why: 'The nvfp4 variant pairs the NVFP4 checkpoint with an FP8 KV cache (guide line 388: ''FP8 KV cache (--kv-cache-dtype fp8) saves ~50% KV memory''); upstream''s b200 rendering of single_node_tp serves exactly this, so the port carries it unchanged.'
+    value: fp8
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: features.tool_calling enables automatic tool choice with the Gemma 4 parser; upstream's rendering for this hardware includes the tool-calling block, so it stays on (vLLM requires a tool-call parser whenever it is set).
+  - flag: --tool-call-parser
+    required: true
+    why: Gemma 4 uses a custom tool-call protocol with dedicated special tokens, so vLLM needs the gemma4 parser; vLLM requires it whenever --enable-auto-tool-choice is set.
+    value: gemma4
+  - flag: --reasoning-parser
+    required: true
+    why: Gemma 4 emits structured thinking in <|channel>thought ... <channel|> delimiters (guide line 174); the gemma4 reasoning parser splits that out of chat answers so reasoning stays out of scored content.
+    value: gemma4
+  - flag: --revision
+    value: 4135a98a9b728a548947683219633b25682223ac
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: gemma-4-31b-it-weights
+image:
+  recommended:
+    ref: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    status:
+      state: verified
+      date: '2026-12-17'
+      method: 'recipe-port: served on b200 with smoke, lm-eval accuracy and guidellm-8k1k benchmarks'
+benchmark_runs:
+- results/recipe-port-20261217-playbook_recipe-port_01a28561-5a29-7341-9e11-e5654de0723c-1797534081-guidellm-8k1k/run.yaml
