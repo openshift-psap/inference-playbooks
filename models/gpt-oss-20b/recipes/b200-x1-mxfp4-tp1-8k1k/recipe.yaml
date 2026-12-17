@@ -1,0 +1,63 @@
+schema_version: 4
+recipe_id: b200-x1-mxfp4-tp1-8k1k
+model_id: gpt-oss-20b
+quantization: MXFP4
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: day-zero
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: openai/gpt-oss-20b
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --tool-call-parser
+    required: true
+    why: OpenAI harmony tool-call parser, part of the tool-calling configuration upstream qualifies for this checkpoint; carried verbatim from the upstream base.
+    value: openai
+  - flag: --reasoning-parser
+    required: true
+    why: Parses gpt-oss harmony reasoning channels so the served API separates reasoning from the answer; carried verbatim from the upstream base.
+    value: openai_gptoss
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: Enables automatic tool choice alongside the OpenAI tool-call parser, as the upstream base serves it; carried verbatim as a bare switch.
+  - flag: --revision
+    value: 6cee5e81ee83917806bbde320786a8fb61efebee
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: gpt-oss-20b-weights
