@@ -1,0 +1,47 @@
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: deepseek-v4-1-flash-h200-x8-2xtp4-dspark5-default-routing
+spec:
+  model:
+    name: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    uri: hf://deepseek-ai/DeepSeek-V4.1-Flash-1017:08c8657f02291e11b6f6b63e0e16014f8e748518
+  parallelism:
+    tensor: 4
+  replicas: 2
+  storageInitializer:
+    enabled: true
+  template:
+    containers:
+    - env:
+      - name: VLLM_ADDITIONAL_ARGS
+        value: --max-model-len 262144 --tokenizer-mode deepseek_v41 --kv-cache-dtype
+          fp8 --engram-config '{"cpu_offload":true}' --tool-call-parser deepseek_v41
+          --enable-auto-tool-choice --reasoning-parser deepseek_v41 --speculative-config
+          '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":true}'
+          --language-model-only
+      - name: HOME
+        value: /tmp
+      - name: VLLM_ENGINE_READY_TIMEOUT_S
+        value: "3600"
+      name: main
+      resources:
+        limits:
+          cpu: "32"
+          memory: 384Gi
+          nvidia.com/gpu: "4"
+        requests:
+          cpu: "32"
+          memory: 384Gi
+          nvidia.com/gpu: "4"
+      startupProbe:
+        failureThreshold: 720
+        periodSeconds: 10
+      volumeMounts:
+      - mountPath: /dev/shm
+        name: dshm
+    volumes:
+    - emptyDir:
+        medium: Memory
+        sizeLimit: 4Gi
+      name: dshm
