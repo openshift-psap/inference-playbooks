@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: gemma-4-12b-it
+name: Gemma 4 12B IT
+family: Google
+huggingface_id: Google/gemma-4-12B-it
+source: huggingface
+model_type: gemma4_unified
+architectures:
+- Gemma4UnifiedForConditionalGeneration
+quantizations:
+- name: BF16
+  huggingface_id: google/gemma-4-12B-it

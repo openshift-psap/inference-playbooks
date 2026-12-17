@@ -1,0 +1,63 @@
+schema_version: 4
+recipe_id: b200-x1-bf16-tp1-8k1k
+model_id: gemma-4-12b-it
+quantization: BF16
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: day-zero
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: google/gemma-4-12B-it
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: Upstream's tool_calling feature turns on automatic tool choice so the served gemma4 tool-call parser can act; it is in the single_node_tp base rendering for the default variant and is carried verbatim. flag_check round 1 confirmed the RHAIIS image accepts this flag.
+  - flag: --tool-call-parser
+    required: true
+    why: Upstream pins vLLM's Gemma 4 tool-call parser, which reads the model's dedicated tool-call special tokens; carried verbatim from the base rendering. flag_check round 1 validated this parser name against the image's vLLM 0.31.0+rhaiv.8.
+    value: gemma4
+  - flag: --reasoning-parser
+    required: true
+    why: Upstream pins the Gemma 4 reasoning parser so structured thinking output is separated from the answer; carried verbatim from the base rendering, and validated by flag_check round 1. The model's thinking mode is also why accuracy_plan.chat_max_gen_toks is raised above the tasks' own budgets.
+    value: gemma4
+  - flag: --revision
+    value: 43c9d014b231474fa7212dbb48a762566c2b255d
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: gemma-4-12b-it-weights
