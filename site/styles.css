@@ -1552,14 +1552,26 @@ code {
   margin: 8px 14px;
   width: calc(100% - 28px);
 }
-/* Comparison controls stay outside recipe radio labels. */
-.recipe-card { display: flex; flex-direction: column; min-width: 0; }
+/* Share the card surface without nesting a button inside the radio label. */
+.recipe-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: start;
+  min-width: 0;
+}
+.recipe-card > .recipe-option { grid-area: 1 / 1; }
+.recipe-card:has(> .recipe-compare) > .recipe-option { padding-bottom: 2.5rem; }
 .recipe-card > .rhoai-benchmark-link {
-  align-self: flex-start;
+  justify-self: start;
   margin: var(--space-sm) 0 0;
   font-size: 0.875rem;
 }
-.recipe-compare { margin-top: var(--space-sm); font-size: 0.875rem; }
+.recipe-compare {
+  grid-area: 1 / 1;
+  place-self: end;
+  margin: 0 var(--space-sm) 4px;
+  font-size: 0.875rem;
+}
 .compare-picker {
   width: min(21rem, 100vw - 2rem);
   max-height: min(24rem, 80dvh);
@@ -1578,7 +1590,7 @@ code {
     position-area: bottom span-right;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
     max-height: min(24rem, 100% - 1rem);
-    max-width: 100%;
+    max-width: calc(100vw - 2rem);
   }
 }
 .compare-picker fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
@@ -1598,13 +1610,15 @@ code {
 .recipe-compare > button {
   font: inherit;
   font-weight: 600;
-  color: var(--primary);
-  background: var(--surface);
-  border: 1px solid currentColor;
-  border-radius: var(--radius);
-  padding: 4px 12px;
+  color: var(--primary-hover);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  padding: 4px;
+  min-height: 32px;
   cursor: pointer;
 }
+.recipe-compare > button:hover { text-decoration: underline; }
 .recipe-compare button:hover { background: var(--selected); }
 .recipe-compare button[aria-pressed="true"] { background: var(--primary); color: var(--surface); }
 .comparison-page {

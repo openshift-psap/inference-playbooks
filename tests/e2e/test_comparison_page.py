@@ -128,6 +128,10 @@ def test_card_picker_carries_selection_without_switching_recipe(page, served):
     trigger = card.get_by_role("button", name="Compare benchmarks:", exact=False)
     trigger.scroll_into_view_if_needed()
     page.evaluate("document.fonts.ready")
+    bounds = card.locator(".recipe-option").bounding_box()
+    action = trigger.bounding_box()
+    assert 0 <= bounds["x"] + bounds["width"] - action["x"] - action["width"] <= 12
+    assert 0 <= bounds["y"] + bounds["height"] - action["y"] - action["height"] <= 8
     tabs = page.locator(".tabs")
     before = tabs.evaluate("el => el.offsetTop")
     trigger.click()
