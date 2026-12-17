@@ -1198,3 +1198,95 @@ def test_aiperf_recorded_workload_parameters_must_match(key, value):
     invocation[key] = value
     with pytest.raises(ValueError, match='workload'):
         validate_harness_invocation(request, invocation)
+
+
+@pytest.mark.parametrize('failure', ['stream', 'timeout', 'empty', 'truncated', 'checksum'])
+def test_guidellm_transfer_recovers_from_interruption(tmp_path, monkeypatch, failure):
+    import gzip
+    import time
+    import run_contributor as runner
+
+    payload = gzip.compress(b'{"benchmarks": [1, 2]}')
+    calls = []
+
+    def run(command, *, stdout, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            if failure == 'timeout':
+                raise subprocess.TimeoutExpired(command, 300)
+            if failure == 'stream':
+                stdout.write(b'partial')
+                return subprocess.CompletedProcess(command, 1, stderr=b'error reading from error stream')
+            if failure == 'empty':
+                return subprocess.CompletedProcess(command, 0, stderr=b'')
+            if failure == 'truncated':
+                stdout.write(payload[:-4])
+            else:
+                damaged = bytearray(payload)
+                damaged[-8] ^= 1
+                stdout.write(damaged)
+            return subprocess.CompletedProcess(command, 0, stderr=b'')
+        stdout.write(payload)
+        return subprocess.CompletedProcess(command, 0, stderr=b'')
+
+    benchmark = SimpleNamespace(oc=lambda *args, **kwargs: pytest.fail('unexpected delegation'))
+    monkeypatch.setattr(runner.subprocess, 'run', run)
+    monkeypatch.setattr(time, 'sleep', lambda _: None)
+    runner.install_guidellm_transfer_retry(benchmark)
+    target = tmp_path / 'benchmarks-default.json.gz'
+    result = benchmark.oc('exec', '-n', 'benchmark', 'job-pod', '-c', 'guidellm-sidecar',
+                          '--', 'gzip', '-c', '/results/benchmarks-default.json', check=False,
+                          log_stdout=False, stdout_dest=target, text=False)
+    assert result.returncode == 0
+    assert gzip.decompress(target.read_bytes()) == b'{"benchmarks": [1, 2]}'
+    assert len(calls) == 2
+    assert not list(tmp_path.glob('*.partial'))
+
+
+def test_guidellm_transfer_exhaustion_keeps_error_and_cleans_partial(tmp_path, monkeypatch):
+    import time
+    import run_contributor as runner
+    calls = []
+
+    def run(command, *, stdout, **kwargs):
+        calls.append(command)
+        stdout.write(b'partial')
+        return subprocess.CompletedProcess(command, 1, stderr=b'error reading from error stream')
+
+    benchmark = SimpleNamespace(oc=lambda *args, **kwargs: 'original')
+    monkeypatch.setattr(runner.subprocess, 'run', run)
+    monkeypatch.setattr(time, 'sleep', lambda _: None)
+    runner.install_guidellm_transfer_retry(benchmark)
+    target = tmp_path / 'benchmarks-default.json.gz'
+    target.write_bytes(b'previous')
+    with pytest.raises(RuntimeError, match='error reading from error stream'):
+        benchmark.oc('exec', '-n', 'benchmark', 'job-pod', '-c', 'guidellm-sidecar',
+                     '--', 'gzip', '-c', '/results/benchmarks-default.json', check=False,
+                     log_stdout=False, stdout_dest=target, text=False)
+    assert target.read_bytes() == b'previous'
+    assert len(calls) == 3
+    assert not list(tmp_path.glob('*.partial'))
+    assert benchmark.oc('get', 'pods', check=False) == 'original'
+    assert benchmark.oc('exec', '-n', 'benchmark', 'job-pod', '-c', 'other-container',
+                        '--', 'gzip', '-c', '/results/benchmarks-default.json', check=False,
+                        log_stdout=False, stdout_dest=target, text=False) == 'original'
+
+
+@pytest.mark.parametrize('scheme', ['Bearer', 'Basic'])
+def test_guidellm_transfer_redacts_credentials_from_error(tmp_path, monkeypatch, scheme):
+    import time
+    import run_contributor as runner
+    secret = 'syntheticcredential'
+
+    def run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, stderr=f'Authorization: {scheme} {secret}'.encode())
+
+    benchmark = SimpleNamespace(oc=lambda *args, **kwargs: None)
+    monkeypatch.setattr(runner.subprocess, 'run', run)
+    monkeypatch.setattr(time, 'sleep', lambda _: None)
+    runner.install_guidellm_transfer_retry(benchmark)
+    with pytest.raises(RuntimeError) as error:
+        benchmark.oc('exec', '-n', 'benchmark', 'job-pod', '-c', 'guidellm-sidecar',
+                     '--', 'gzip', '-c', '/results/benchmarks-default.json', check=False,
+                     log_stdout=False, stdout_dest=tmp_path / 'result.gz', text=False)
+    assert secret not in str(error.value)
