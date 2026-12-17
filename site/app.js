@@ -439,6 +439,36 @@ function renderContributorLabels(entry) {
   result.append(values);
   return result;
 }
+function runIdTag(id) {
+  const tag = node('button', 'runID', 'status-badge status-badge--contributed');
+  tag.type = 'button';
+  tag.title = `Copy run ID: ${id}`;
+  tag.setAttribute('aria-label', `Copy runID: ${id}`);
+  tag.setAttribute('aria-live', 'polite');
+  let timer;
+  tag.addEventListener('click', async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(id);
+      tag.textContent = 'Copied';
+      tag.setAttribute('aria-label', 'Run ID copied');
+      timer = setTimeout(() => {
+        tag.textContent = 'runID';
+        tag.setAttribute('aria-label', `Copy runID: ${id}`);
+      }, 1800);
+    } catch {
+      const field = node('input', null, 'run-id-fallback');
+      field.readOnly = true;
+      field.value = id;
+      field.setAttribute('aria-label', 'Copy run ID manually');
+      tag.after(field);
+      field.addEventListener('blur', () => field.remove());
+      field.focus();
+      field.select();
+    }
+  });
+  return tag;
+}
 function renderCompareToggle(entry) {
   const runs = Comparison.getComparisonRuns(CATALOG).filter(run =>
     run.entry_ids.includes(entry.id) && samePlatform(run.tested.platform, entry.platform));
@@ -478,14 +508,19 @@ function renderCompareToggle(entry) {
     picker.append(node('legend', 'Choose benchmark runs'));
     button.setAttribute('aria-expanded', 'false');
     for (const run of runs) {
+      const row = node('div', null, 'compare-picker__run');
       const label = node('label');
       const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = selected().includes(run.id);
       checkbox.dataset.runId = run.id;
       const platform = run.tested.platform;
       const graphEligibility = Comparison.evaluateSweepSelection([run]);
-      label.append(checkbox, node('span', `${run.workload.key || (run.workload.recorded_profile ? `${run.workload.recorded_profile} (unverified manual profile)` : 'Key not recorded')} · ${run.workload.harness} · ${platform ? `${platform.stack} ${platform.version}` : 'Platform not recorded'} · ${run.id}${graphEligibility.eligible ? '' : ` · ${graphEligibility.reasons.join(', ')}`}`));
+      const workload = run.workload.key || (run.workload.recorded_profile ? `${run.workload.recorded_profile} (unverified manual profile)` : 'Key not recorded');
+      const description = node('span', workload);
+      description.append(node('small', `${run.workload.harness} · ${platform ? `${platform.stack} ${platform.version}` : 'Platform not recorded'}${graphEligibility.eligible ? '' : ` · ${graphEligibility.reasons.join(', ')}`}`));
+      label.append(checkbox, description);
       checkbox.addEventListener('change', () => toggle(run.id, checkbox.checked));
-      picker.append(label);
+      row.append(label, runIdTag(run.id));
+      picker.append(row);
     }
     button.addEventListener('click', () => {
       picker.hidden = !picker.hidden;

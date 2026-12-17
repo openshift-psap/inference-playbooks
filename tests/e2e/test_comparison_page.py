@@ -105,6 +105,16 @@ def test_compare_only_on_tested_platform_card(page, served):
     expect(other_card).to_be_visible()
     tested_card.get_by_role("button", name="Compare benchmarks:").click()
     expect(tested_card.get_by_role("checkbox")).to_have_count(len(tested["evidence"]))
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    for row in tested_card.locator(".compare-picker__run").all():
+        checkbox = row.get_by_role("checkbox")
+        run_id = checkbox.get_attribute("data-run-id")
+        expect(row).not_to_contain_text(run_id)
+        row.get_by_role("button", name=f"Copy runID: {run_id}", exact=True).click()
+        expect(row.get_by_text("Copied", exact=True)).to_be_visible()
+        assert page.evaluate("navigator.clipboard.readText()") == run_id
+        expect(checkbox).not_to_be_checked()
+    expect(other_card.get_by_role("radio")).to_be_checked()
     expect(other_card.locator(".recipe-compare")).to_have_count(0)
 
 

@@ -1568,8 +1568,19 @@ code {
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.compare-picker label { display: flex; gap: var(--space-sm); padding-block: var(--space-sm); overflow-wrap: anywhere; }
-.recipe-compare button {
+.compare-picker__run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+}
+.compare-picker__run + .compare-picker__run { border-top: 1px solid var(--border); }
+.compare-picker label { display: flex; gap: var(--space-sm); overflow-wrap: anywhere; cursor: pointer; }
+.compare-picker small { display: block; color: var(--muted); }
+.compare-picker button { cursor: copy; }
+.run-id-fallback { grid-column: 1 / -1; min-width: 0; }
+.recipe-compare > button {
   font: inherit;
   font-weight: 600;
   color: var(--primary);
