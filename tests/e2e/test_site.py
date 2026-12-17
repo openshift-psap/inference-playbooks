@@ -55,6 +55,21 @@ def test_platform_benchmark_presentation(page, served, measured):
             expect(panel.locator('.evidence-detail > summary')).to_have_text('Run: rhoai')
 
 
+def test_kimi_standalone_manifest_does_not_link_to_a_different_engine(page, served):
+    entry = next(entry for entry in served[1]['entries']
+                 if entry['model_id'] == 'kimi-k3' and entry['platform']['stack'] == 'vllm')
+    page.goto(served[0] + '/?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
+
+    card = page.locator('.recipe-card').filter(has=page.locator('.recipe-option--selected'))
+    expect(card).to_contain_text('Standalone manifest · No direct benchmarks')
+    expect(card.locator('.status-badge--contributed, .rhoai-benchmark-link')).to_have_count(0)
+    expect(page.locator('.model-meta .status-badge--contributed')).to_have_count(0)
+    page.get_by_role('button', name='Benchmark', exact=True).click()
+    panel = page.locator('.panel')
+    expect(panel).to_contain_text('No benchmark evidence identified for this workload and platform')
+    expect(panel.locator('.rhoai-benchmark-link, .benchmark-run')).to_have_count(0)
+
+
 def test_all_recipe_platform_entries_reachable(page, served):
     url, payload = served
     assert payload['entries']
@@ -62,8 +77,14 @@ def test_all_recipe_platform_entries_reachable(page, served):
         page.goto(url + '/?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
         expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(entry['id'])
         labels = entry.get('maturity_labels', [entry['maturity']])
+        selected = page.locator('.recipe-option--selected')
+        if selected.get_by_text('Standalone manifest · No direct benchmarks', exact=True).count():
+            labels = [label for label in labels if label != 'contributed']
         maturity = page.locator('.model-meta > span').filter(has_text='Recipe maturity:')
-        expect(maturity).to_have_text(f"Recipe maturity: {' '.join(labels)}")
+        if labels:
+            expect(maturity).to_have_text(f"Recipe maturity: {' '.join(labels)}")
+        else:
+            expect(maturity).to_have_count(0)
         for artifact in entry['artifacts']:
             expect(page.locator('pre').filter(has_text=artifact['body']).first).to_be_visible()
         page.get_by_role('button', name='Benchmark', exact=True).click()
