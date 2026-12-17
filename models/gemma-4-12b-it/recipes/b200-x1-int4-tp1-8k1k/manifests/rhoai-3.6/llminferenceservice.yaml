@@ -1,0 +1,45 @@
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: b200-x1-int4-tp1-8k1k
+spec:
+  model:
+    uri: pvc://gemma-4-12b-it-weights
+    name: google/gemma-4-12B-it-qat-w4a16-ct
+  storageInitializer:
+    enabled: false
+  replicas: 1
+  parallelism:
+    tensor: 1
+  template:
+    containers:
+      - name: main
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: HF_TOKEN
+          - name: VLLM_ADDITIONAL_ARGS
+            value: >-
+              --enable-auto-tool-choice
+              --tool-call-parser gemma4
+              --reasoning-parser gemma4
+              --revision 1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee
+        resources:
+          requests:
+            cpu: "32"
+            memory: 256Gi
+            nvidia.com/gpu: "1"
+          limits:
+            memory: 512Gi
+            nvidia.com/gpu: "1"
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          failureThreshold: 720
+          periodSeconds: 10
+  router:
+    route: {}
+    gateway: {}
