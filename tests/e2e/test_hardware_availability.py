@@ -7,6 +7,8 @@ from playwright.sync_api import expect
 
 
 def option(page, name, group='GPU model'):
+    if group == 'Version':
+        return page.get_by_role('group', name=group, exact=True).get_by_role('checkbox', name=name, exact=True)
     return page.get_by_role('radiogroup', name=group, exact=True).get_by_role('radio', name=name, exact=True)
 
 
