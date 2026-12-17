@@ -2,6 +2,7 @@
 // Retains the contributor shell, fonts, styles, selectors, tabs and drawers.
 // Contributor prose is text, never executable HTML. Preview requires HTTP.
 let CATALOG = null;
+let modelsExpanded = false;
 let state = { modelId: null, entryId: null, tab: 'config', filters: {} };
 const app = document.getElementById('app');
 
@@ -361,24 +362,26 @@ function download(file) {
 function drawer(name, body, downloadable = true) {
   const details = node('details', null, 'drawer'); details.open = true;
   const summary = node('summary', null, 'drawer__summary'); summary.append(node('strong', name));
+  const actions = node('div', null, 'drawer__actions');
   const button = node('button', 'Copy'); button.type = 'button';
   const entryId = state.entryId;
-  button.addEventListener('click', event => { event.preventDefault(); copy(body, button, entryId); });
-  summary.append(button);
+  button.addEventListener('click', () => copy(body, button, entryId));
+  actions.append(button);
   if (downloadable) {
     const save = node('button', 'Download'); save.type = 'button';
-    save.addEventListener('click', event => { event.preventDefault(); download({ name, body }); });
-    summary.append(save);
+    save.addEventListener('click', () => download({ name, body }));
+    actions.append(save);
   }
   const code = node('pre', body, 'drawer__code');
-  details.append(summary, code); return details;
+  code.tabIndex = 0;
+  details.append(summary, actions, code); return details;
 }
 function renderModelCard(model, entry) {
   const card = node('div', null, 'model-card');
   const presentation = model.metadata.presentation || {};
-  const icon = node('div', presentation.icon_letter || (model.name || model.id)[0] || '?');
+  const icon = node('div', presentation.icon_letter || (model.name || model.id)[0] || '?', 'model-card__icon');
+  icon.setAttribute('aria-hidden', 'true');
   icon.style.backgroundColor = /^#[a-f0-9]{6}$/i.test(presentation.icon_bg || '') ? presentation.icon_bg : '#4B2E83';
-  icon.style.color = '#fff'; icon.style.padding = '18px'; icon.style.borderRadius = '8px';
   const hfIdentity = typeof model.metadata.huggingface_id === 'string'
     ? model.metadata.huggingface_id.match(/^([A-Za-z0-9][A-Za-z0-9_-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)$/) : null;
   const content = node('div'), heading = node('h1');
@@ -400,7 +403,11 @@ function renderModelCard(model, entry) {
       for (const label of labels) maturity.append(' ', maturityBadge(label));
       meta.append(maturity);
     }
-    if (entry.validation.label) meta.append(node('span', entry.validation.label, 'pill--validated'));
+    if (entry.validation.label) {
+      const evidence = node('span', 'Evidence: ');
+      evidence.append(node('span', entry.validation.label, 'pill--validated'));
+      meta.append(evidence);
+    }
     meta.append(node('span', `Engine: ${entry.engine.version || 'Unknown'} (${entry.engine.source || 'unresolved'})`));
   }
   content.append(meta);
@@ -475,6 +482,15 @@ function renderCompareToggle(entry) {
 function renderSelectors() {
   const result = node('div', null, 'selectors');
   const models = node('fieldset', null, 'model-options');
+  models.id = 'model-options';
+  const toggle = node('button', 'Change model', 'model-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-controls', models.id);
+  toggle.setAttribute('aria-expanded', String(modelsExpanded));
+  toggle.addEventListener('click', () => {
+    modelsExpanded = !modelsExpanded;
+    toggle.setAttribute('aria-expanded', String(modelsExpanded));
+  });
   models.setAttribute('role', 'radiogroup');
   models.setAttribute('aria-label', 'Models');
   models.append(node('legend', 'Models'));
@@ -490,8 +506,15 @@ function renderSelectors() {
     label.append(radio, node('span', model.name || model.id, 'model-option__name'), node('span', model.id, 'model-option__id'));
     models.append(label);
   }
-  result.append(models);
-  result.append(node('p', 'Choose a workload, then hardware and deployment scope. Workload names describe source benchmark profiles, not maximum runtime guarantees.'));
+  result.append(toggle, models);
+  const filterHeading = node('h2', 'Filter recipes', 'configuration-filters__heading');
+  const filterHelp = node('p', 'Choose a workload, then hardware and deployment scope. Workload names describe source benchmark profiles, not maximum runtime guarantees.');
+  filterHeading.id = 'recipe-filters-heading';
+  filterHelp.id = 'recipe-filters-help';
+  const filterSection = node('section', null, 'configuration-filter-section');
+  filterSection.setAttribute('aria-labelledby', filterHeading.id);
+  filterSection.setAttribute('aria-describedby', filterHelp.id);
+  filterSection.append(filterHeading, filterHelp);
   const entries = modelEntries();
   const filters = node('div', null, 'configuration-filters');
   filters.append(
@@ -508,10 +531,11 @@ function renderSelectors() {
   } else {
     filters.append(filterOptions('version', 'Version', [['', 'All versions'], ...versions.map(value => [value, value])], !versions.length));
   }
-  result.append(filters);
-  if (family && !versions.length) result.append(node('p', 'No versions are available for this platform family and model.', 'platform-unavailable'));
+  filterSection.append(filters);
+  if (family && !versions.length) filterSection.append(node('p', 'No versions are available for this platform family and model.', 'platform-unavailable'));
   const labels = [...new Set(entries.flatMap(entry => entry.custom_labels || []))].sort();
-  if (labels.length) result.append(filterOptions('custom_label', 'Contributor labels', [['', 'All'], ...labels.map(value => [value, value])]));
+  if (labels.length) filterSection.append(filterOptions('custom_label', 'Contributor labels', [['', 'All'], ...labels.map(value => [value, value])]));
+  result.append(filterSection);
   const matches = matchingEntries();
   if (matches.length) {
     const recipes = node('fieldset', null, 'recipe-options');
@@ -975,10 +999,18 @@ function renderTabs(entry) {
   if (entry.notes) tabs.push(['notes', 'Notes']);
   if (!tabs.some(([id]) => id === state.tab)) state.tab = 'config';
   const result = node('div', null, 'tabs');
+  result.setAttribute('role', 'group');
+  result.setAttribute('aria-label', 'Recipe details');
   for (const [id, label] of tabs) {
-    const button = node('button', label, `tab${state.tab === id ? ' tab--active' : ''}`);
+    const selected = state.tab === id;
+    const button = node('button', label, `tab${selected ? ' tab--active' : ''}`);
+    button.type = 'button';
+    button.id = `recipe-view-${id}`;
+    button.setAttribute('aria-controls', 'recipe-view');
+    button.setAttribute('aria-pressed', String(selected));
     button.dataset.focusKey = `tab:${id}`;
-    button.addEventListener('click', () => { state.tab = id; updateUrl(); render(); }); result.append(button);
+    button.addEventListener('click', () => { state.tab = id; updateUrl(); render(); });
+    result.append(button);
   }
   return result;
 }
@@ -1002,11 +1034,15 @@ function render() {
     const warning = node('p', 'Saved comparison selections could not be read. Selection is retained only on this page.', 'banner');
     warning.setAttribute('role', 'status'); app.append(warning);
   }
-  if (!CATALOG.models.length) { app.append(node('div', 'No models are available.', 'banner')); restoreFocus(); return; }
+  if (!CATALOG.models.length) {
+    app.append(node('h1', 'Model catalog', 'catalog-state-heading'), node('p', 'No models are available.', 'banner'));
+    restoreFocus();
+    return;
+  }
   const model = currentModel(), entry = currentView();
-  const layout = node('div', null, 'catalog-layout');
+  const layout = document.createDocumentFragment();
   layout.append(node('div', `Inference Playbooks / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
-  if (!entry) layout.append(node('div', 'No recipes match this model and selection.', 'banner'));
+  if (!entry) layout.append(node('p', 'No recipes match this model and selection.', 'banner'));
   else if (entry.blocked) {
     const blocked = node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending');
     if (entry.custom_labels?.length) blocked.append(renderContributorLabels(entry), sourceLink(entry.source, 'Recipe source'));
@@ -1014,15 +1050,20 @@ function render() {
   }
   else {
     layout.append(renderTabs(entry));
-    const panel = node('div', null, 'panel');
+    const panel = node('section', null, state.tab === 'config' ? 'panel' : 'panel panel--surface');
+    panel.id = 'recipe-view';
+    panel.setAttribute('aria-labelledby', `recipe-view-${state.tab}`);
     panel.append(state.tab === 'bench' ? renderBenchmark(entry) : state.tab === 'notes' ? renderNotes(entry) : state.tab === 'start' ? renderNotes(entry, true) : renderConfigure(entry));
     layout.append(panel);
   }
-  layout.append(node('p', `Build: ${CATALOG.build.source_sha || 'local'}${CATALOG.build.dirty ? ' — uncommitted local preview' : ''}`));
+  layout.append(node('p', `Build: ${CATALOG.build.source_sha || 'local'}${CATALOG.build.dirty ? ' — uncommitted local preview' : ''}`, 'catalog-build'));
   app.append(layout);
   restoreFocus();
 }
 async function boot() {
+  const loading = node('p', 'Loading model catalog…', 'banner');
+  loading.setAttribute('role', 'status');
+  app.append(loading);
   try {
     const response = await fetch('./catalog.json');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -1030,6 +1071,10 @@ async function boot() {
     if (CATALOG.schema_version !== 2 || !Array.isArray(CATALOG.models) || !Array.isArray(CATALOG.entries)) throw new Error('Unsupported catalog contract');
     chooseLocation(); render(); mountSearch();
     window.addEventListener('popstate', () => { chooseLocation(); render(); });
-  } catch (error) { app.replaceChildren(node('div', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner')); }
+  } catch (error) {
+    const failure = node('p', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner');
+    failure.setAttribute('role', 'alert');
+    app.replaceChildren(node('h1', 'Model catalog', 'catalog-state-heading'), failure);
+  }
 }
 document.addEventListener('DOMContentLoaded', boot);

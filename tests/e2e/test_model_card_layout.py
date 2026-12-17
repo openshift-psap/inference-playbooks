@@ -20,6 +20,8 @@ def test_model_cards_wrap_without_hiding_choices(page, served, width):
     page.goto(served[0])
     cards = page.locator('fieldset.model-options label.model-option')
     expect(cards).to_have_count(len(payload['models']))
+    if width <= 600:
+        page.get_by_role('button', name='Change model').click()
     page.evaluate('document.fonts.ready')
 
     assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')

@@ -44,9 +44,11 @@ buckets are derived from actual entries; no cartesian product or fictional
 hardware/version options are generated. Multiple matches require a recipe
 choice rather than overwriting one view.
 
-Models are displayed as visible native-radio cards, with exactly one selected
-at a time when the catalog is nonempty. All current models remain visible in
-deterministic catalog order; cards wrap on smaller screens. Choosing a model
+Models are displayed as native-radio cards, with exactly one selected
+at a time when the catalog is nonempty. At widths of 600px or less, the
+selected model stays visible above a collapsed **Change model** control.
+Expanding it shows all models in deterministic catalog order, as on desktop.
+The picker stays open through keyboard selection. Choosing a model
 resets its filters and selects an actual available entry. Option
 filters still narrow actual configurations. Ranking or limiting the
 model list by recency or visits is deferred until there is a defined metadata

@@ -29,6 +29,7 @@ def test_mobile_catalog_entries_and_dropdowns_fit(page, served):
         assert_document_fits(page)
         assert_selectors_fit(page)
     # Also exercise re-rendering through visible model choices, not just deep links.
+    page.get_by_role('button', name='Change model').click()
     for model in payload['models']:
         page.get_by_role('radio', name=model['name'], exact=True).check()
         expect(page.locator('.model-card')).to_be_visible()

@@ -241,7 +241,13 @@ def test_stale_session_ids_require_explicit_removal(page, served):
     expect(page.locator(".selected-run-card")).to_contain_text("— no longer available")
     expect(page.get_by_text("Remove unavailable run IDs before comparing.")).to_be_visible()
     page.get_by_role("button", name="Remove removed-run", exact=True).click()
-    expect(page.get_by_role("button", name="Reset comparison")).to_be_focused()
+    expect(page.get_by_role("button", name="Reset comparison")).to_have_count(0)
+    browse = page.get_by_role("button", name="Browse available runs")
+    expect(browse).to_be_focused()
+    browse.press("Enter")
+    inventory = page.locator("details").filter(has=page.locator("summary", has_text="Available runs"))
+    expect(inventory.locator("summary").first).to_be_focused()
+    expect(page.get_by_text("Filter available runs", exact=True)).to_be_visible()
 
 
 def test_reported_manual_runs_have_disjoint_qualified_graphs_without_cdn(page, served):

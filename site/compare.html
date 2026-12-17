@@ -20,13 +20,15 @@
     </nav>
   </div>
   <main class="comparison-page">
-    <h1>Compare benchmarks</h1>
-    <p>Compare measured throughput and latency across concurrency sweeps. Each run retains its own measured loads; hardware, models and tested configurations may differ.</p>
-    <p>GuideLLM and AIPerf are benchmark harnesses, shown separately below. A run is one recorded harness result, not necessarily a different execution date.</p>
-    <p id="comparison-status" role="status">Loading benchmark runs…</p>
+    <header class="comparison-header">
+      <h1>Compare benchmarks</h1>
+      <p>Compare measured throughput and latency across concurrency sweeps. Each run retains its own measured loads; hardware, models and tested configurations may differ.</p>
+      <p>GuideLLM and AIPerf are benchmark harnesses, shown separately below. A run is one recorded harness result, not necessarily a different execution date.</p>
+      <p id="comparison-status" role="status">Loading benchmark runs…</p>
+    </header>
     <div id="comparison-app"></div>
+    <noscript><p class="comparison-empty">JavaScript is required to select and compare benchmark runs.</p></noscript>
   </main>
-  <noscript>JavaScript is required to select and compare benchmark runs.</noscript>
   <script src="comparison.js"></script>
   <script src="comparison-browsing.js"></script>
   <script src="comparison-selection.js"></script>

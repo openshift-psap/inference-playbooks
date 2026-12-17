@@ -49,6 +49,26 @@ def test_configuration_geometry(page, served, model, count, width, height):
             child.scrollWidth <= child.clientWidth))''')
 
 
+def test_mobile_model_picker_keeps_keyboard_selection(page, served):
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.goto(f'{served[0]}?model=kimi-k3')
+    picker = page.get_by_role('button', name='Change model')
+    expect(picker).to_have_attribute('aria-expanded', 'false')
+    expect(page.locator('.model-options')).to_be_hidden()
+    expect(page.get_by_role('heading', name='Filter recipes')).to_be_in_viewport()
+    picker.press('Enter')
+    page.keyboard.press('Tab')
+    selected = page.locator('input[name="catalog-model"]:checked')
+    expect(selected).to_have_value('kimi-k3')
+    selected.press('ArrowDown')
+    expect(selected).to_be_focused()
+    expect(selected).not_to_have_value('kimi-k3')
+    name = selected.get_attribute('aria-label')
+    picker.click()
+    expect(page.locator('.model-options')).to_be_hidden()
+    expect(page.get_by_role('heading', level=1)).to_have_text(name)
+
+
 def test_single_version_metadata_preserves_selection_and_navigation(page, served):
     page.goto(f'{served[0]}?model=kimi-k3')
     page.get_by_role('radiogroup', name='Recipes').get_by_role('radio', name='vllm ').check()
