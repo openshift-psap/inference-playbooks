@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: qwen3-14b
+name: Qwen3-14B
+family: Qwen
+huggingface_id: Qwen/Qwen3-14B
+source: huggingface
+model_type: qwen3
+architectures:
+- Qwen3ForCausalLM
+quantizations:
+- name: FP8
+  huggingface_id: Qwen/Qwen3-14B-FP8
