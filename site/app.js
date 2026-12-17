@@ -615,13 +615,14 @@ function renderSelectors() {
       if (routing) badges.append(node('span', routing, 'status-badge status-badge--neutral'));
       if (!entry.blocked && entry.platform.stack === 'rhoai' &&
           entries.some(other => other.recipe_id === entry.recipe_id && other.platform.stack === 'vllm')) {
-        badges.append(node('span', 'Recommended deployment', 'status-badge status-badge--neutral'));
+        badges.append(node('span', 'Recommended', 'status-badge status-badge--neutral'));
       }
       for (const label of displayedMaturityLabels(entry)) badges.append(maturityBadge(label));
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
+      const allocation = `${entry.gpu_allocation.declared_gpus_per_replica ?? '?'}x${entry.hardware.data.accelerators.model} / replica`;
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
-        node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? '?'}x${entry.hardware.data.accelerators.model} / replica`, 'recipe-option__allocation'),
-        node('span', [recipePlatform(entry), parallelism].filter(Boolean).join(' · '), 'recipe-option__platform'), badges);
+        node('span', [allocation, parallelism].filter(Boolean).join(' · '), 'recipe-option__allocation'),
+        node('span', recipePlatform(entry), 'recipe-option__platform'), badges);
       if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       const card = node('div', null, 'recipe-card');
       card.append(label);

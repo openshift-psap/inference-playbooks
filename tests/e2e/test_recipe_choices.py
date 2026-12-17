@@ -20,7 +20,7 @@ def test_qwen_singleton_readable_card_and_technical_identity(page, served):
     card = page.locator('.recipe-option')
     expect(card).to_have_count(1)
     expect(card).to_contain_text('Agentic workload (128K)')
-    expect(card.locator('.recipe-option__allocation')).to_have_text('16xH200 / replica')
+    expect(card.locator('.recipe-option__allocation')).to_have_text('16xH200 / replica · TP8 · PP2')
     expect(card.locator('.recipe-option__platform')).to_contain_text(f"RHOAI 3.5 · Engine: {entry['engine']['version'] or 'Unknown'}")
     expect(card.locator('.status-badge--scope')).to_have_text('Multi-node')
     expect(card.locator('.recipe-option__badges .status-badge--pending')).to_have_text('day-zero')
@@ -53,10 +53,11 @@ def test_standalone_recipe_versions_and_parallelism(page, served):
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.goto(f"{served[0]}?model={entry['model_id']}")
     expect(page.locator('.recipe-option__platform')).to_have_text([
-        'vLLM 0.34.0 · TP4 · DP2',
-        'vLLM 0.34.0 · Engine: 0.33.0 · TP4 · DP2',
-        'vLLM 0.34.0 · Engine: Unknown · TP4 · DP2',
+        'vLLM 0.34.0',
+        'vLLM 0.34.0 · Engine: 0.33.0',
+        'vLLM 0.34.0 · Engine: Unknown',
     ])
+    expect(page.locator('.recipe-option__allocation').first).to_contain_text('/ replica · TP4 · DP2')
 
 
 def test_glm_card_selection_updates_details_artifacts_evidence_and_url(page, served):
