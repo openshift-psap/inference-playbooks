@@ -41,11 +41,13 @@ def test_single_recipe_model_still_shows_all_filter_options(page, served, width)
     model = next(model for model in payload['models']
                  if sum(entry['model_id'] == model['id'] for entry in payload['entries']) == 1)
     page.goto(served[0])
-    page.get_by_role('radio', name=model['name'], exact=True).check()
+    if width <= 600:
+        page.get_by_role('button', name='Change model').click()
+    page.get_by_role('radio', name=model['name'], exact=True).click()
     expect(page.locator('.recipe-option')).to_have_count(1)
     assert_options_fit(page)
     expect(page.get_by_role('radiogroup', name='Platform', exact=True)).to_be_visible()
-    expect(page.get_by_role('radiogroup', name='Version', exact=True)).to_be_visible()
+    expect(page.locator('.version-metadata')).to_be_visible()
 
     expect(page.get_by_role('radiogroup', name='GPU model').get_by_role('radio', name='B300', exact=True)).to_be_disabled()
     entry = next(entry for entry in payload['entries'] if entry['model_id'] == model['id'])

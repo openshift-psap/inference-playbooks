@@ -2,8 +2,10 @@
 // Retains the contributor shell, fonts, styles, selectors, tabs and drawers.
 // Contributor prose is text, never executable HTML. Preview requires HTTP.
 let CATALOG = null;
+let modelsExpanded = !matchMedia('(max-width: 600px)').matches;
 let state = { modelId: null, entryId: null, tab: 'config', filters: {} };
 const app = document.getElementById('app');
+const navModel = document.getElementById('nav-model');
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -15,6 +17,22 @@ function currentModel() { return CATALOG.models.find(model => model.id === state
 function modelEntries() { return CATALOG.entries.filter(entry => entry.model_id === state.modelId); }
 function currentView() { return modelEntries().find(entry => entry.id === state.entryId); }
 function platformKey(entry) { return `${entry.platform.stack} ${entry.platform.version}`; }
+function recipePlatform(entry) {
+  const {stack, version} = entry.platform;
+  const engine = entry.engine.version;
+  if (stack === 'vllm') {
+    const release = version.replace(/^v(?=\d)/, '');
+    if (engine && release === engine) return `vLLM ${release}`;
+    return `vLLM ${release} · Engine: ${engine || 'Unknown'}`;
+  }
+  const platform = stack === 'rhoai' ? `RHOAI ${version}` : platformKey(entry);
+  return `${platform} · Engine: ${engine || 'Unknown'}`;
+}
+function recipeParallelism(entry) {
+  const parallelism = entry.serving.parallelism;
+  return ['tp', 'pp', 'dp'].filter(key => parallelism?.[key] > 1)
+    .map(key => `${key.toUpperCase()}${parallelism[key]}`).join(' · ');
+}
 function workloadLabel(value) {
   return { 'guidellm-8k1k': '8k/1k', 'aiperf-agentx-128k': 'Agentic workload (128K)', 'aiperf-agentx-1m': 'Agentic workload (1M)', 'aiperf-agentx-unlimited-context': 'Agentic workload (unlimited)' }[value] || value;
 }
@@ -93,7 +111,6 @@ function matchesWorkload(entry, value) {
 }
 function dimension(entry, key) {
   if (key === 'platform') return { vllm: 'vllm', rhoai: 'rhoai/rhaii', rhaii: 'rhoai/rhaii', 'llm-d': 'llm-d' }[entry.platform.stack] || null;
-  if (key === 'version') return entry.platform.version;
   if (key === 'gpu_model') return String(entry.hardware.data.accelerators.model || '').toUpperCase();
   if (key === 'workload') return workloadGroup(entry.workload_profile);
   return entry[key];
@@ -101,6 +118,7 @@ function dimension(entry, key) {
 function matchingEntries() {
   return modelEntries().filter(entry => Object.entries(state.filters).every(([key, value]) => {
     if (!value) return true;
+    if (key === 'version') return !value.length || value.includes(entry.platform.version);
     if (key === 'custom_label') return (entry.custom_labels || []).includes(value);
     return key === 'workload' ? matchesWorkload(entry, value) : dimension(entry, key) === value;
   }));
@@ -126,6 +144,19 @@ function chooseModel(id, requestedEntry = null) {
   const entries = modelEntries();
   state.entryId = entries.find(entry => entry.id === requestedEntry)?.id || preferredEntry(entries)?.id || null;
   state.tab = 'config';
+}
+function mountModelSwitcher() {
+  if (!CATALOG.models.length) return;
+  for (const model of CATALOG.models) {
+    navModel.add(new Option(model.name || model.id, model.id));
+  }
+  navModel.addEventListener('change', () => {
+    modelsExpanded = false;
+    chooseModel(navModel.value);
+    updateUrl();
+    render();
+  });
+  navModel.hidden = false;
 }
 // Global discovery uses the full catalog, never the current model's filters.
 function mountSearch() {
@@ -189,6 +220,7 @@ function mountSearch() {
     link.addEventListener('click', event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
+      modelsExpanded = false;
       chooseModel(model.id, entry?.id);
       history.pushState(null, '', url);
       updateUrl();
@@ -197,8 +229,7 @@ function mountSearch() {
       status.textContent = `Opened ${model.name || model.id}${entry ? ` — ${entry.recipe_id} — ${platformKey(entry)}` : ''}. Configuration filters reset.`;
       const target = [...app.querySelectorAll('[data-focus-key]')].find(control =>
         control.dataset.focusKey === `recipe:${state.entryId}`)
-        || [...app.querySelectorAll('[data-focus-key]')].find(control =>
-          control.dataset.focusKey === `model:${state.modelId}`);
+        || app.querySelector('.model-toggle');
       if (target) target.focus();
       else { app.tabIndex = -1; app.focus(); }
     });
@@ -269,7 +300,7 @@ function chooseLocation() {
 }
 function selectFilter(key, value) {
   state.filters[key] = value;
-  if (key === 'platform') state.filters.version = '';
+  if (key === 'platform') delete state.filters.version;
   // Filters are strict: an unavailable combination remains visible as no results.
   const matches = matchingEntries();
   if (!matches.some(entry => entry.id === state.entryId)) {
@@ -293,28 +324,35 @@ function compareVersions(left, right) {
   } else if (a || b) return a ? -1 : 1;
   return left < right ? -1 : left > right ? 1 : 0;
 }
-function filterOptions(key, label, options, disabled = false) {
+function filterOptions(key, label, options) {
   const group = node('fieldset', null, 'filter-options');
-  group.disabled = disabled;
+  const multiple = key === 'version';
+  const versions = state.filters.version || [];
   group.dataset.filter = key;
-  group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', label);
+  if (!multiple) group.setAttribute('role', 'radiogroup');
+  group.setAttribute('aria-label', label);
   group.append(node('legend', label));
   for (const [value, text] of options) {
-    const selected = (state.filters[key] || '') === value;
+    const selected = multiple ? versions.includes(value) : (state.filters[key] || '') === value;
     const unavailable = ['platform', 'gpu_model', 'scope'].includes(key) && value !== '' && !modelEntries().some(entry => dimension(entry, key) === value);
     const option = node('label', null, `filter-option${selected ? ' filter-option--selected' : ''}${unavailable ? ' filter-option--unavailable' : ''}`);
-    const radio = node('input');
-    radio.type = 'radio'; radio.name = `catalog-filter-${key}`; radio.value = value; radio.checked = selected;
-    radio.disabled = unavailable;
+    const input = node('input');
+    input.type = multiple ? 'checkbox' : 'radio';
+    input.name = `catalog-filter-${key}`; input.value = value; input.checked = selected;
+    input.disabled = unavailable;
     if (unavailable && key === 'platform') option.title = 'No recipes for this platform family and selected model.';
-    radio.dataset.focusKey = `filter:${key}:${value}`;
-    radio.addEventListener('change', () => { if (!radio.disabled && !group.disabled) selectFilter(key, radio.value); });
-    option.append(radio, node('span', text));
+    input.dataset.focusKey = `filter:${key}:${value}`;
+    input.addEventListener('change', () => {
+      if (input.disabled) return;
+      const next = multiple ? Array.from(group.querySelectorAll('input:checked'), el => el.value) : value;
+      selectFilter(key, next);
+    });
+    option.append(input, node('span', text));
     if (unavailable && ['gpu_model', 'scope'].includes(key)) {
       const description = node('span', 'No recipe available', 'filter-option-description');
       description.id = `filter-${key}-${value}-description`;
-      radio.setAttribute('aria-label', text);
-      radio.setAttribute('aria-describedby', description.id);
+      input.setAttribute('aria-label', text);
+      input.setAttribute('aria-describedby', description.id);
       option.append(description);
     }
     group.append(option);
@@ -361,24 +399,26 @@ function download(file) {
 function drawer(name, body, downloadable = true) {
   const details = node('details', null, 'drawer'); details.open = true;
   const summary = node('summary', null, 'drawer__summary'); summary.append(node('strong', name));
+  const actions = node('div', null, 'drawer__actions');
   const button = node('button', 'Copy'); button.type = 'button';
   const entryId = state.entryId;
-  button.addEventListener('click', event => { event.preventDefault(); copy(body, button, entryId); });
-  summary.append(button);
+  button.addEventListener('click', () => copy(body, button, entryId));
+  actions.append(button);
   if (downloadable) {
     const save = node('button', 'Download'); save.type = 'button';
-    save.addEventListener('click', event => { event.preventDefault(); download({ name, body }); });
-    summary.append(save);
+    save.addEventListener('click', () => download({ name, body }));
+    actions.append(save);
   }
   const code = node('pre', body, 'drawer__code');
-  details.append(summary, code); return details;
+  code.tabIndex = 0;
+  details.append(summary, actions, code); return details;
 }
 function renderModelCard(model, entry) {
   const card = node('div', null, 'model-card');
   const presentation = model.metadata.presentation || {};
-  const icon = node('div', presentation.icon_letter || (model.name || model.id)[0] || '?');
+  const icon = node('div', presentation.icon_letter || (model.name || model.id)[0] || '?', 'model-card__icon');
+  icon.setAttribute('aria-hidden', 'true');
   icon.style.backgroundColor = /^#[a-f0-9]{6}$/i.test(presentation.icon_bg || '') ? presentation.icon_bg : '#4B2E83';
-  icon.style.color = '#fff'; icon.style.padding = '18px'; icon.style.borderRadius = '8px';
   const hfIdentity = typeof model.metadata.huggingface_id === 'string'
     ? model.metadata.huggingface_id.match(/^([A-Za-z0-9][A-Za-z0-9_-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)$/) : null;
   const content = node('div'), heading = node('h1');
@@ -400,7 +440,11 @@ function renderModelCard(model, entry) {
       for (const label of labels) maturity.append(' ', maturityBadge(label));
       meta.append(maturity);
     }
-    if (entry.validation.label) meta.append(node('span', entry.validation.label, 'pill--validated'));
+    if (entry.validation.label) {
+      const evidence = node('span', 'Evidence: ');
+      evidence.append(node('span', entry.validation.label, 'pill--validated'));
+      meta.append(evidence);
+    }
     meta.append(node('span', `Engine: ${entry.engine.version || 'Unknown'} (${entry.engine.source || 'unresolved'})`));
   }
   content.append(meta);
@@ -415,6 +459,36 @@ function renderContributorLabels(entry) {
   for (const value of entry.custom_labels) values.append(node('span', value, 'contributor-label'));
   result.append(values);
   return result;
+}
+function runIdTag(id) {
+  const tag = node('button', 'runID', 'status-badge status-badge--contributed');
+  tag.type = 'button';
+  tag.title = `Copy run ID: ${id}`;
+  tag.setAttribute('aria-label', `Copy runID: ${id}`);
+  tag.setAttribute('aria-live', 'polite');
+  let timer;
+  tag.addEventListener('click', async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(id);
+      tag.textContent = 'Copied';
+      tag.setAttribute('aria-label', 'Run ID copied');
+      timer = setTimeout(() => {
+        tag.textContent = 'runID';
+        tag.setAttribute('aria-label', `Copy runID: ${id}`);
+      }, 1800);
+    } catch {
+      const field = node('input', null, 'run-id-fallback');
+      field.readOnly = true;
+      field.value = id;
+      field.setAttribute('aria-label', 'Copy run ID manually');
+      tag.after(field);
+      field.addEventListener('blur', () => field.remove());
+      field.focus();
+      field.select();
+    }
+  });
+  return tag;
 }
 function renderCompareToggle(entry) {
   const runs = Comparison.getComparisonRuns(CATALOG).filter(run =>
@@ -432,7 +506,8 @@ function renderCompareToggle(entry) {
   function toggle(id, checked) {
     if (!ComparisonSelection.toggle(id, checked)) {
       const warning = node('p', 'Browser storage unavailable. Add this run by ID on the comparison page.', 'banner');
-      warning.setAttribute('role', 'status'); control.append(warning);
+      warning.setAttribute('role', 'status');
+      (control.querySelector('.compare-picker') || control).append(warning);
     }
     const ids = selected();
     for (const other of document.querySelectorAll('.recipe-compare')) {
@@ -450,34 +525,49 @@ function renderCompareToggle(entry) {
       button.setAttribute('aria-pressed', String(selected().includes(runs[0].id)));
     });
   } else {
-    const picker = node('fieldset', null, 'compare-picker');
-    picker.hidden = true;
+    const popup = node('div', null, 'compare-picker');
+    popup.popover = 'auto';
+    button.popoverTargetElement = popup;
+    const picker = node('fieldset');
     picker.append(node('legend', 'Choose benchmark runs'));
-    button.setAttribute('aria-expanded', 'false');
     for (const run of runs) {
+      const row = node('div', null, 'compare-picker__run');
       const label = node('label');
       const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = selected().includes(run.id);
       checkbox.dataset.runId = run.id;
       const platform = run.tested.platform;
       const graphEligibility = Comparison.evaluateSweepSelection([run]);
-      label.append(checkbox, node('span', `${run.workload.key || (run.workload.recorded_profile ? `${run.workload.recorded_profile} (unverified manual profile)` : 'Key not recorded')} · ${run.workload.harness} · ${platform ? `${platform.stack} ${platform.version}` : 'Platform not recorded'} · ${run.id}${graphEligibility.eligible ? '' : ` · ${graphEligibility.reasons.join(', ')}`}`));
+      const workload = run.workload.key || (run.workload.recorded_profile ? `${run.workload.recorded_profile} (unverified manual profile)` : 'Key not recorded');
+      const description = node('span', workload);
+      description.append(node('small', `${run.workload.harness} · ${platform ? `${platform.stack} ${platform.version}` : 'Platform not recorded'}${graphEligibility.eligible ? '' : ` · ${graphEligibility.reasons.join(', ')}`}`));
+      label.append(checkbox, description);
       checkbox.addEventListener('change', () => toggle(run.id, checkbox.checked));
-      picker.append(label);
+      row.append(label, runIdTag(run.id));
+      picker.append(row);
     }
-    button.addEventListener('click', () => {
-      picker.hidden = !picker.hidden;
-      button.setAttribute('aria-expanded', String(!picker.hidden));
-    });
-    control.append(picker);
+    popup.append(picker);
+    control.append(popup);
   }
   return control;
 }
-function renderSelectors() {
-  const result = node('div', null, 'selectors');
+function renderModelPicker() {
+  const result = node('div', null, 'model-picker');
   const models = node('fieldset', null, 'model-options');
+  models.id = 'model-options';
+  const toggle = node('button', null, 'model-toggle');
+  toggle.type = 'button';
+  toggle.dataset.focusKey = 'model-toggle';
+  toggle.setAttribute('aria-controls', models.id);
+  function expand(open) {
+    modelsExpanded = open;
+    toggle.textContent = open ? 'Models' : 'Change model';
+    toggle.setAttribute('aria-expanded', String(modelsExpanded));
+    models.hidden = !open;
+  }
+  expand(modelsExpanded);
+  toggle.addEventListener('click', () => expand(!modelsExpanded));
   models.setAttribute('role', 'radiogroup');
   models.setAttribute('aria-label', 'Models');
-  models.append(node('legend', 'Models'));
   for (const model of CATALOG.models) {
     const selected = model.id === state.modelId;
     const label = node('label', null, `model-option${selected ? ' model-option--selected' : ''}`);
@@ -486,12 +576,41 @@ function renderSelectors() {
     radio.checked = selected;
     radio.setAttribute('aria-label', model.name || model.id);
     radio.dataset.focusKey = `model:${model.id}`;
-    radio.addEventListener('change', () => { chooseModel(radio.value); updateUrl(); render(); });
+    // Arrow keys browse the radios without dismissing the picker.
+    radio.addEventListener('change', () => {
+      chooseModel(radio.value);
+      updateUrl();
+      render();
+    });
+    function confirm() {
+      expand(false);
+      toggle.focus();
+    }
+    radio.addEventListener('click', event => {
+      if (event.detail) confirm();
+    });
+    radio.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Escape') {
+        event.preventDefault();
+        confirm();
+      }
+    });
     label.append(radio, node('span', model.name || model.id, 'model-option__name'), node('span', model.id, 'model-option__id'));
     models.append(label);
   }
-  result.append(models);
-  result.append(node('p', 'Choose a workload, then hardware and deployment scope. Workload names describe source benchmark profiles, not maximum runtime guarantees.'));
+  result.append(toggle, models);
+  return result;
+}
+function renderSelectors() {
+  const result = node('div', null, 'selectors');
+  const filterHeading = node('h2', 'Filter recipes', 'configuration-filters__heading');
+  const filterHelp = node('p', 'Choose a workload, then hardware and deployment scope. Workload names describe source benchmark profiles, not maximum runtime guarantees.');
+  filterHeading.id = 'recipe-filters-heading';
+  filterHelp.id = 'recipe-filters-help';
+  const filterSection = node('section', null, 'configuration-filter-section');
+  filterSection.setAttribute('aria-labelledby', filterHeading.id);
+  filterSection.setAttribute('aria-describedby', filterHelp.id);
+  filterSection.append(filterHeading, filterHelp);
   const entries = modelEntries();
   const filters = node('div', null, 'configuration-filters');
   filters.append(
@@ -500,18 +619,20 @@ function renderSelectors() {
     filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
     filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
   const family = state.filters.platform || '';
-  const versions = family ? [...new Set(entries.filter(entry => dimension(entry, 'platform') === family).map(entry => entry.platform.version))].sort(compareVersions) : [];
+  const familyEntries = family ? entries.filter(entry => dimension(entry, 'platform') === family) : entries;
+  const versions = [...new Set(familyEntries.map(entry => entry.platform.version))].sort(compareVersions);
   if (versions.length === 1) {
     const version = node('div', null, 'version-metadata');
     version.append(node('strong', 'Version'), node('span', versions[0]));
     filters.append(version);
-  } else {
-    filters.append(filterOptions('version', 'Version', [['', 'All versions'], ...versions.map(value => [value, value])], !versions.length));
+  } else if (versions.length) {
+    filters.append(filterOptions('version', 'Version', versions.map(value => [value, value])));
   }
-  result.append(filters);
-  if (family && !versions.length) result.append(node('p', 'No versions are available for this platform family and model.', 'platform-unavailable'));
+  filterSection.append(filters);
+  if (family && !versions.length) filterSection.append(node('p', 'No versions are available for this platform family and model.', 'platform-unavailable'));
   const labels = [...new Set(entries.flatMap(entry => entry.custom_labels || []))].sort();
-  if (labels.length) result.append(filterOptions('custom_label', 'Contributor labels', [['', 'All'], ...labels.map(value => [value, value])]));
+  if (labels.length) filterSection.append(filterOptions('custom_label', 'Contributor labels', [['', 'All'], ...labels.map(value => [value, value])]));
+  result.append(filterSection);
   const matches = matchingEntries();
   if (matches.length) {
     const recipes = node('fieldset', null, 'recipe-options');
@@ -523,20 +644,24 @@ function renderSelectors() {
       const radio = node('input');
       radio.type = 'radio'; radio.name = 'catalog-recipe'; radio.value = entry.id; radio.checked = selected;
       radio.dataset.focusKey = `recipe:${entry.id}`;
-      radio.setAttribute('aria-label', recipeLabel(entry));
+      const parallelism = recipeParallelism(entry);
+      const routing = entry.serving.router?.strategy === 'disaggregated' ? 'Disaggregated' : '';
+      radio.setAttribute('aria-label', [recipeLabel(entry), parallelism, routing].filter(Boolean).join(' — '));
       radio.addEventListener('change', () => { state.entryId = radio.value; updateUrl(); render(); });
       const badges = node('span', null, 'recipe-option__badges');
       const scope = node('span', { 'single-node': 'Single-node', 'multi-node': 'Multi-node' }[entry.scope] || entry.scope, 'status-badge status-badge--scope');
       badges.append(scope);
+      if (routing) badges.append(node('span', routing, 'status-badge status-badge--neutral'));
       if (!entry.blocked && entry.platform.stack === 'rhoai' &&
           entries.some(other => other.recipe_id === entry.recipe_id && other.platform.stack === 'vllm')) {
-        badges.append(node('span', 'Recommended deployment', 'status-badge status-badge--neutral'));
+        badges.append(node('span', 'Recommended', 'status-badge status-badge--neutral'));
       }
       for (const label of displayedMaturityLabels(entry)) badges.append(maturityBadge(label));
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
+      const allocation = `${entry.gpu_allocation.declared_gpus_per_replica ?? '?'}x${entry.hardware.data.accelerators.model} / replica`;
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
-        node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
-        node('span', `${platformKey(entry)} · Engine: ${entry.engine.version || 'Unknown'}`, 'recipe-option__platform'), badges);
+        node('span', [allocation, parallelism].filter(Boolean).join(' · '), 'recipe-option__allocation'),
+        node('span', recipePlatform(entry), 'recipe-option__platform'), badges);
       if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       const card = node('div', null, 'recipe-card');
       card.append(label);
@@ -638,6 +763,8 @@ function sweepChart(container, yLabel, xValues, datasets) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      color: '#4d4d4d',
+      font: { family: '"Red Hat Text", sans-serif', weight: 500 },
       plugins: {
         legend: { display: datasets.length > 1, position: 'bottom', labels: { boxWidth: 12, padding: 10, usePointStyle: true, pointStyle: 'circle', font: { size: 11 } } },
         tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.raw}${unitSuffix(yLabel)}` } },
@@ -975,10 +1102,18 @@ function renderTabs(entry) {
   if (entry.notes) tabs.push(['notes', 'Notes']);
   if (!tabs.some(([id]) => id === state.tab)) state.tab = 'config';
   const result = node('div', null, 'tabs');
+  result.setAttribute('role', 'group');
+  result.setAttribute('aria-label', 'Recipe details');
   for (const [id, label] of tabs) {
-    const button = node('button', label, `tab${state.tab === id ? ' tab--active' : ''}`);
+    const selected = state.tab === id;
+    const button = node('button', label, `tab${selected ? ' tab--active' : ''}`);
+    button.type = 'button';
+    button.id = `recipe-view-${id}`;
+    button.setAttribute('aria-controls', 'recipe-view');
+    button.setAttribute('aria-pressed', String(selected));
     button.dataset.focusKey = `tab:${id}`;
-    button.addEventListener('click', () => { state.tab = id; updateUrl(); render(); }); result.append(button);
+    button.addEventListener('click', () => { state.tab = id; updateUrl(); render(); });
+    result.append(button);
   }
   return result;
 }
@@ -992,7 +1127,7 @@ function render() {
     const target = controls.find(control => control.dataset.focusKey === focusKey)
       || (focusKey.startsWith('tab:') && controls.find(control => control.dataset.focusKey === 'tab:config'))
       || controls.find(control => control.dataset.focusKey === `recipe:${state.entryId}`)
-      || controls.find(control => control.dataset.focusKey === `model:${state.modelId}`);
+      || controls.find(control => control.dataset.focusKey === (modelsExpanded ? `model:${state.modelId}` : 'model-toggle'));
     if (target) target.focus({ preventScroll: true });
     else { app.tabIndex = -1; app.focus({ preventScroll: true }); }
   }
@@ -1002,11 +1137,18 @@ function render() {
     const warning = node('p', 'Saved comparison selections could not be read. Selection is retained only on this page.', 'banner');
     warning.setAttribute('role', 'status'); app.append(warning);
   }
-  if (!CATALOG.models.length) { app.append(node('div', 'No models are available.', 'banner')); restoreFocus(); return; }
+  if (!CATALOG.models.length) {
+    app.append(node('h1', 'Model catalog', 'catalog-state-heading'), node('p', 'No models are available.', 'banner'));
+    restoreFocus();
+    return;
+  }
   const model = currentModel(), entry = currentView();
-  const layout = node('div', null, 'catalog-layout');
-  layout.append(node('div', `Inference Playbooks / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
-  if (!entry) layout.append(node('div', 'No recipes match this model and selection.', 'banner'));
+  const layout = document.createDocumentFragment();
+  navModel.value = model.id;
+  const overview = node('div', null, 'model-overview');
+  overview.append(renderModelPicker(), renderModelCard(model, entry));
+  layout.append(overview, renderSelectors());
+  if (!entry) layout.append(node('p', 'No recipes match this model and selection.', 'banner'));
   else if (entry.blocked) {
     const blocked = node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending');
     if (entry.custom_labels?.length) blocked.append(renderContributorLabels(entry), sourceLink(entry.source, 'Recipe source'));
@@ -1014,22 +1156,31 @@ function render() {
   }
   else {
     layout.append(renderTabs(entry));
-    const panel = node('div', null, 'panel');
+    const panel = node('section', null, state.tab === 'config' ? 'panel' : 'panel panel--surface');
+    panel.id = 'recipe-view';
+    panel.setAttribute('aria-labelledby', `recipe-view-${state.tab}`);
     panel.append(state.tab === 'bench' ? renderBenchmark(entry) : state.tab === 'notes' ? renderNotes(entry) : state.tab === 'start' ? renderNotes(entry, true) : renderConfigure(entry));
     layout.append(panel);
   }
-  layout.append(node('p', `Build: ${CATALOG.build.source_sha || 'local'}${CATALOG.build.dirty ? ' — uncommitted local preview' : ''}`));
+  layout.append(node('p', `Build: ${CATALOG.build.source_sha || 'local'}${CATALOG.build.dirty ? ' — uncommitted local preview' : ''}`, 'catalog-build'));
   app.append(layout);
   restoreFocus();
 }
 async function boot() {
+  const loading = node('p', 'Loading model catalog…', 'banner');
+  loading.setAttribute('role', 'status');
+  app.append(loading);
   try {
     const response = await fetch('./catalog.json');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     CATALOG = await response.json();
     if (CATALOG.schema_version !== 2 || !Array.isArray(CATALOG.models) || !Array.isArray(CATALOG.entries)) throw new Error('Unsupported catalog contract');
-    chooseLocation(); render(); mountSearch();
+    chooseLocation(); mountModelSwitcher(); render(); mountSearch();
     window.addEventListener('popstate', () => { chooseLocation(); render(); });
-  } catch (error) { app.replaceChildren(node('div', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner')); }
+  } catch (error) {
+    const failure = node('p', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner');
+    failure.setAttribute('role', 'alert');
+    app.replaceChildren(node('h1', 'Model catalog', 'catalog-state-heading'), failure);
+  }
 }
 document.addEventListener('DOMContentLoaded', boot);

@@ -95,6 +95,7 @@
     for (const run of selected) {
       const item = node('li'), swatch = node('span', '●');
       swatch.style.color = ComparisonGraphs.color(runs.indexOf(run));
+      swatch.setAttribute('aria-hidden', 'true');
       item.append(swatch, node('span', ` Run ${runs.indexOf(run) + 1}: ${run.recipe_id} · Measured on ${platformLabel(run)} · ${run.completeness || 'Coverage not recorded'}${run.tested.image_qualification ? ` · ${run.tested.image_qualification}` : ''}${['local-aiperf', 'contributor-forge'].includes(run.evidence_source) ? ' · Contributor-controlled evidence' : ''}`));
       legend.append(item);
     }
@@ -152,11 +153,13 @@
       const warning = node('p', 'Saved comparison selections could not be read. Selection is retained only on this page.', 'banner');
       warning.setAttribute('role', 'status'); app.append(warning);
     }
-    const add = node('form'), input = node('input'); input.id = 'run-id'; input.required = true;
+    const add = node('form', null, 'comparison-add-run'), input = node('input'); input.id = 'run-id'; input.required = true;
     input.dataset.focusKey = 'run-id';
     input.value = draft;
     const label = node('label', 'Add by exact run ID'); label.htmlFor = input.id;
-    const submit = node('button', 'Add run'); submit.type = 'submit'; add.append(label, input, submit);
+    const submit = node('button', 'Add run'); submit.type = 'submit';
+    const addControls = node('div', null, 'comparison-add-run__controls');
+    addControls.append(input, submit); add.append(label, addControls);
     submit.dataset.focusKey = 'add-run';
     add.addEventListener('submit', event => {
       event.preventDefault();
@@ -180,11 +183,24 @@
     const selected = resolved.runs.filter(run => !selection.disabled_run_ids.includes(run.id));
     const unavailable = resolved.unknownIds.filter(id => !selection.disabled_run_ids.includes(id));
     const chosen = node('section'); chosen.id = 'selected-runs';
-    chosen.append(node('h2', `Selected runs (${selection.run_ids.length})`),
-      node('p', 'Toggle a run off to hide its graphs while keeping it selected. Use × to remove it.'));
-    chosen.append(button('Reset comparison', () => {
-      selection = {version: 1, run_ids: [], disabled_run_ids: [], load: null, active_point_id: null}; filter = ''; facets = {}; inventoryPage = 1; save(); render();
-    }));
+    const heading = node('div', null, 'comparison-selection-heading');
+    heading.append(node('h2', `Selected runs (${selection.run_ids.length})`));
+    chosen.append(heading);
+    if (selection.run_ids.length) {
+      heading.append(button('Reset comparison', () => {
+        selection = {version: 1, run_ids: [], disabled_run_ids: [], load: null, active_point_id: null}; filter = ''; facets = {}; inventoryPage = 1; save(); render();
+      }));
+      chosen.append(node('p', 'Toggle a run off to hide its graphs while keeping it selected. Use × to remove it.'));
+    } else {
+      const empty = node('div', null, 'comparison-empty comparison-selection-empty');
+      const browse = button('Browse available runs', () => {
+        inventory.open = true;
+        inventory.firstElementChild.focus();
+      });
+      browse.className = 'comparison-browse-action';
+      empty.append(node('p', 'No runs selected. Choose benchmark runs from Available runs or add a run by ID.'), browse);
+      chosen.append(empty);
+    }
     const selectedGrid = node('div', null, 'selected-run-grid');
     for (const id of selection.run_ids) {
       const run = resolved.runs.find(run => run.id === id), card = node('article', null, 'selected-run-card');
@@ -218,9 +234,10 @@
       card.append(toggleLabel, description, remove);
       selectedGrid.append(card);
     }
-    chosen.append(selectedGrid);
+    if (selection.run_ids.length) chosen.append(selectedGrid);
+    chosen.append(add);
     const output = node('section'); output.id = 'comparison-output';
-    if (unavailable.length) output.append(node('p', 'Remove unavailable run IDs before comparing.'));
+    if (unavailable.length) output.append(node('p', 'Remove unavailable run IDs before comparing.', 'banner'));
     const harnesses = [...new Set(['guidellm', 'aiperf', ...selected.map(run => run.workload.harness || 'unknown')])];
     for (const harness of harnesses) {
       const cohort = selected.filter(run => (run.workload.harness || 'unknown') === harness);
@@ -235,7 +252,7 @@
       const evaluation = Comparison.evaluateSweepSelection(cohort);
       if (!cohort.length) section.append(node('p', total
         ? 'All selected runs for this harness are off. Turn one on in Selected runs to show its graphs.'
-        : `Select ${harnessNames[harness] || harness} runs from Available runs or add their IDs above.`));
+        : `Select ${harnessNames[harness] || harness} runs from Available runs or add their IDs above.`, 'comparison-empty'));
       else if (!unavailable.length) {
         if (!evaluation.eligible) section.append(node('p', `Graphs unavailable: ${evaluation.reasons.join(', ')}`, 'banner'));
         else {
@@ -260,7 +277,7 @@
       }
       output.append(section);
     }
-    app.append(chosen, add, output);
+    app.append(chosen, output);
     const inventory = collapsible('inventory', `Available runs (${visible.length} of ${runs.length})`);
     const filters = node('fieldset', null, 'comparison-browse-filters');
     filters.append(node('legend', 'Filter available runs'));
@@ -295,9 +312,9 @@
     size.value = pageSize;
     size.addEventListener('change', () => { pageSize = Number(size.value); inventoryPage = 1; render(); });
     pagination.append(previous, pageInfo, next, sizeLabel, size); inventory.append(pagination);
-    if (!runs.length) inventory.append(node('p', 'No referenced benchmark evidence is available.'));
+    if (!runs.length) inventory.append(node('p', 'No referenced benchmark evidence is available.', 'comparison-empty'));
     else if (!visible.length) {
-      const empty = node('p', 'No runs match these filters. Clear run filters to show all available runs.');
+      const empty = node('p', 'No runs match these filters. Clear run filters to show all available runs.', 'comparison-empty');
       empty.setAttribute('aria-live', 'polite'); inventory.append(empty);
     }
     for (const run of visible.slice(start, start + pageSize)) {
@@ -309,10 +326,15 @@
       const hardware = node('p', `Recorded hardware: ${run.tested.accelerator_key || 'Not recorded'} · Profile: ${run.tested.hardware_profile || 'Not recorded'} · Revision: ${run.tested.hardware_profile_revision ?? 'Not recorded'}`);
       const id = node('input'); id.readOnly = true; id.value = run.id; id.setAttribute('aria-label', 'Copyable run ID');
       id.addEventListener('focus', () => id.select());
-      card.append(label, hardware, id, button('Copy run ID', async () => {
+      const copyControls = node('div', null, 'comparison-copy-run');
+      const copy = button('Copy run ID', async () => {
         try { await navigator.clipboard.writeText(run.id); status.textContent = 'Run ID copied.'; }
         catch (_) { id.focus(); id.select(); status.textContent = 'Run ID selected; use your browser’s copy command.'; }
-      }), node('p', Comparison.evaluateSweepSelection([run]).eligible ? (run.workload.key ? 'Measured sweep available' : 'Manual sweep available — workload equivalence unverified') : `Unavailable for graphs: ${run.eligibility.reasons.join(', ')}`), inspect(run));
+      });
+      id.dataset.focusKey = `copy-input:${run.id}`;
+      copy.dataset.focusKey = `copy-button:${run.id}`;
+      copyControls.append(id, copy);
+      card.append(label, hardware, copyControls, node('p', Comparison.evaluateSweepSelection([run]).eligible ? (run.workload.key ? 'Measured sweep available' : 'Manual sweep available — workload equivalence unverified') : `Unavailable for graphs: ${run.eligibility.reasons.join(', ')}`), inspect(run));
       inventory.append(card);
     }
     app.append(inventory);
@@ -320,7 +342,7 @@
       const controls = [...app.querySelectorAll('[data-focus-key]')];
       let target = controls.find(element => element.dataset.focusKey === focus);
       if (target?.disabled) target = controls.find(element => element.dataset.focusKey === 'pagination-status');
-      (target || controls.find(element => element.dataset.focusKey === 'Reset comparison'))?.focus();
+      (target || chosen.querySelector('button'))?.focus();
     }
   }
   window.ComparisonUI = {renderGraphs};

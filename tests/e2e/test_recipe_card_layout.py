@@ -28,7 +28,9 @@ def test_glm_recipe_cards_fit_and_show_selection(page, served, width):
     entries = [entry for entry in served[1]['entries'] if entry['model_id'] == model['id']]
     assert 1 < len(entries) <= 10
     page.goto(served[0])
-    page.get_by_role('radio', name=model['name'], exact=True).check()
+    if width <= 600:
+        page.get_by_role('button', name='Change model').click()
+    page.get_by_role('radio', name=model['name'], exact=True).click()
     cards = page.locator('.recipe-option')
     expect(cards).to_have_count(len(entries))
     for card in cards.all():
@@ -39,6 +41,15 @@ def test_glm_recipe_cards_fit_and_show_selection(page, served, width):
         assert len(set(positions)) == len(entries)
     else:
         assert len(set(positions)) < len(entries)
+    # A new tallest card must resize even the rows above it without a reload.
+    initial_height = cards.first.bounding_box()['height']
+    cards.last.evaluate('card => card.append(document.createElement("span"))')
+    cards.last.locator('span').last.evaluate('el => el.style.height = "100px"')
+    heights = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().height)')
+    assert min(heights) > initial_height
+    assert max(heights) - min(heights) < 1
+    cards.last.evaluate('card => card.lastElementChild.remove()')
+    assert cards.first.bounding_box()['height'] == initial_height
     selected = page.locator('.recipe-option--selected')
     expect(selected).to_have_count(1)
     radio = selected.locator('input[type=radio]')
@@ -68,7 +79,9 @@ def test_long_recipe_text_and_strict_empty_filters_fit(page, served, width):
     payload['entries'] = entries
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.goto(served[0])
-    page.get_by_role('radio', name=model['name'], exact=True).check()
+    if width <= 600:
+        page.get_by_role('button', name='Change model').click()
+    page.get_by_role('radio', name=model['name'], exact=True).click()
     expect(page.locator('.recipe-option')).to_have_count(2)
     expect(page.locator('.recipe-options')).to_contain_text(long_text)
     assert_contained(page)
