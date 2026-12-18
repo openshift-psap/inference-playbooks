@@ -80,7 +80,10 @@ def test_model_switch_resets_filters_and_updates_detail_url(page, served):
     toggle = page.locator('.model-toggle').bounding_box()
     details = info.bounding_box()
     assert toggle['x'] + toggle['width'] <= details['x']
-    assert details['y'] <= toggle['y'] < details['y'] + details['height']
+    assert abs(toggle['y'] - details['y']) <= 1
+    assert abs(toggle['height'] - details['height']) <= 2
+    icon = info.locator('.model-card__icon').bounding_box()
+    assert abs(icon['y'] + icon['height'] / 2 - details['y'] - details['height'] / 2) < 1
     expect(page.locator('input[name="catalog-model"]:checked')).to_have_count(1)
     expect(page.locator('.model-card h1')).to_have_text('Model 1')
     expect(page.locator('.model-option--selected .model-option__id')).to_have_text('model-1')

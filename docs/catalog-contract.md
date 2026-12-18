@@ -92,9 +92,9 @@ releases before GA of the same release. Exact source labels remain distinct;
 opaque labels use a deterministic fallback. Display ordering is not evidence
 of engine compatibility. The read-only setup tab is titled Configuration.
 
-Model-choice cards have consistent bounded widths: 240px above the mobile
-breakpoint, 280px at viewport widths of 1440px and above, and the available
-responsive grid width at 600px or less. Names and IDs wrap without truncation.
+Model-choice cards share the available row width. The desktop picker uses
+four or eight columns when they fit at a minimum of 240px per card, and
+fewer on narrower screens. Names and IDs wrap without truncation.
 Each grid uses its tallest visible card to size all rows, recalculating when
 the model, filters, or viewport change.
 

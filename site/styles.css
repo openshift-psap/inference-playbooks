@@ -390,6 +390,7 @@ code {
 
 /* Fluid page shells; constrain prose, not the available catalog width. */
 .catalog-layout {
+  --section-inset: 12px;
   width: 100%;
   min-width: 0;
   padding: var(--space-md) clamp(var(--space-md), 2vw, 48px) var(--space-lg);
@@ -473,14 +474,11 @@ code {
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.model-picker:has(.model-toggle[aria-expanded="false"]) {
-  align-self: center;
-}
 .model-card {
-  padding: var(--space-sm) var(--space-md);
+  padding: var(--section-inset);
   display: flex;
   gap: var(--space-md);
-  align-items: flex-start;
+  align-items: center;
 }
 
 .model-card__icon {
@@ -534,7 +532,7 @@ code {
   align-items: center;
   gap: var(--space-sm);
   min-height: 44px;
-  padding: var(--space-sm) var(--space-md);
+  padding: 0 var(--section-inset);
   background: transparent;
   color: var(--primary);
   border: none;
@@ -544,7 +542,9 @@ code {
 }
 .model-toggle:hover { background: var(--selected); }
 .model-toggle[aria-expanded="false"] {
+  width: 100%;
   height: 100%;
+  justify-content: center;
   font-size: .875rem;
 }
 .model-toggle::before {
@@ -565,7 +565,7 @@ code {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: var(--space-sm) var(--space-md);
+  padding: var(--section-inset);
   margin-bottom: var(--space-md);
   display: flex;
   flex-direction: column;
@@ -627,15 +627,26 @@ code {
   font-weight: 600;
 }
 
-/* Model choices keep a consistent width instead of filling a wide monitor. */
+/* Distribute leftover width across the columns instead of leaving a right gutter. */
 .model-options {
-  padding: 0 var(--space-md) var(--space-sm);
-  grid-template-columns: repeat(auto-fill, min(100%, 240px));
+  padding: 0 var(--section-inset) var(--section-inset);
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 }
 
-@media (min-width: 1440px) {
+/* Fit four or eight 240px cards plus gaps and the panel insets. */
+.model-picker:has(.model-toggle[aria-expanded="true"]) {
+  container: model-picker / inline-size;
+}
+
+@container model-picker (min-width: 1008px) and (width < 2000px) {
+  .model-options:has(.model-option:nth-child(8)) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container model-picker (min-width: 2000px) {
   .model-options {
-    grid-template-columns: repeat(auto-fill, 280px);
+    grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 }
 
@@ -653,9 +664,17 @@ code {
   cursor: pointer;
 }
 
-.model-option input[type="radio"],
-.recipe-option input[type="radio"] {
+.model-option {
+  align-content: center;
+}
+
+.model-option input[type="radio"] {
   grid-row: 1 / 3;
+  align-self: center;
+  margin: 0;
+}
+
+.recipe-option input[type="radio"] {
   margin: 3px 0 0;
   accent-color: var(--primary);
 }
@@ -1412,17 +1431,14 @@ code {
 }
 
 @media (max-width: 600px) {
+  .catalog-layout { --section-inset: var(--space-sm); }
+
   .model-overview {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .model-options {
-    padding-inline: var(--space-sm);
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
-  }
-
-  .selectors {
-    padding: var(--space-sm);
   }
 
   .model-option {

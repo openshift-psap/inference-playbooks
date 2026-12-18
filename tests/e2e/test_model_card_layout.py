@@ -5,7 +5,7 @@ import pytest
 from playwright.sync_api import expect
 
 
-@pytest.mark.parametrize('width', [390, 839, 1280, 1920, 2560])
+@pytest.mark.parametrize('width', [390, 839, 1280, 1920, 2200, 2560])
 def test_model_cards_wrap_without_hiding_choices(page, served, width):
     page.set_viewport_size({'width': width, 'height': 900})
     payload = copy.deepcopy(served[1])
@@ -36,8 +36,13 @@ def test_model_cards_wrap_without_hiding_choices(page, served, width):
     heights = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().height)')
     assert max(heights) - min(heights) < 1
     if width > 600:
-        expected_width = 280 if width >= 1440 else 240
-        assert all(abs(card_width - expected_width) < 1 for card_width in widths)
+        assert min(widths) >= 240
+        assert cards.evaluate_all('''cards => {
+            const group = cards[0].closest('fieldset').getBoundingClientRect();
+            const left = cards[0].getBoundingClientRect().left - group.left;
+            const right = group.right - Math.max(...cards.map(card => card.getBoundingClientRect().right));
+            return Math.abs(left - right) < 1;
+        }''')
     for model in payload['models']:
         card = cards.filter(has=page.get_by_role('radio', name=model['name'], exact=True))
         expect(card).to_be_visible()
@@ -50,6 +55,8 @@ def test_model_cards_wrap_without_hiding_choices(page, served, width):
                     && style.textOverflow !== 'ellipsis' && style.overflow !== 'hidden';
             }''')
     positions = cards.evaluate_all('cards => cards.map(card => card.getBoundingClientRect().top)')
+    if width >= 1280:
+        assert positions.count(positions[0]) == (8 if width >= 2200 else 4)
     assert len(set(positions)) > 1
     if width >= 839:
         assert len(set(positions)) < len(positions)
