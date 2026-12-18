@@ -64,7 +64,8 @@ def test_mobile_model_picker_keeps_keyboard_selection(page, served):
     expect(selected).to_be_focused()
     expect(selected).not_to_have_value('kimi-k3')
     name = selected.get_attribute('aria-label')
-    picker.click()
+    selected.press('Enter')
+    expect(picker).to_be_focused()
     expect(page.locator('.model-options')).to_be_hidden()
     expect(page.get_by_role('heading', level=1)).to_have_text(name)
 

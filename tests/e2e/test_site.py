@@ -103,7 +103,7 @@ def test_all_recipe_platform_entries_reachable(page, served):
 def test_invalid_urls_model_switch_and_ambiguity(page, served):
     page.goto(served[0] + '/?model=missing&entry=invalid')
     expect(page.locator('.model-card')).to_be_visible()
-    page.get_by_role('radio', name='GLM-5.2', exact=True).check()
+    page.get_by_role('radio', name='GLM-5.2', exact=True).click()
     entries = [entry for entry in served[1]['entries'] if entry['model_id'] == 'glm-5.2']
     assert page.locator('input[name="catalog-recipe"]').count() == len(entries)
     scope = entries[0]['scope']
@@ -112,7 +112,8 @@ def test_invalid_urls_model_switch_and_ambiguity(page, served):
     assert page.locator('input[name="catalog-recipe"]').count() == sum(entry['scope'] == scope for entry in entries)
     expect(page.locator('.model-card')).to_contain_text(entries[0]['maturity'])
     model = next(model for model in served[1]['models'] if model['id'] == 'gemma-4')
-    page.get_by_role('radio', name=model['name'], exact=True).check()
+    page.get_by_role('button', name='Change model').click()
+    page.get_by_role('radio', name=model['name'], exact=True).click()
     expect(page.locator('.configuration-summary')).to_contain_text('1 GPU (no tensor sharding)')
     selected = page.locator('input[name="catalog-recipe"]:checked').input_value()
     hardware = next(entry['hardware']['data']['accelerators'] for entry in served[1]['entries'] if entry['id'] == selected)

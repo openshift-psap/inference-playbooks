@@ -30,7 +30,7 @@ def test_glm_recipe_cards_fit_and_show_selection(page, served, width):
     page.goto(served[0])
     if width <= 600:
         page.get_by_role('button', name='Change model').click()
-    page.get_by_role('radio', name=model['name'], exact=True).check()
+    page.get_by_role('radio', name=model['name'], exact=True).click()
     cards = page.locator('.recipe-option')
     expect(cards).to_have_count(len(entries))
     for card in cards.all():
@@ -81,7 +81,7 @@ def test_long_recipe_text_and_strict_empty_filters_fit(page, served, width):
     page.goto(served[0])
     if width <= 600:
         page.get_by_role('button', name='Change model').click()
-    page.get_by_role('radio', name=model['name'], exact=True).check()
+    page.get_by_role('radio', name=model['name'], exact=True).click()
     expect(page.locator('.recipe-option')).to_have_count(2)
     expect(page.locator('.recipe-options')).to_contain_text(long_text)
     assert_contained(page)

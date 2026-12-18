@@ -39,7 +39,7 @@ def test_all_models_visible_in_catalog_order(page, served):
     cards = page.locator('.model-option')
     expect(cards).to_have_count(len(payload['models']))
     expect(page.locator('.nav__model option')).to_have_text([m['name'] for m in payload['models']])
-    expect(page.locator('.model-options legend')).to_have_text('Models')
+    expect(page.get_by_role('button', name='Models', exact=True)).to_have_attribute('aria-expanded', 'true')
     assert cards.locator('.model-option__id').all_text_contents() == [m['id'] for m in payload['models']]
     for index, model in enumerate(payload['models']):
         expect(cards.nth(index)).to_be_visible()
@@ -55,22 +55,32 @@ def test_header_switcher_tracks_deep_links_and_cards(page, served):
     switcher = page.get_by_role('combobox', name='Switch model')
     expect(switcher).to_have_value('model-2')
     switcher.select_option('model-1')
-    expect(page.get_by_role('radio', name='Model 1', exact=True)).to_be_checked()
+    expect(page.locator('.model-options')).to_be_hidden()
+    expect(page.locator('input[name="catalog-model"]:checked')).to_have_value('model-1')
     expect(page.locator('.model-card h1')).to_have_text('Model 1')
     assert parse_qs(urlparse(page.url).query)['model'] == ['model-1']
-    page.get_by_role('radio', name='Model 0', exact=True).check()
+    page.get_by_role('button', name='Change model').click()
+    page.get_by_role('radio', name='Model 0', exact=True).click()
     expect(switcher).to_have_value('model-0')
 
 
 def test_model_switch_resets_filters_and_updates_detail_url(page, served):
     open_models(page, served)
+    grid = page.locator('.model-options').bounding_box()
+    info = page.locator('.model-card')
+    assert grid['y'] + grid['height'] <= info.bounding_box()['y']
     page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='vLLM', exact=True).check()
     page.get_by_role('group', name='Version', exact=True).get_by_role('checkbox', name='2', exact=True).check()
     for group, option in [('GPU model', 'H200'), ('Scope', 'Multi-node'), ('Workload', 'Agentic workload')]:
         page.get_by_role('radiogroup', name=group, exact=True).get_by_role('radio', name=option, exact=True).check()
     page.get_by_role('button', name='Benchmark', exact=True).click()
     page.locator('.model-option').nth(1).click()
-    expect(page.get_by_role('radio', name='Model 1', exact=True)).to_be_checked()
+    expect(page.get_by_role('button', name='Change model')).to_be_focused()
+    expect(page.locator('.model-options')).to_be_hidden()
+    toggle = page.locator('.model-toggle').bounding_box()
+    details = info.bounding_box()
+    assert toggle['x'] + toggle['width'] <= details['x']
+    assert details['y'] <= toggle['y'] < details['y'] + details['height']
     expect(page.locator('input[name="catalog-model"]:checked')).to_have_count(1)
     expect(page.locator('.model-card h1')).to_have_text('Model 1')
     expect(page.locator('.model-option--selected .model-option__id')).to_have_text('model-1')
@@ -105,6 +115,10 @@ def test_native_keyboard_navigation_restores_focus(page, served):
         expect(page.get_by_role('radio', name=name, exact=True)).to_be_focused()
         expect(page.locator('input[name="catalog-model"]:checked')).to_have_count(1)
     page.keyboard.press('Tab')
+    expect(page.locator('.model-card h1 a')).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(page.locator('.model-meta a').first).to_be_focused()
+    page.keyboard.press('Tab')
     expect(page.get_by_role('radiogroup', name='Workload', exact=True).get_by_role('radio', name='All', exact=True)).to_be_focused()
 
 
@@ -127,7 +141,7 @@ def test_hostile_model_text_is_literal(page, served):
     expect(card.locator('.model-option__name')).to_have_text(model['name'])
     expect(card.locator('.model-option__id')).to_have_text(model['id'])
     card.click()
-    expect(page.get_by_role('radio', name=model['name'], exact=True)).to_be_checked()
+    expect(page.locator('input[name="catalog-model"]:checked')).to_have_value(model['id'])
     expect(page.locator('.model-card h1')).to_have_text(model['name'])
     expect(page.locator('#app script, #app img')).to_have_count(0)
     assert page.evaluate('window.injected === undefined')

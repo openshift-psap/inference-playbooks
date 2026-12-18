@@ -95,6 +95,7 @@ def test_model_reset_blocked_empty_and_new_recipe(page, served):
     expect(option(page, 'B200')).to_be_disabled()
     option(page, 'H100').check()
     expect(page.locator('.banner--pending')).to_contain_text('Synthetic blocked recipe')
+    page.get_by_role('button', name='Change model').click()
     page.locator('input[name="catalog-model"]').nth(2).check()
     expect(option(page, 'All')).to_be_checked()
     expect(option(page, 'All')).to_be_enabled()

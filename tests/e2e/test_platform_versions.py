@@ -104,6 +104,9 @@ def test_family_change_clears_only_version_preserves_strict_criteria(page, serve
 def test_focus_order_and_native_platform_navigation(page, served):
     synthetic(page, served)
     page.locator('input[name="catalog-model"]:checked').focus()
+    for link in page.locator('.model-card a').all():
+        page.keyboard.press('Tab')
+        expect(link).to_be_focused()
     page.keyboard.press('Tab')
     expect(page.get_by_role('radiogroup', name='Workload', exact=True).locator('input:checked')).to_be_focused()
     page.keyboard.press('Tab')

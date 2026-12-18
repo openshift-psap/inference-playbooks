@@ -412,8 +412,8 @@ code {
 
 .configuration-filter-section {
   min-width: 0;
-  padding-block: var(--space-sm);
-  border-block: 1px solid var(--border);
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--border);
   display: grid;
   gap: var(--space-sm);
 }
@@ -456,13 +456,28 @@ code {
   font-size: 14px;
 }
 
-/* Model card */
+/* The picker occupies the first row until a model is chosen. */
+.model-overview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.model-overview:has(.model-toggle[aria-expanded="true"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.model-picker,
 .model-card {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+.model-picker:has(.model-toggle[aria-expanded="false"]) {
+  align-self: center;
+}
+.model-card {
   padding: var(--space-sm) var(--space-md);
-  margin-bottom: var(--space-sm);
   display: flex;
   gap: var(--space-md);
   align-items: flex-start;
@@ -515,8 +530,35 @@ code {
 }
 
 .model-toggle {
-  display: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  padding: var(--space-sm) var(--space-md);
+  background: transparent;
+  color: var(--primary);
+  border: none;
+  border-radius: var(--radius);
+  font-weight: 600;
+  cursor: pointer;
 }
+.model-toggle:hover { background: var(--selected); }
+.model-toggle[aria-expanded="false"] {
+  height: 100%;
+  font-size: .875rem;
+}
+.model-toggle::before {
+  content: '';
+  width: .45rem;
+  height: .45rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.model-toggle[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+.model-options[hidden] { display: none; }
 
 /* Selectors */
 .selectors {
@@ -577,7 +619,6 @@ code {
   }
 }
 
-.model-options legend,
 .recipe-options legend {
   padding: 0;
   margin-bottom: var(--space-sm);
@@ -588,6 +629,7 @@ code {
 
 /* Model choices keep a consistent width instead of filling a wide monitor. */
 .model-options {
+  padding: 0 var(--space-md) var(--space-sm);
   grid-template-columns: repeat(auto-fill, min(100%, 240px));
 }
 
@@ -1370,36 +1412,12 @@ code {
 }
 
 @media (max-width: 600px) {
-  .model-toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    background: var(--surface);
-    color: var(--primary);
-    border: none;
-    min-height: 44px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .model-toggle::before {
-    content: '';
-    width: .45rem;
-    height: .45rem;
-    border: solid currentColor;
-    border-width: 0 2px 2px 0;
-    transform: rotate(-45deg);
-  }
-
-  .model-toggle[aria-expanded="true"]::before {
-    transform: rotate(45deg);
-  }
-
-  .model-toggle[aria-expanded="false"] + .model-options {
-    display: none;
+  .model-overview {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .model-options {
+    padding-inline: var(--space-sm);
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
   }
 

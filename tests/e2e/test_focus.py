@@ -41,7 +41,7 @@ def test_model_keyboard_focus_and_next_tab(page, served):
     expect(page.get_by_role('radio', name='Other focus model', exact=True)).to_be_checked()
     expect(page.get_by_role('radio', name='Other focus model', exact=True)).to_be_focused()
     page.keyboard.press('Tab')
-    expect(page.get_by_role('radiogroup', name='Workload', exact=True).get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.locator('.model-card h1 a')).to_be_focused()
 
 
 @pytest.mark.parametrize('label,next_label', [

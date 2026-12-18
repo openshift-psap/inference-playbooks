@@ -2,7 +2,7 @@
 // Retains the contributor shell, fonts, styles, selectors, tabs and drawers.
 // Contributor prose is text, never executable HTML. Preview requires HTTP.
 let CATALOG = null;
-let modelsExpanded = false;
+let modelsExpanded = !matchMedia('(max-width: 600px)').matches;
 let state = { modelId: null, entryId: null, tab: 'config', filters: {} };
 const app = document.getElementById('app');
 const navModel = document.getElementById('nav-model');
@@ -151,6 +151,7 @@ function mountModelSwitcher() {
     navModel.add(new Option(model.name || model.id, model.id));
   }
   navModel.addEventListener('change', () => {
+    modelsExpanded = false;
     chooseModel(navModel.value);
     updateUrl();
     render();
@@ -219,6 +220,7 @@ function mountSearch() {
     link.addEventListener('click', event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
+      modelsExpanded = false;
       chooseModel(model.id, entry?.id);
       history.pushState(null, '', url);
       updateUrl();
@@ -227,8 +229,7 @@ function mountSearch() {
       status.textContent = `Opened ${model.name || model.id}${entry ? ` — ${entry.recipe_id} — ${platformKey(entry)}` : ''}. Configuration filters reset.`;
       const target = [...app.querySelectorAll('[data-focus-key]')].find(control =>
         control.dataset.focusKey === `recipe:${state.entryId}`)
-        || [...app.querySelectorAll('[data-focus-key]')].find(control =>
-          control.dataset.focusKey === `model:${state.modelId}`);
+        || app.querySelector('.model-toggle');
       if (target) target.focus();
       else { app.tabIndex = -1; app.focus(); }
     });
@@ -549,21 +550,24 @@ function renderCompareToggle(entry) {
   }
   return control;
 }
-function renderSelectors() {
-  const result = node('div', null, 'selectors');
+function renderModelPicker() {
+  const result = node('div', null, 'model-picker');
   const models = node('fieldset', null, 'model-options');
   models.id = 'model-options';
-  const toggle = node('button', 'Change model', 'model-toggle');
+  const toggle = node('button', null, 'model-toggle');
   toggle.type = 'button';
+  toggle.dataset.focusKey = 'model-toggle';
   toggle.setAttribute('aria-controls', models.id);
-  toggle.setAttribute('aria-expanded', String(modelsExpanded));
-  toggle.addEventListener('click', () => {
-    modelsExpanded = !modelsExpanded;
+  function expand(open) {
+    modelsExpanded = open;
+    toggle.textContent = open ? 'Models' : 'Change model';
     toggle.setAttribute('aria-expanded', String(modelsExpanded));
-  });
+    models.hidden = !open;
+  }
+  expand(modelsExpanded);
+  toggle.addEventListener('click', () => expand(!modelsExpanded));
   models.setAttribute('role', 'radiogroup');
   models.setAttribute('aria-label', 'Models');
-  models.append(node('legend', 'Models'));
   for (const model of CATALOG.models) {
     const selected = model.id === state.modelId;
     const label = node('label', null, `model-option${selected ? ' model-option--selected' : ''}`);
@@ -572,11 +576,33 @@ function renderSelectors() {
     radio.checked = selected;
     radio.setAttribute('aria-label', model.name || model.id);
     radio.dataset.focusKey = `model:${model.id}`;
-    radio.addEventListener('change', () => { chooseModel(radio.value); updateUrl(); render(); });
+    // Arrow keys browse the radios without dismissing the picker.
+    radio.addEventListener('change', () => {
+      chooseModel(radio.value);
+      updateUrl();
+      render();
+    });
+    function confirm() {
+      expand(false);
+      toggle.focus();
+    }
+    radio.addEventListener('click', event => {
+      if (event.detail) confirm();
+    });
+    radio.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Escape') {
+        event.preventDefault();
+        confirm();
+      }
+    });
     label.append(radio, node('span', model.name || model.id, 'model-option__name'), node('span', model.id, 'model-option__id'));
     models.append(label);
   }
   result.append(toggle, models);
+  return result;
+}
+function renderSelectors() {
+  const result = node('div', null, 'selectors');
   const filterHeading = node('h2', 'Filter recipes', 'configuration-filters__heading');
   const filterHelp = node('p', 'Choose a workload, then hardware and deployment scope. Workload names describe source benchmark profiles, not maximum runtime guarantees.');
   filterHeading.id = 'recipe-filters-heading';
@@ -1101,7 +1127,7 @@ function render() {
     const target = controls.find(control => control.dataset.focusKey === focusKey)
       || (focusKey.startsWith('tab:') && controls.find(control => control.dataset.focusKey === 'tab:config'))
       || controls.find(control => control.dataset.focusKey === `recipe:${state.entryId}`)
-      || controls.find(control => control.dataset.focusKey === `model:${state.modelId}`);
+      || controls.find(control => control.dataset.focusKey === (modelsExpanded ? `model:${state.modelId}` : 'model-toggle'));
     if (target) target.focus({ preventScroll: true });
     else { app.tabIndex = -1; app.focus({ preventScroll: true }); }
   }
@@ -1119,7 +1145,9 @@ function render() {
   const model = currentModel(), entry = currentView();
   const layout = document.createDocumentFragment();
   navModel.value = model.id;
-  layout.append(renderModelCard(model, entry), renderSelectors());
+  const overview = node('div', null, 'model-overview');
+  overview.append(renderModelPicker(), renderModelCard(model, entry));
+  layout.append(overview, renderSelectors());
   if (!entry) layout.append(node('p', 'No recipes match this model and selection.', 'banner'));
   else if (entry.blocked) {
     const blocked = node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending');
