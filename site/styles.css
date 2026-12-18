@@ -177,6 +177,17 @@ body {
   font: inherit;
 }
 
+/* Use the bundled medium face for compact text, below semibold headings. */
+:where(.crumb, .catalog-build, .catalog-search, .configuration-filter-section > p,
+       .filter-option, .version-metadata, .model-meta, .model-option__id,
+       .recipe-option, .recipe-compare, .rhoai-benchmark-link, .recipe-technical,
+       .drawer__code, .rht, .stat-card__label, .stat-card__sub, .harness-description,
+       .companion-notice, .evidence-attribution, .selected-run-card,
+       .graph-omissions, .comparison-qualification, .comparison-graph text,
+       .pareto-graph text) {
+  font-weight: 500;
+}
+
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
@@ -1053,7 +1064,7 @@ code {
   font-family: 'Red Hat Display', sans-serif;
   font-size: 13px;
   font-weight: 600;
-  color: #6A6E73;
+  color: var(--muted);
   cursor: pointer;
   padding: 8px 0;
 }
@@ -1450,7 +1461,7 @@ code {
 }
 .stat-card__label {
   font-size: 0.75rem;
-  color: #6A6E73;
+  color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -1487,7 +1498,7 @@ code {
 }
 .harness-description {
   font-size: 13px;
-  color: #6A6E73;
+  color: var(--muted);
 }
 .harness-description code {
   font-family: 'Red Hat Mono', monospace;

@@ -724,6 +724,8 @@ function sweepChart(container, yLabel, xValues, datasets) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      color: '#4d4d4d',
+      font: { family: '"Red Hat Text", sans-serif', weight: 500 },
       plugins: {
         legend: { display: datasets.length > 1, position: 'bottom', labels: { boxWidth: 12, padding: 10, usePointStyle: true, pointStyle: 'circle', font: { size: 11 } } },
         tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.raw}${unitSuffix(yLabel)}` } },
