@@ -183,9 +183,11 @@ recorded run/result or their raw bodies:
 Recipe cards offer Compare only for runs tested on that exact stack and version.
 The Benchmark tab prefers those same direct runs on either stack. When no
 direct results match the selected workload, RHOAI may show explicitly labeled
-standalone vLLM reference results. Standalone vLLM never displays RHOAI numbers;
-when the same recipe has an available RHOAI entry with direct results, its card
-and panel link to `?model=…&entry=…&tab=benchmark`. Historical same-stack
+standalone vLLM reference results. A standalone vLLM alternative with no direct
+benchmarks omits the contributed badge. Standalone vLLM never displays RHOAI
+numbers; its card and panel link to `?model=…&entry=…&tab=benchmark` only when
+the same recipe has an available RHOAI entry with direct results and both
+manifests resolve to the same engine version. Historical same-stack
 versions are a labeled fallback in the unfiltered view. Unknown or conflicting
 identities cannot supply results for a platform; the run inventory retains them.
 

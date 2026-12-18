@@ -35,6 +35,16 @@ function maturityBadge(maturity) {
   const style = { 'day-zero': 'pending', contributed: 'contributed', validated: 'verified', production: 'verified' }[maturity] || 'neutral';
   return node('span', maturity, `status-badge status-badge--${style}`);
 }
+function isStandaloneAlternative(entry) {
+  return !entry.blocked && entry.platform.stack === 'vllm' &&
+    !entry.evidence.some(item => samePlatform(testedOn(item), entry.platform)) &&
+    CATALOG.entries.some(other => other.model_id === entry.model_id && other.recipe_id === entry.recipe_id &&
+      other.platform.stack === 'rhoai' && !other.blocked);
+}
+function displayedMaturityLabels(entry) {
+  const labels = entry.maturity_labels || [entry.maturity];
+  return isStandaloneAlternative(entry) ? labels.filter(label => label !== 'contributed') : labels;
+}
 function renderRecipeTechnical(entry) {
   const technical = node('details', null, 'recipe-technical');
   technical.append(node('summary', 'Technical recipe identity and source rationale'), node('p', `Recipe ID: ${entry.recipe_id}`), node('p', `Platform entry: ${entry.id} — ${platformKey(entry)}`), sourceLink(entry.source, 'Recipe source'));
@@ -384,9 +394,12 @@ function renderModelCard(model, entry) {
     : node('span', 'Unknown'));
   meta.append(organization);
   if (entry) {
-    const maturity = node('span', 'Recipe maturity: ');
-    for (const label of entry.maturity_labels || [entry.maturity]) maturity.append(' ', maturityBadge(label));
-    meta.append(maturity);
+    const labels = displayedMaturityLabels(entry);
+    if (labels.length) {
+      const maturity = node('span', 'Recipe maturity: ');
+      for (const label of labels) maturity.append(' ', maturityBadge(label));
+      meta.append(maturity);
+    }
     if (entry.validation.label) meta.append(node('span', entry.validation.label, 'pill--validated'));
     meta.append(node('span', `Engine: ${entry.engine.version || 'Unknown'} (${entry.engine.source || 'unresolved'})`));
   }
@@ -519,7 +532,7 @@ function renderSelectors() {
           entries.some(other => other.recipe_id === entry.recipe_id && other.platform.stack === 'vllm')) {
         badges.append(node('span', 'Recommended deployment', 'status-badge status-badge--neutral'));
       }
-      for (const label of entry.maturity_labels || [entry.maturity]) badges.append(maturityBadge(label));
+      for (const label of displayedMaturityLabels(entry)) badges.append(maturityBadge(label));
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
@@ -528,10 +541,10 @@ function renderSelectors() {
       const card = node('div', null, 'recipe-card');
       card.append(label);
       const target = rhoaiBenchmarkTarget(entry, null);
-      if (target) {
+      if (isStandaloneAlternative(entry)) {
         label.append(node('span', 'Standalone manifest · No direct benchmarks'));
-        card.append(rhoaiBenchmarkLink(target));
       }
+      if (target) card.append(rhoaiBenchmarkLink(target));
       if (entry.evidence.length) card.append(renderCompareToggle(entry));
       recipes.append(card);
     }
@@ -859,14 +872,15 @@ function benchmarkEvidence(entry, workload) {
   return workload ? [] : matching.filter(item => testedOn(item)?.stack === entry.platform.stack);
 }
 function rhoaiBenchmarkTarget(entry, workload) {
-  if (entry.blocked || entry.platform.stack !== 'vllm' || !entry.evidence.length ||
+  const engineVersion = entry.engine?.version;
+  if (entry.blocked || entry.platform.stack !== 'vllm' || !engineVersion ||
       benchmarkEvidence(entry, workload).length) return null;
   for (const item of entry.evidence) {
     if (testedOn(item)?.stack !== 'rhoai' || !item.attribution?.origin_entry_id ||
         (workload && !recordedWorkloads(item).includes(workload))) continue;
     const target = CATALOG?.entries.find(other => other.id === item.attribution.origin_entry_id &&
       !other.blocked && other.model_id === entry.model_id && other.recipe_id === entry.recipe_id &&
-      samePlatform(testedOn(item), other.platform));
+      samePlatform(testedOn(item), other.platform) && other.engine?.version === engineVersion);
     if (target) return target;
   }
   return null;
