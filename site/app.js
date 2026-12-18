@@ -35,6 +35,16 @@ function maturityBadge(maturity) {
   const style = { 'day-zero': 'pending', contributed: 'contributed', validated: 'verified', production: 'verified' }[maturity] || 'neutral';
   return node('span', maturity, `status-badge status-badge--${style}`);
 }
+function isStandaloneAlternative(entry) {
+  return !entry.blocked && entry.platform.stack === 'vllm' &&
+    !entry.evidence.some(item => samePlatform(testedOn(item), entry.platform)) &&
+    CATALOG.entries.some(other => other.model_id === entry.model_id && other.recipe_id === entry.recipe_id &&
+      other.platform.stack === 'rhoai' && !other.blocked);
+}
+function displayedMaturityLabels(entry) {
+  const labels = entry.maturity_labels || [entry.maturity];
+  return isStandaloneAlternative(entry) ? labels.filter(label => label !== 'contributed') : labels;
+}
 function renderRecipeTechnical(entry) {
   const technical = node('details', null, 'recipe-technical');
   technical.append(node('summary', 'Technical recipe identity and source rationale'), node('p', `Recipe ID: ${entry.recipe_id}`), node('p', `Platform entry: ${entry.id} — ${platformKey(entry)}`), sourceLink(entry.source, 'Recipe source'));
@@ -57,8 +67,14 @@ function renderRecipeTechnical(entry) {
 function workloadGroup(key) {
   return { 'guidellm-8k1k': '8k1k', 'IP-8k/1k': '8k1k', 'aiperf-agentx-128k': 'agentic', 'aiperf-agentx-1m': 'agentic', 'aiperf-agentx-unlimited-context': 'agentic' }[key] || null;
 }
+function samePlatform(a, b) {
+  return !!a && a.stack === b.stack && a.version === b.version;
+}
 function evidenceWorkloads(item, entry) {
-  if (item.run.platform?.stack !== entry.platform.stack || item.run.platform?.version !== entry.platform.version) return [];
+  if (!samePlatform(item.run.platform, entry.platform)) return [];
+  return recordedWorkloads(item);
+}
+function recordedWorkloads(item) {
   // Contributor bundles record one workload; Forge snapshots include all harnesses.
   const workload = item.run.workload;
   if (item.run.evidence_source === 'local-aiperf') {
@@ -94,13 +110,21 @@ function updateUrl() {
   url.searchParams.set('model', state.modelId);
   if (state.entryId) url.searchParams.set('entry', state.entryId);
   else url.searchParams.delete('entry');
+  if (state.tab === 'bench') url.searchParams.set('tab', 'benchmark');
+  else url.searchParams.delete('tab');
   history.replaceState(null, '', url);
+}
+function preferredEntry(entries) {
+  const first = entries.find(entry => !entry.blocked) || entries[0];
+  if (first?.platform.stack !== 'vllm') return first;
+  return entries.find(entry => !entry.blocked && entry.recipe_id === first.recipe_id &&
+    entry.platform.stack === 'rhoai') || first;
 }
 function chooseModel(id, requestedEntry = null) {
   state.modelId = CATALOG.models.some(model => model.id === id) ? id : CATALOG.models[0]?.id;
   state.filters = {};
   const entries = modelEntries();
-  state.entryId = entries.find(entry => entry.id === requestedEntry)?.id || entries.find(entry => !entry.blocked)?.id || entries[0]?.id || null;
+  state.entryId = entries.find(entry => entry.id === requestedEntry)?.id || preferredEntry(entries)?.id || null;
   state.tab = 'config';
 }
 // Global discovery uses the full catalog, never the current model's filters.
@@ -158,6 +182,7 @@ function mountSearch() {
     const link = node('a', label);
     const url = new URL(location.href);
     url.searchParams.set('model', model.id);
+    url.searchParams.delete('tab');
     if (entry) url.searchParams.set('entry', entry.id);
     else url.searchParams.delete('entry');
     link.href = url.href;
@@ -220,7 +245,7 @@ function mountSearch() {
 }
 function defaultSelection() {
   const featured = CATALOG.featured;
-  // Omission retains the historical first-model / first-available-entry policy.
+  // Without a featured target, chooseModel selects the first available recipe.
   if (!featured) return {};
   // Sort a copy by exact catalog identity, never presentation order or recency.
   const entries = CATALOG.entries.filter(entry => !entry.blocked)
@@ -240,6 +265,7 @@ function chooseLocation() {
     ? { modelId: query.get('model'), entryId: query.get('entry') }
     : defaultSelection();
   chooseModel(selection.modelId, selection.entryId);
+  if (query.get('tab') === 'benchmark' && query.get('entry') === state.entryId) state.tab = 'bench';
 }
 function selectFilter(key, value) {
   state.filters[key] = value;
@@ -247,7 +273,7 @@ function selectFilter(key, value) {
   // Filters are strict: an unavailable combination remains visible as no results.
   const matches = matchingEntries();
   if (!matches.some(entry => entry.id === state.entryId)) {
-    state.entryId = matches.find(entry => !entry.blocked)?.id || matches[0]?.id || null;
+    state.entryId = preferredEntry(matches)?.id || null;
   }
   updateUrl(); render();
 }
@@ -368,9 +394,12 @@ function renderModelCard(model, entry) {
     : node('span', 'Unknown'));
   meta.append(organization);
   if (entry) {
-    const maturity = node('span', 'Recipe maturity: ');
-    for (const label of entry.maturity_labels || [entry.maturity]) maturity.append(' ', maturityBadge(label));
-    meta.append(maturity);
+    const labels = displayedMaturityLabels(entry);
+    if (labels.length) {
+      const maturity = node('span', 'Recipe maturity: ');
+      for (const label of labels) maturity.append(' ', maturityBadge(label));
+      meta.append(maturity);
+    }
     if (entry.validation.label) meta.append(node('span', entry.validation.label, 'pill--validated'));
     meta.append(node('span', `Engine: ${entry.engine.version || 'Unknown'} (${entry.engine.source || 'unresolved'})`));
   }
@@ -388,7 +417,8 @@ function renderContributorLabels(entry) {
   return result;
 }
 function renderCompareToggle(entry) {
-  const runs = Comparison.getComparisonRuns(CATALOG).filter(run => run.entry_ids.includes(entry.id));
+  const runs = Comparison.getComparisonRuns(CATALOG).filter(run =>
+    run.entry_ids.includes(entry.id) && samePlatform(run.tested.platform, entry.platform));
   if (!runs.length) return node('span');
   const control = node('div', null, 'recipe-compare');
   control.dataset.runIds = JSON.stringify(runs.map(run => run.id));
@@ -466,7 +496,7 @@ function renderSelectors() {
   const filters = node('div', null, 'configuration-filters');
   filters.append(
     filterOptions('workload', 'Workload', [['', 'All'], ['8k1k', '8k/1k'], ['agentic', 'Agentic workload']]),
-    filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'GB200', 'H200', 'H100'].map(value => [value, value])]),
+    filterOptions('gpu_model', 'GPU model', [['', 'All'], ...['B300', 'B200', 'GB200', 'H200', 'H100', 'MI355X'].map(value => [value, value])]),
     filterOptions('scope', 'Scope', [['', 'All'], ['single-node', 'Single-node'], ['multi-node', 'Multi-node']]),
     filterOptions('platform', 'Platform', [['', 'All'], ['vllm', 'vLLM'], ['rhoai/rhaii', 'RHOAI / RHAII'], ['llm-d', 'llm-d']]));
   const family = state.filters.platform || '';
@@ -498,7 +528,11 @@ function renderSelectors() {
       const badges = node('span', null, 'recipe-option__badges');
       const scope = node('span', { 'single-node': 'Single-node', 'multi-node': 'Multi-node' }[entry.scope] || entry.scope, 'status-badge status-badge--scope');
       badges.append(scope);
-      for (const label of entry.maturity_labels || [entry.maturity]) badges.append(maturityBadge(label));
+      if (!entry.blocked && entry.platform.stack === 'rhoai' &&
+          entries.some(other => other.recipe_id === entry.recipe_id && other.platform.stack === 'vllm')) {
+        badges.append(node('span', 'Recommended deployment', 'status-badge status-badge--neutral'));
+      }
+      for (const label of displayedMaturityLabels(entry)) badges.append(maturityBadge(label));
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
@@ -506,6 +540,11 @@ function renderSelectors() {
       if (entry.custom_labels?.length) label.append(renderContributorLabels(entry));
       const card = node('div', null, 'recipe-card');
       card.append(label);
+      const target = rhoaiBenchmarkTarget(entry, null);
+      if (isStandaloneAlternative(entry)) {
+        label.append(node('span', 'Standalone manifest · No direct benchmarks'));
+      }
+      if (target) card.append(rhoaiBenchmarkLink(target));
       if (entry.evidence.length) card.append(renderCompareToggle(entry));
       recipes.append(card);
     }
@@ -818,14 +857,58 @@ function renderEvidenceDetail(item, entry) {
   return detail;
 }
 
+function testedOn(item) {
+  return item.attribution ? item.attribution.tested_platform : item.run.platform;
+}
+function benchmarkEvidence(entry, workload) {
+  const matching = entry.evidence.filter(item => !workload || recordedWorkloads(item).includes(workload));
+  const direct = matching.filter(item => samePlatform(testedOn(item), entry.platform));
+  if (direct.length) return direct;
+  if (entry.platform.stack === 'rhoai') {
+    const upstream = matching.filter(item => testedOn(item)?.stack === 'vllm');
+    if (upstream.length) return upstream;
+  }
+  // Historical versions remain inspectable, but never confer filtered coverage.
+  return workload ? [] : matching.filter(item => testedOn(item)?.stack === entry.platform.stack);
+}
+function rhoaiBenchmarkTarget(entry, workload) {
+  const engineVersion = entry.engine?.version;
+  if (entry.blocked || entry.platform.stack !== 'vllm' || !engineVersion ||
+      benchmarkEvidence(entry, workload).length) return null;
+  for (const item of entry.evidence) {
+    if (testedOn(item)?.stack !== 'rhoai' || !item.attribution?.origin_entry_id ||
+        (workload && !recordedWorkloads(item).includes(workload))) continue;
+    const target = CATALOG?.entries.find(other => other.id === item.attribution.origin_entry_id &&
+      !other.blocked && other.model_id === entry.model_id && other.recipe_id === entry.recipe_id &&
+      samePlatform(testedOn(item), other.platform) && other.engine?.version === engineVersion);
+    if (target) return target;
+  }
+  return null;
+}
+function rhoaiBenchmarkLink(target) {
+  const link = node('a', `View RHOAI ${target.platform.version} benchmarks →`, 'rhoai-benchmark-link');
+  link.href = `?${new URLSearchParams({model: target.model_id, entry: target.id, tab: 'benchmark'})}`;
+  return link;
+}
 function renderBenchmark(entry) {
   destroyCharts();
   const panel = node('div');
   if (!entry.evidence.length) { panel.append(node('div', 'No committed benchmark evidence for this recipe', 'banner')); return panel; }
-  const evidence = entry.evidence.filter(item => !state.filters.workload || evidenceWorkloads(item, entry).includes(state.filters.workload));
+  const evidence = benchmarkEvidence(entry, state.filters.workload);
+  const target = rhoaiBenchmarkTarget(entry, state.filters.workload);
+  if (target) {
+    const notice = node('div', null, 'banner');
+    notice.append(node('strong', 'No standalone vLLM benchmarks for this selection'),
+      node('p', 'This manifest is an alternative deployment option. Measurements for this selection are available on Red Hat OpenShift AI.'),
+      rhoaiBenchmarkLink(target));
+    panel.append(notice);
+    return panel;
+  }
   if (!evidence.length) { panel.append(node('div', 'No benchmark evidence identified for this workload and platform', 'banner')); return panel; }
-  if (evidence.some(item => item.attribution?.origin === 'other-platform')) {
-    panel.append(node('div', 'Includes measurements from another platform. Each run below identifies the platform actually benchmarked.', 'banner companion-notice'));
+  if (entry.platform.stack === 'rhoai' && testedOn(evidence[0])?.stack === 'vllm') {
+    panel.append(node('div', 'Upstream reference only. These measurements were collected on standalone vLLM. No direct RHOAI results are available for this selection.', 'banner companion-notice'));
+  } else if (!samePlatform(testedOn(evidence[0]), entry.platform)) {
+    panel.append(node('div', 'Historical measurements from a different platform version. No direct results are available for this version.', 'banner companion-notice'));
   }
 
   // Group evidence by harness
@@ -895,7 +978,7 @@ function renderTabs(entry) {
   for (const [id, label] of tabs) {
     const button = node('button', label, `tab${state.tab === id ? ' tab--active' : ''}`);
     button.dataset.focusKey = `tab:${id}`;
-    button.addEventListener('click', () => { state.tab = id; render(); }); result.append(button);
+    button.addEventListener('click', () => { state.tab = id; updateUrl(); render(); }); result.append(button);
   }
   return result;
 }

@@ -318,7 +318,8 @@ def configuration_snapshots(run):
     document = yaml.safe_load(run.read_text())
     directory = run.parent / 'configuration-evidence'
     directory.mkdir()
-    for name in ('recipe.yaml', 'platform.yaml', 'deployment.yaml', 'leaderworkerset.yaml', 'lws-patch.yaml'):
+    for name in ('recipe.yaml', 'platform.yaml', 'deployment.yaml', 'leaderworkerset.yaml',
+                 'llminferenceservice.yaml', 'lws-patch.yaml'):
         snapshot = directory / name
         snapshot.write_text('{}\n')
         document.setdefault('artifacts', []).append({
@@ -604,6 +605,10 @@ def test_open_pr_workflow_trust_and_publication_boundaries():
     assert publisher['id'] == 'publish'
     assert 'MLFLOW_PASSWORD' not in publisher['env']
     assert 'trusted/tools/open_pr_evidence.py publish' in publisher['run']
+    signatures = next(step for step in steps if step.get('id') == 'signatures')
+    assert signatures['env']['PUBLISHED_HEAD'] == '${{ steps.publish.outputs.published_head }}'
+    assert signatures['env']['PREPARED_HEAD'] == '${{ steps.delivery.outputs.prepared_head }}'
+    assert '--previous-head "$PREPARED_HEAD"' in signatures['run']
     upload = next(step for step in steps if 'upload-artifact@' in step.get('uses', ''))
     assert upload['id'] == 'artifacts'
     assert steps.index(upload) < steps.index(publisher)

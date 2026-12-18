@@ -20,8 +20,22 @@ on:
 permissions:
   contents: read
 
+# Workflow concurrency applies even when publish is skipped. Keep this predicate
+# aligned with publish.if so ignored comments/edits cannot cancel valid refreshes.
 concurrency:
-  group: forge-import-check-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+  group: >-
+    forge-import-check-${{
+      (
+        (github.event_name == 'pull_request_target' &&
+         (github.event.action != 'edited' || github.event.changes.base != null)) ||
+        (github.event_name == 'issue_comment' &&
+         github.event.issue.pull_request &&
+         github.event.comment.user.login == 'psap-forge-bot[bot]') ||
+        github.event_name == 'workflow_dispatch'
+      ) &&
+      (github.event.pull_request.number || github.event.issue.number || inputs.pr_number) ||
+      format('ignored-{0}', github.run_id)
+    }}
   cancel-in-progress: true
 
 jobs:

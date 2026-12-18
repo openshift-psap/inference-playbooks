@@ -1,0 +1,18 @@
+schema_version: 1
+profile_id: amd-mi355x-oam-8x-r1
+profile_revision: 1
+kind: hardware-profile
+description: Eight AMD Instinct MI355X OAM GPUs on one node.
+accelerator_key: amd-mi355x-x8
+
+# https://www.amd.com/en/products/accelerators/instinct/mi350/mi355x/platform.html
+accelerators:
+  vendor: amd
+  model: MI355X
+  form_factor: OAM
+  count_per_node: 8
+  memory_per_gpu_gib: 288
+
+correction_log:
+  - revision: 1
+    summary: Initial profile for the eight-GPU MI355X platform.

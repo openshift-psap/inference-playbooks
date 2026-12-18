@@ -141,7 +141,7 @@ def evidence_path(path, *, deletion=False):
         return 'result'
     if deletion and re.fullmatch(
             RECIPE + r'/results/forge-[a-f0-9]{32}-(?:guidellm|aiperf)/'
-            r'configuration-evidence/(?:recipe|platform|deployment|leaderworkerset|lws-patch)\.yaml', path):
+            r'configuration-evidence/(?:recipe|platform|deployment|leaderworkerset|llminferenceservice|lws-patch)\.yaml', path):
         return 'result'
     raise ValueError('publication contains a path outside the evidence allowlist')
 
@@ -410,6 +410,11 @@ def main():
                 with (output / 'summary.md').open('a') as stream:
                     stream.write('\n' + message)
                 print(message)
+                if os.environ.get('GITHUB_OUTPUT'):
+                    if not re.fullmatch(SHA, commit['oid']):
+                        raise ValueError('invalid published evidence commit SHA')
+                    with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+                        stream.write(f"published_head={commit['oid']}\n")
         return 0
     except Exception as error:
         message = str(error)

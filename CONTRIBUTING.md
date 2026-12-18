@@ -241,15 +241,21 @@ layout. The renderer generates manifests from the serving block.
 
 ### 6. Add benchmark evidence when available
 
-For hardware maintainers cannot access directly, use the
+Directly submitting benchmark result files in a PR is discouraged. For new
+contributor-run benchmarks on supported workloads, use the
 [portable contributor runner and maintainer import workflow](docs/contributor-benchmarks.md).
 See the [Gemma/GuideLLM execution example](docs/contributor-benchmarks.md#contributor-benchmark-execution-example)
 for package preparation, execution, monitoring, and the evidence handoff.
-Contributors return a local evidence bundle; maintainers review/import it and
-handle any storage uploads. Import alone never promotes recipe maturity.
+Contributors return the evidence archive and checksum; maintainers review/import
+the bundle and handle any storage uploads. Import alone never promotes recipe
+maturity.
 
-Put harness inputs and trace provenance in `benchmarks/`, commit
-`results/<run-id>/run.yaml` and `result.json`. Link from `benchmark_runs`.
+Check the runner's supported-input contract before preparing a bundle. For
+historical results or unsupported workloads, coordinate with a maintainer on
+the intake path; native AIPerf exports may use the reviewed
+[manual AIPerf intake](docs/local-aiperf-evidence.md). Do not hand-author
+normalized `result.json` files.
+
 For new recipes, record the original author's GitHub login and originating PR in
 `authorship: {author: LOGIN, pr: NUMBER}`. The catalog derives exact-platform
 validation from qualifying committed Forge evidence. See

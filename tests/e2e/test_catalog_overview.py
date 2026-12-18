@@ -16,7 +16,9 @@ def test_compact_header_and_layout_hooks(page, served, model):
     expect(meta).to_be_visible()
     expect(meta.locator('p')).to_have_count(0)
     expect(meta).to_contain_text('HF organization:')
-    expect(meta).to_contain_text(f"Recipe maturity: {entry['maturity']}")
+    labels = entry.get('maturity_labels', [entry['maturity']])
+    maturity = meta.locator('span').filter(has_text='Recipe maturity:')
+    expect(maturity).to_have_text(f"Recipe maturity: {' '.join(labels)}")
     expect(meta).to_contain_text(f"Engine: {entry['engine']['version'] or 'Unknown'} ({entry['engine']['source'] or 'unresolved'})")
     assert page.locator('.catalog-layout').get_attribute('style') is None
     assert page.locator('.configuration-filters > fieldset').evaluate_all('(els) => els.map(el => el.dataset.filter)') == ['workload', 'gpu_model', 'scope', 'platform', 'version']
@@ -94,6 +96,7 @@ def test_validation_attribution_and_empty_steps_preserved(page, served):
     payload = copy.deepcopy(served[1])
     entry = copy.deepcopy(payload['entries'][0])
     entry.update(model_id=payload['models'][0]['id'], blocked=False, maturity='contributed', notes={'quickstart': []})
+    entry['maturity_labels'] = ['contributed']
     entry['validation'].update(label='Historical source validation', qualification='Selected platform has not been independently validated.',
                                tested_platform={'stack': 'vllm', 'version': 'source-version'})
     entry['engine'] = {'version': None, 'source': 'unresolved source mapping'}

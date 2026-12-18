@@ -34,6 +34,21 @@ Each benchmark run additionally records its exact image digest, model revision,
 software versions, workload, storage, and sanitized environment details. A
 hardware profile alone is not a performance claim.
 
+## Crucible provenance
+
+A benchmark run produced by a [Crucible](https://github.com/neuralmagic/crucible)
+playbook records that run in a `crucible` block. Crucible is internal, so the
+block carries identifiers only, never a link:
+
+```yaml
+crucible:
+  run_id: playbook_recipe-port_01a2671d-45bc-7171-b73b-288fdd70dd88-1797026302
+  playbook: recipe-port
+```
+
+Importers tag such evidence by `crucible.playbook` and keep `crucible.run_id`
+to trace it back.
+
 ## CI behavior
 
 `tools/recipe_evidence.py check-hardware-profiles` validates new profiles and

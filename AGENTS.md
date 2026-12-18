@@ -16,6 +16,23 @@ eventual squash commit. A `Signed-off-by` trailer is not a signature. Use
 `tools/verify_pr_signatures.py --repository OWNER/REPO --pr-number N` to check
 published history; see the [signature workflow and remediation guide](docs/forge-benchmark-ingestion.md#verification-tool-contract).
 
+## Recipe PR titles
+
+When adding or changing a recipe definition, platform override, serving
+configuration, manifest or raw submission, use this title format:
+
+`<model> | <hardware type> x<count> | <source> | <remarks>`
+
+An existing documented prefix may precede the model identifier. Include the
+accelerator type and count. Use exactly one lowercase submission source:
+`crucible`, `forge` or `user` (manual). Put all custom details last. If there
+are no remarks, omit the final separator. CodeRabbit checks this convention
+before merge. Evidence-only imports and documentation-only PRs are exempt.
+
+- `Qwen3-32B | H100 x2 | crucible | validated, FP8, TP2`
+- `Qwen3-32B | B200 x1 | forge`
+- `Qwen3-32B | H100 x2 | user | update context length to 32k`
+
 ## Container images
 
 ### Private pre-release images
@@ -103,6 +120,8 @@ hardware-profiles/
   <hardware-profile>.yaml
 engine-versions/
   index.yaml
+infra/
+  forge-import-webhook/  # Forge import webhook infrastructure
 models/<model-id>/
   model.yaml
   recipes/<recipe-id>/
@@ -301,6 +320,15 @@ target definitions, current authentication, and reviewed sync instructions.
 ## Benchmark evidence
 
 ### Choose the evidence workflow
+
+Direct submission of benchmark result files in a PR is discouraged. Direct new
+contributor-run benchmarks to the
+[contributor bundle workflow](docs/contributor-benchmarks.md), after checking its
+supported-input contract. Contributors return the evidence archive and checksum
+for maintainer review/import rather than hand-authoring normalized results.
+For historical results or unsupported workloads, coordinate the intake path with
+a maintainer; the reviewed manual AIPerf workflow below remains available for
+eligible native exports.
 
 - **Manual native AIPerf exports:** stage sanitized exports and a run record, then
   use `tools/import_local_aiperf.py` (dry-run default; `--apply --reviewed` after

@@ -1,4 +1,5 @@
 """Compose receiver and worker dependencies, cached per Lambda container."""
+import logging
 import os
 import time
 
@@ -25,6 +26,7 @@ class WorkerRuntime:
     def __init__(self, settings, secrets=None, store=None, queue=None, api=None,
                  metrics=None, clock=time.time):
         self.settings = settings
+        logging.getLogger(__package__).setLevel(settings.log_level)
         self.secrets = secrets or Secrets(clock=clock)
         self.store = store or DurableStore(table_name=settings.table_name,
                                            ttl_seconds=settings.delivery_ttl_seconds, clock=clock)

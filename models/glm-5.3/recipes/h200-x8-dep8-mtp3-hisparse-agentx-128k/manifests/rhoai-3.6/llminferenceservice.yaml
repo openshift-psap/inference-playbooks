@@ -39,7 +39,6 @@ spec:
         value: /home/nobody/.cache/huggingface
       - name: VLLM_ENGINE_READY_TIMEOUT_S
         value: "1800"
-      image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:c8d9ed846ea8a5d5724eb339856e9d3e95fb30f47c2e9f9273733ebf1ac67534
       name: main
       resources:
         limits:

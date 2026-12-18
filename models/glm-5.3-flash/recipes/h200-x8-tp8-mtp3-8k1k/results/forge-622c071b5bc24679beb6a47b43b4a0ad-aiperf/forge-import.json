@@ -1,0 +1,68 @@
+{
+  "outputs": [
+    {
+      "benchmark_run_id": "622c071b5bc24679beb6a47b43b4a0ad",
+      "configuration_sha256": "sha256:f1903ef0cc83a411122e563daecbd2172e8eb805b1e84a1d488025619ab47cfb",
+      "files": {
+        "kpis.json": "35d26def27d5c681ee5c19e4402de204fad8e04f",
+        "result.json": "ca511cfd582f7a81381a9cb1d81185c5bb6f24f5",
+        "run.yaml": "9b489df0113f19bb4482f3793f356af4f1fe77b9"
+      },
+      "harness": "aiperf",
+      "recipe_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/recipe.yaml",
+      "run_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/results/forge-622c071b5bc24679beb6a47b43b4a0ad-aiperf/run.yaml",
+      "tested_model": {
+        "declaration": {
+          "architectures": [
+            "Glm5NextForConditionalGeneration"
+          ],
+          "huggingface_id": "zai-org/GLM-5.3-Flash",
+          "model_id": "glm-5.3-flash",
+          "model_type": "glm5_next",
+          "quantizations": [
+            {
+              "huggingface_id": "zai-org/GLM-5.3-Flash",
+              "name": "FP8"
+            }
+          ]
+        },
+        "serving_model": "zai-org/GLM-5.3-Flash"
+      }
+    },
+    {
+      "benchmark_run_id": "622c071b5bc24679beb6a47b43b4a0ad",
+      "configuration_sha256": "sha256:f1903ef0cc83a411122e563daecbd2172e8eb805b1e84a1d488025619ab47cfb",
+      "files": {
+        "kpis.json": "35d26def27d5c681ee5c19e4402de204fad8e04f",
+        "result.json": "17f01f7116d8b68a304c194ce3a3f6f1504fd20c",
+        "run.yaml": "5dab846e284d105598f9756476dd202a5d5ea13b"
+      },
+      "harness": "guidellm",
+      "recipe_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/recipe.yaml",
+      "run_path": "models/glm-5.3-flash/recipes/h200-x8-tp8-mtp3-8k1k/results/forge-622c071b5bc24679beb6a47b43b4a0ad-guidellm/run.yaml",
+      "tested_model": {
+        "declaration": {
+          "architectures": [
+            "Glm5NextForConditionalGeneration"
+          ],
+          "huggingface_id": "zai-org/GLM-5.3-Flash",
+          "model_id": "glm-5.3-flash",
+          "model_type": "glm5_next",
+          "quantizations": [
+            {
+              "huggingface_id": "zai-org/GLM-5.3-Flash",
+              "name": "FP8"
+            }
+          ]
+        },
+        "serving_model": "zai-org/GLM-5.3-Flash"
+      }
+    }
+  ],
+  "parent_run_id": "622c071b5bc24679beb6a47b43b4a0ad",
+  "pr_number": 271,
+  "tested_revision": "b190c3c6986556ea274257dbfa90b0facf54351a",
+  "tracking_origin": "https://mlflow.apps.psap-automation.ibm.rhperfscale.org",
+  "version": 2,
+  "workspace": "forge-inference-playbooks"
+}

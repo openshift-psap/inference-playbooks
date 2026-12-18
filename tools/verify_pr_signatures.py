@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 PAGE_SIZE = 100
 MAX_PR_COMMITS = 250
@@ -87,7 +88,7 @@ def fetch_commits(api, repository, number, expected):
     return commits
 
 
-def verify(repository, number, api=None, expected_head=None):
+def verify(repository, number, api=None, expected_head=None, previous_head=None):
     """Print the verification reason for every commit, then fail on any gap."""
     api = api or gh_json
     if not isinstance(repository, str) or not REPOSITORY.fullmatch(repository):
@@ -96,12 +97,23 @@ def verify(repository, number, api=None, expected_head=None):
         raise VerificationError('PR number must be a positive integer')
 
     endpoint = f'repos/{repository}/pulls/{number}'
-    snapshot = api(endpoint)
-    if not isinstance(snapshot, dict):
-        raise VerificationError('GitHub pull request response is not an object')
-    head = snapshot.get('head', {}).get('sha') if isinstance(snapshot.get('head'), dict) else None
-    if not isinstance(head, str) or not SHA.fullmatch(head):
-        raise VerificationError('PR head SHA is missing or malformed')
+    if previous_head is not None and (not SHA.fullmatch(previous_head) or
+                                      not SHA.fullmatch(expected_head or '') or previous_head == expected_head):
+        raise VerificationError('publication requires distinct previous and expected head SHAs')
+    # REST can still return the pre-publication snapshot after createCommitOnBranch.
+    # Only that exact head is retryable, and only before reading the commit list.
+    for delay in (1, 2, 4, 8, 0):
+        snapshot = api(endpoint)
+        if not isinstance(snapshot, dict):
+            raise VerificationError('GitHub pull request response is not an object')
+        head = snapshot.get('head', {}).get('sha') if isinstance(snapshot.get('head'), dict) else None
+        if not isinstance(head, str) or not SHA.fullmatch(head):
+            raise VerificationError('PR head SHA is missing or malformed')
+        if head != previous_head:
+            break
+        if not delay:
+            raise VerificationError(f'timed out waiting for published PR head {expected_head}; still at {head}')
+        time.sleep(delay)
     if expected_head is not None and head != expected_head:
         raise VerificationError('PR head differs from the triggering event; rerun for the current head')
     expected = snapshot.get('commits')
@@ -220,10 +232,11 @@ def main(argv=None):
     parser.add_argument('--repository', required=True, help='owner/repository')
     parser.add_argument('--pr-number', type=positive_int)
     parser.add_argument('--expected-head', help='reject an outdated PR event head')
+    parser.add_argument('--previous-head', help='wait for the pre-publication head to advance to --expected-head')
     parser.add_argument('--merge-group-base', help='merge queue group base SHA')
     parser.add_argument('--merge-group-head', help='merge queue group head SHA')
     args = parser.parse_args(argv)
-    pulling = args.pr_number is not None or args.expected_head is not None
+    pulling = args.pr_number is not None or args.expected_head is not None or args.previous_head is not None
     grouping = args.merge_group_base is not None or args.merge_group_head is not None
     if pulling and grouping:
         parser.error('choose exactly one of pull request or merge group verification')
@@ -237,7 +250,7 @@ def main(argv=None):
         else:
             if args.pr_number is None:
                 parser.error('pull request verification requires --pr-number')
-            verify(args.repository, args.pr_number, expected_head=args.expected_head)
+            verify(args.repository, args.pr_number, expected_head=args.expected_head, previous_head=args.previous_head)
     except VerificationError as error:
         print(f'Signature verification failed: {error}', file=sys.stderr)
         return 1

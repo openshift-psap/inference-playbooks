@@ -31,8 +31,14 @@ Install the preparation dependencies in a local Python environment:
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r tools/requirements.txt
-python3 tools/validate.py --current
+python3 tools/validate.py --working-tree
 ```
+
+`python3 tools/validate.py --working-tree` validates the local files in your
+current checkout, including uncommitted edits, without comparing
+hardware-profile changes against a Git baseline (`--current` remains supported
+as a backward-compatible alias). To include hardware-profile correction checks
+against Git, pass `--cached` or `--base <ref> --head <ref>`.
 
 The default runner is the published Linux AMD64 image
 **`ghcr.io/openshift-psap/inference-playbooks-runner:v0.2.2`**. You do not need to
@@ -87,8 +93,9 @@ the generated package; make any necessary changes in the source checkout instead
   network access to PyPI, the pinned Forge archive, and the OpenShift mirror.
 - Provide a self-contained kubeconfig with embedded credentials/certificates and
   an explicit context. External exec authentication plugins are unsupported.
-- Use an existing namespace with enough NVIDIA GPU capacity, required controllers,
-  image/model access, and any manifest-referenced Secrets or populated model PVCs.
+- Use an existing namespace with enough capacity for the manifest's GPU resource
+  (`nvidia.com/gpu` or `amd.com/gpu`), required controllers, image/model access,
+  and any manifest-referenced Secrets or populated model PVCs.
 - Allow the cluster to reach the required image registries and model/tokenizer
   downloads. Operators, permissions, storage, and network setup are prerequisites;
   the runner does not install or repair them.
@@ -287,7 +294,7 @@ After human privacy/provenance review:
 ```sh
 python3 tools/import_contributor.py /received/evidence.tar.gz \
   --checksum "$CHECKSUM" --apply --reviewed
-python3 tools/validate.py --current
+python3 tools/validate.py --working-tree
 python3 tools/catalog.py
 git diff --check
 ```
@@ -856,7 +863,7 @@ cd inference-playbooks
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r tools/requirements.txt
-python3 tools/validate.py --current
+python3 tools/validate.py --working-tree
 
 RECIPE=models/gemma-4/recipes/h200-x1-tp1-guidellm-8k1k/recipe.yaml
 HARNESS_IMAGE=ghcr.io/vllm-project/guidellm@sha256:15372f9f3f407366495470706b7a07f64addcce5d134a49cab64149b44ab1233
@@ -1035,7 +1042,7 @@ and sanitized native exports using a trusted archive viewer. Then apply:
 ```sh
 python3 tools/import_contributor.py /received/evidence.tar.gz \
   --checksum "$CHECKSUM" --apply --reviewed
-python3 tools/validate.py --current
+python3 tools/validate.py --working-tree
 python3 tools/catalog.py
 git diff --check
 git status --short

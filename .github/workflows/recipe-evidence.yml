@@ -10,11 +10,59 @@ on:
     branches: [main]
 
 jobs:
+  change-scope:
+    # Advisory classification for the non-required jobs below. A failure is not
+    # fatal: empty outputs make every `!= 'true'` condition take the full path.
+    # Required checks classify in their own job so they never depend on this.
+    runs-on: ubuntu-latest
+    outputs:
+      plans_only: ${{ steps.scope.outputs.plans_only }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: scope
+        name: Classify plans-only changes
+        continue-on-error: true
+        run: python3 tools/plans_ci_scope.py
+
+  secret-scan:
+    # GitHub secret scanning is disabled for this repository, so this pinned
+    # scanner is the enforced secret gate. It scans only the tested commit range
+    # and always runs, including for plans-only diffs. Matches are redacted.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: comparison
+        name: Resolve the tested commit range
+        run: python3 tools/ci_baseline.py
+      - name: Install pinned gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl --fail --location --silent --show-error "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" version
+      - name: Scan the tested commit range for secrets
+        env:
+          BASE: ${{ steps.comparison.outputs.base }}
+          HEAD: ${{ steps.comparison.outputs.head }}
+        run: >-
+          "$RUNNER_TEMP/gitleaks" git . --log-opts="$BASE..$HEAD"
+          --redact --no-banner --exit-code 1
+
   contributor-bundles:
     # Native per-architecture proof: the GitHub-hosted ARM64 runner builds,
     # scans, and runs the image without AMD64 emulation. Queue entries reuse
     # the pull request runs; only the required checks repeat there.
-    if: ${{ github.event_name != 'merge_group' }}
+    needs: change-scope
+    if: ${{ github.event_name != 'merge_group' && needs.change-scope.outputs.plans_only != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +120,9 @@ jobs:
             localhost/contributor-runner:ci /cleanup-smoke.py
 
   hardware-profiles:
+    # Required check context. The job always runs so the required result exists;
+    # it classifies its own diff instead of depending on another job. Only the
+    # validation steps are skipped for a plans-only diff.
     runs-on: ubuntu-latest
     outputs:
       base: ${{ steps.comparison.outputs.base }}
@@ -83,7 +134,12 @@ jobs:
       - id: comparison
         name: Resolve comparison against the tested merge parent
         run: python3 tools/ci_baseline.py
+      - id: scope
+        name: Classify plans-only changes
+        continue-on-error: true
+        run: python3 tools/plans_ci_scope.py
       - name: Validate profiles, recipes, and raw-manifest conversion
+        if: steps.scope.outputs.plans_only != 'true'
         env:
           BASE: ${{ steps.comparison.outputs.base }}
           HEAD: ${{ steps.comparison.outputs.head }}
@@ -94,20 +150,23 @@ jobs:
           --base "$BASE"
           --head "$HEAD"
       - name: Present contributor labels for PR review
+        if: steps.scope.outputs.plans_only != 'true'
         env:
           BASE: ${{ steps.comparison.outputs.base }}
           HEAD: ${{ steps.comparison.outputs.head }}
         run: python3 tools/custom_labels.py --base "$BASE" --head "$HEAD"
       - name: Check generated contributor label index
+        if: steps.scope.outputs.plans_only != 'true'
         run: python3 tools/custom_labels.py --check
       - name: Test native AIPerf normalization and offline replay
+        if: steps.scope.outputs.plans_only != 'true'
         run: |
           python3 -m pip install pytest==8.3.4
           python3 -m pytest tests/test_local_aiperf.py -q
       - name: Recipe schema changes
         # Run even after an earlier validation failure so schema diagnostics are
         # never hidden by an unrelated error.
-        if: ${{ always() && steps.comparison.outcome == 'success' }}
+        if: ${{ always() && steps.comparison.outcome == 'success' && steps.scope.outputs.plans_only != 'true' }}
         env:
           BASE: ${{ steps.comparison.outputs.base }}
           HEAD: ${{ steps.comparison.outputs.head }}
@@ -119,7 +178,8 @@ jobs:
             --repository "$GITHUB_REPOSITORY"
 
   affected-recipes:
-    needs: hardware-profiles
+    needs: [change-scope, hardware-profiles]
+    if: ${{ needs.change-scope.outputs.plans_only != 'true' }}
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.affected.outputs.matrix }}

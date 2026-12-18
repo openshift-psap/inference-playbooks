@@ -1,0 +1,140 @@
+schema_version: 2
+evidence_source: forge-kpis
+run_id: forge-d343a2ac9d8a4206980cbe8d20937ca9-guidellm
+recipe_id: deepseek-v4.1-flash-h200-x8-tp8-dspark5
+deployment_scope: single-node
+hardware_profile: hardware-profiles/nvidia-h200-sxm-8x-nvlink-r1.yaml
+hardware_profile_revision: 1
+platform: &id001
+  stack: rhoai
+  version: '3.6'
+harness: guidellm
+result: result.json
+forge:
+  mlflow_tracking_uri: https://mlflow.apps.psap-automation.ibm.rhperfscale.org
+  mlflow_workspace: forge-inference-playbooks
+  mlflow_experiment_id: '495'
+  mlflow_parent_run_id: d343a2ac9d8a4206980cbe8d20937ca9
+  mlflow_benchmark_run_id: d343a2ac9d8a4206980cbe8d20937ca9
+  mlflow_run_url: https://mlflow.apps.psap-automation.ibm.rhperfscale.org/#/experiments/495/runs/d343a2ac9d8a4206980cbe8d20937ca9?workspace=forge-inference-playbooks
+  pr_number: 236
+  tested_revision: f9cccaf5f023794849516b60198ecc7f0458a9e3
+  kpis_artifact_path: 01__test/002__postprocessing/kpis/kpis.json
+  kpis_checksum: sha256:be04bc7e478b4f719c20ed9f243854d34a90eff280c3b9b440ea0105ce4f0156
+  completeness: full-sweep
+  pr_comment_id: 7668979092
+  expected_concurrencies:
+    aiperf:
+    - 4
+    - 8
+    - 16
+    - 32
+    - 64
+    guidellm:
+    - 1
+    - 4
+    - 16
+    - 32
+    - 64
+    - 128
+command: /usr/bin/python3 /app/forge/projects/inference_playbooks/orchestration/ci.py
+  test
+environment:
+  model_revision: 08c8657f02291e11b6f6b63e0e16014f8e748518
+  image_digest: sha256:328cdb33550ba94463bf259b152d5bf6470897576587400c9956264ab53bb88f
+  platform: *id001
+workload:
+  tests:
+  - phase: benchmark
+    model_name: deepseek-ai/DeepSeek-V4.1-Flash
+    product_version: '3.6'
+    deployment_profile: 1x-tp8-aggregated-dspark5
+    guidellm_loadshape: IP-8k/1k
+    gpu_type: NVIDIA-H200
+    platform: OCP
+    test_harness: forge-inference-playbooks
+    benchmark_key: IP-8k/1k
+    benchmark_tool: guidellm
+    served_model: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    quantization: native-MXFP8-MXFP4
+    cluster: janus
+    guidellm_version: 0.7.4
+    prompt_toks: '8000'
+    output_toks: '1000'
+    turns: '1'
+    prefix_tokens: ''
+    prefix_count: ''
+    request_type: /v1/chat/completions
+    guidellm_start_time_ms: '1797134318016'
+    guidellm_end_time_ms: '1797136131888'
+    runtime_args: ''
+    mlflow_run_id: ''
+    mlflow_experiment_id: ''
+  expectations:
+    version: 1
+    forge_revision: 011b134ad3673b7f7f9583182b6a0b7d2497e354
+    profile_source:
+      uri: https://raw.githubusercontent.com/openshift-psap/forge/011b134ad3673b7f7f9583182b6a0b7d2497e354/projects/rhaiis/orchestration/config.d/workloads.yaml
+      checksum: sha256:6bbb00930b7101d161953ce2d0c18e83f49d923e75329a520fa4cb4e93f07154
+    workloads:
+    - key: IP-8k/1k
+      harness: guidellm
+      profile_concurrencies:
+      - 1
+      - 4
+      - 16
+      - 32
+      - 64
+      - 128
+      invocations:
+      - test_run_id: 001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k
+        artifact_path: 01__test/001__inference_playbooks_test_dir/002__benchmark_IP-8k-1k/001__run_guidellm_benchmark/src/guidellm-job.yaml
+        checksum: sha256:9979487a48aae9a076d81d3ddb303fbb5c3e4096fc0f541173d06509b194152c
+        concurrencies:
+        - 1
+        - 4
+        - 16
+        - 32
+        - 64
+        - 128
+    - key: aiperf-agentx-128k
+      harness: aiperf
+      profile_concurrencies:
+      - 4
+      - 8
+      - 16
+      - 32
+      - 64
+      invocations:
+      - test_run_id: 001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4
+        artifact_path: 01__test/001__inference_playbooks_test_dir/003__benchmark_aiperf-agentx-128k_concurrency-4/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:06796f8a6b5664815a0e6f8c93052eee3de3225b6ec46fbefe71015531483845
+        concurrencies:
+        - 4
+      - test_run_id: 001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8
+        artifact_path: 01__test/001__inference_playbooks_test_dir/004__benchmark_aiperf-agentx-128k_concurrency-8/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:7473493d48b523878e8aa6ca0168c076822094e7685f6819064acac0fcf92685
+        concurrencies:
+        - 8
+      - test_run_id: 001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16
+        artifact_path: 01__test/001__inference_playbooks_test_dir/005__benchmark_aiperf-agentx-128k_concurrency-16/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:1a055f0502c3cccab095722c38965c3a2e61f93afd1238b7e3a543b865367212
+        concurrencies:
+        - 16
+      - test_run_id: 001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32
+        artifact_path: 01__test/001__inference_playbooks_test_dir/006__benchmark_aiperf-agentx-128k_concurrency-32/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:0f223db53f4b220b56bc712cfaad9bef5bd557e33f56dfa9193360797dc2f9b5
+        concurrencies:
+        - 32
+      - test_run_id: 001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64
+        artifact_path: 01__test/001__inference_playbooks_test_dir/007__benchmark_aiperf-agentx-128k_concurrency-64/001__run_aiperf_benchmark/src/aiperf-job.yaml
+        checksum: sha256:e9f4d91f4e692cd72f67c7d4888fd8946a3be2eb29b62e588ddd182498b4d315
+        concurrencies:
+        - 64
+artifacts:
+- type: raw-output
+  path: kpis.json
+  checksum: sha256:be04bc7e478b4f719c20ed9f243854d34a90eff280c3b9b440ea0105ce4f0156
+- type: profile-snapshot
+  uri: https://raw.githubusercontent.com/openshift-psap/forge/011b134ad3673b7f7f9583182b6a0b7d2497e354/projects/rhaiis/orchestration/config.d/workloads.yaml
+  checksum: sha256:6bbb00930b7101d161953ce2d0c18e83f49d923e75329a520fa4cb4e93f07154

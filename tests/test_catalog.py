@@ -275,6 +275,18 @@ def test_profile_identity_is_not_erased_by_accelerator_group(repo):
     assert len({entry['hardware']['path'] for entry in entries}) == 2
 
 
+def test_mi355x_profile_is_exposed_in_catalog(repo):
+    path, recipe = clone_recipe(repo, 'synthetic-mi355x')
+    recipe['hardware_profile'] = 'hardware-profiles/amd-mi355x-oam-8x-r1.yaml'
+    path.write_text(yaml.safe_dump(recipe))
+    _, errors = render_recipe(repo, path)
+    assert not errors, errors
+
+    entry = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    assert entry['hardware']['data']['accelerators']['vendor'] == 'amd'
+    assert entry['hardware']['data']['accelerators']['model'] == 'MI355X'
+
+
 def test_blocked_platform_and_optional_notes(repo):
     path, recipe = clone_recipe(repo, 'synthetic-blocked')
     recipe.pop('notes', None)

@@ -634,16 +634,40 @@ def main() -> int:
     """Validate repository documents, references, and optional Git-diff rules."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
-    parser.add_argument("--base")
-    parser.add_argument("--head")
-    parser.add_argument("--cached", action="store_true")
-    parser.add_argument("--current", action="store_true", help="validate current files without a profile-diff comparison")
+    parser.add_argument(
+        "--base",
+        help="base Git ref for hardware-profile diff checks (pair with --head, or optionally with --cached)",
+    )
+    parser.add_argument(
+        "--head",
+        help="head Git ref for hardware-profile diff checks (requires --base)",
+    )
+    parser.add_argument(
+        "--cached",
+        action="store_true",
+        help="validate repository files and compare staged hardware-profile changes against --base (default: HEAD)",
+    )
+    parser.add_argument(
+        "--working-tree",
+        "--current",
+        dest="working_tree",
+        action="store_true",
+        help=(
+            "validate local files in the current working tree, including uncommitted edits, "
+            "without comparing hardware-profile changes against a Git baseline "
+            "(--current is kept as a backward-compatible alias)"
+        ),
+    )
     parser.add_argument("--require-converted-raw", action="store_true", help="fail if a raw-manifest submission lacks recipe.yaml")
     arguments = parser.parse_args()
-    if arguments.cached and arguments.current:
-        parser.error("--cached and --current cannot be combined")
-    if not arguments.cached and not arguments.current and (not arguments.base or not arguments.head):
-        parser.error("pass --current, --cached, or both --base and --head")
+    if arguments.working_tree and (arguments.cached or arguments.base or arguments.head):
+        parser.error("--working-tree/--current cannot be combined with --cached, --base, or --head")
+    if arguments.cached and arguments.head:
+        parser.error("--cached cannot be combined with --head")
+    if not arguments.cached and (bool(arguments.base) != bool(arguments.head)):
+        parser.error("--base and --head must be passed together")
+    if not arguments.cached and not arguments.working_tree and not (arguments.base and arguments.head):
+        parser.error("pass --working-tree, --cached, or both --base and --head")
     repo = arguments.repo.resolve()
     errors = []
     schemas = {name: load_schema(repo, name) for name in SCHEMAS}
@@ -655,7 +679,7 @@ def main() -> int:
         engine_index = {"releases": [], "variants": []}
     errors.extend(validate_raw_manifest_intake(repo, schemas["recipe"], arguments.require_converted_raw))
 
-    if not arguments.current:
+    if not arguments.working_tree:
         base = arguments.base or "HEAD"
         head = arguments.head or "HEAD"
         for path, message in introduced_file_warnings(repo, base, head, arguments.cached):
@@ -749,7 +773,7 @@ def main() -> int:
         errors.extend(validate_v4_recipe(repo, path, recipe, registry))
         errors.extend(validate_recipe_layout(repo, path, recipe, runs_by_path))
         errors.extend(validate_recipe_notes(repo, path, recipe, schemas["recipe-notes"], registry))
-        previous_images = None if arguments.current else baseline_images(repo, path, arguments.base or "HEAD")
+        previous_images = None if arguments.working_tree else baseline_images(repo, path, arguments.base or "HEAD")
         check_allocation = 'gpu_allocation' in recipe.get('deployment', {})
         for platform in recipe["platforms"]:
             if platform.get("blocked"):

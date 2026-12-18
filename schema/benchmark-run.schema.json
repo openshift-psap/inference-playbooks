@@ -36,6 +36,16 @@
       "additionalProperties": false
     },
     "forge": {"$ref": "#/$defs/forge"},
+    "crucible": {
+      "type": "object",
+      "description": "The Crucible run that produced this evidence. Identifiers only: Crucible is internal, so no URL.",
+      "required": ["run_id", "playbook"],
+      "properties": {
+        "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\\s\\S])"},
+        "playbook": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$(?![\\s\\S])"}
+      },
+      "additionalProperties": false
+    },
     "platform": {
       "type": "object",
       "required": ["stack", "version"],

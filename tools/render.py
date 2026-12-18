@@ -36,9 +36,10 @@ from constraints import (
     load_constraints,
     validate_recipe_against_constraints,
 )
+from gpu_topology import GPU_RESOURCES, gpu_resource_for_profile
 from recipe_evidence import load_unique_yaml
 from manifest_policy import report_service_policy_errors, validate_manifest_text, validate_recipe_manifest_files
-from validate import resolve_role_args
+from validate import contained_path, resolve_role_args
 
 
 TEMPLATE_MAP: dict[tuple[str, str], str] = {
@@ -158,6 +159,8 @@ def build_template_context(
     model: dict,
     constraints: dict | None,
     platform: dict | None = None,
+    *,
+    gpu_resource: str = "nvidia.com/gpu",
 ) -> dict:
     """Build template rendering context from recipe + model + constraints."""
     serving = recipe["serving"]
@@ -219,6 +222,7 @@ def build_template_context(
         "pp": pp,
         "dp": dp,
         "gpu_count": tp * dp,
+        "gpu_resource": gpu_resource,
         "replicas": replicas,
         "args": args,
         "leader_args": leader_args,
@@ -396,6 +400,14 @@ def render_recipe(
     if errors:
         return "", errors
 
+    gpu_resource = GPU_RESOURCES['nvidia']
+    profile_path = contained_path(repo, recipe.get('hardware_profile'))
+    if profile_path and profile_path.is_file():
+        try:
+            gpu_resource = gpu_resource_for_profile(load_yaml_file(profile_path))
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            return "", [f"{recipe_path}: cannot select GPU resource from {profile_path}: {exc}"]
+
     all_rendered: list[str] = []
     for platform_entry in platforms:
         if platform_entry.get("blocked"):
@@ -495,7 +507,9 @@ def render_recipe(
             errors.extend(f"{recipe_path}: [{stack}-{version}] {p}" for p in problems)
             continue
 
-        context = build_template_context(effective_recipe, model, constraints, platform_entry)
+        context = build_template_context(
+            effective_recipe, model, constraints, platform_entry, gpu_resource=gpu_resource,
+        )
         rendered = render_template(template_path, context, repo / "templates")
 
         if effective_serving.get("config_overrides") is True:
