@@ -428,9 +428,14 @@ code {
 .configuration-filters__heading {
   margin: 0;
   font-size: 1rem;
+  text-box: trim-start cap alphabetic;
 }
 
 @media (min-width: 75rem) {
+  .configuration-filter-section > #recipe-filters-help {
+    text-box: trim-start cap alphabetic;
+  }
+
   .configuration-filter-section {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: baseline;
@@ -485,11 +490,11 @@ code {
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: 48px;
-  block-size: 48px;
+  inline-size: 72px;
+  block-size: 72px;
   border-radius: var(--radius);
   color: #fff;
-  font-size: 1.25rem;
+  font-size: 1.875rem;
   font-weight: 700;
 }
 
