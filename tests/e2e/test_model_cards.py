@@ -38,7 +38,7 @@ def test_all_models_visible_in_catalog_order(page, served):
     payload = open_models(page, served)
     cards = page.locator('.model-option')
     expect(cards).to_have_count(len(payload['models']))
-    expect(page.locator('select[aria-label="Model"]')).to_have_count(0)
+    expect(page.locator('.nav__model option')).to_have_text([m['name'] for m in payload['models']])
     expect(page.locator('.model-options legend')).to_have_text('Models')
     assert cards.locator('.model-option__id').all_text_contents() == [m['id'] for m in payload['models']]
     for index, model in enumerate(payload['models']):
@@ -48,6 +48,18 @@ def test_all_models_visible_in_catalog_order(page, served):
     expect(page.locator('input[name="catalog-model"]:checked')).to_have_count(1)
     expect(page.locator('.model-option--selected')).to_have_count(1)
     expect(page.get_by_role('radio', name='Model 0', exact=True)).to_be_checked()
+
+
+def test_header_switcher_tracks_deep_links_and_cards(page, served):
+    open_models(page, served, '?model=model-2&entry=entry-2-1')
+    switcher = page.get_by_role('combobox', name='Switch model')
+    expect(switcher).to_have_value('model-2')
+    switcher.select_option('model-1')
+    expect(page.get_by_role('radio', name='Model 1', exact=True)).to_be_checked()
+    expect(page.locator('.model-card h1')).to_have_text('Model 1')
+    assert parse_qs(urlparse(page.url).query)['model'] == ['model-1']
+    page.get_by_role('radio', name='Model 0', exact=True).check()
+    expect(switcher).to_have_value('model-0')
 
 
 def test_model_switch_resets_filters_and_updates_detail_url(page, served):

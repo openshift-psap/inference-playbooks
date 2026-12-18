@@ -41,7 +41,7 @@ def test_numeric_order_raw_identity_and_no_dropdown(page, served):
     assert versions.evaluate_all('(els) => els.map(el => el.value)') == [
         '0.9', '0.10', 'V0.23.0', 'v0.24.0', '3.5-ea1', '3.5-ea2',
         '3.5-ea10', '3.5', '3.5.0', '3.5.2', '3.5.10', '3.9', '3.10', 'Vendor-dev', 'vendor-dev']
-    expect(page.locator('select')).to_have_count(0)
+    expect(page.locator('.configuration-filters select')).to_have_count(0)
     choose(page, 'Version', '3.5.0')
     expect(group(page, 'Version').locator('input:checked')).to_have_value('3.5.0')
     expect(page.locator('.recipe-option')).to_have_count(1)

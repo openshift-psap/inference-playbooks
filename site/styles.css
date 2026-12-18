@@ -178,7 +178,7 @@ body {
 }
 
 /* Use the bundled medium face for compact text, below semibold headings. */
-:where(.crumb, .catalog-build, .catalog-search, .configuration-filter-section > p,
+:where(.nav__model, .catalog-build, .catalog-search, .configuration-filter-section > p,
        .filter-option, .version-metadata, .model-meta, .model-option__id,
        .recipe-option, .recipe-compare, .rhoai-benchmark-link, .recipe-technical,
        .drawer__code, .rht, .stat-card__label, .stat-card__sub, .harness-description,
@@ -369,11 +369,23 @@ code {
   .catalog-search { order: 3; width: 100%; }
 }
 
-/* Breadcrumb */
-.crumb {
-  font-size: 13px;
-  color: var(--muted);
-  margin-bottom: var(--space-sm);
+.nav__model {
+  field-sizing: content;
+  min-width: 0;
+  max-width: min(100%, 20rem);
+  padding: var(--space-sm);
+  border: 1px solid #707070;
+  border-radius: var(--radius);
+  background: #292929;
+  color: #fff;
+  font-size: .875rem;
+  cursor: pointer;
+}
+.nav__model:hover { border-color: #c7c7c7; }
+.nav__model:focus-visible { outline-color: #92c5f9; }
+@media (max-width: 48rem) {
+  /* Keep the mobile header compact; the model picker is in the catalog. */
+  .nav__model { display: none; }
 }
 
 /* Fluid page shells; constrain prose, not the available catalog width. */

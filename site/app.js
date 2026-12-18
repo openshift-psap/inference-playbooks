@@ -5,6 +5,7 @@ let CATALOG = null;
 let modelsExpanded = false;
 let state = { modelId: null, entryId: null, tab: 'config', filters: {} };
 const app = document.getElementById('app');
+const navModel = document.getElementById('nav-model');
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -143,6 +144,18 @@ function chooseModel(id, requestedEntry = null) {
   const entries = modelEntries();
   state.entryId = entries.find(entry => entry.id === requestedEntry)?.id || preferredEntry(entries)?.id || null;
   state.tab = 'config';
+}
+function mountModelSwitcher() {
+  if (!CATALOG.models.length) return;
+  for (const model of CATALOG.models) {
+    navModel.add(new Option(model.name || model.id, model.id));
+  }
+  navModel.addEventListener('change', () => {
+    chooseModel(navModel.value);
+    updateUrl();
+    render();
+  });
+  navModel.hidden = false;
 }
 // Global discovery uses the full catalog, never the current model's filters.
 function mountSearch() {
@@ -1105,7 +1118,8 @@ function render() {
   }
   const model = currentModel(), entry = currentView();
   const layout = document.createDocumentFragment();
-  layout.append(node('div', `Inference Playbooks / Models / Catalog / ${model.name || model.id}`, 'crumb'), renderModelCard(model, entry), renderSelectors());
+  navModel.value = model.id;
+  layout.append(renderModelCard(model, entry), renderSelectors());
   if (!entry) layout.append(node('p', 'No recipes match this model and selection.', 'banner'));
   else if (entry.blocked) {
     const blocked = node('div', entry.reason || 'This platform entry is blocked.', 'banner--pending');
@@ -1133,7 +1147,7 @@ async function boot() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     CATALOG = await response.json();
     if (CATALOG.schema_version !== 2 || !Array.isArray(CATALOG.models) || !Array.isArray(CATALOG.entries)) throw new Error('Unsupported catalog contract');
-    chooseLocation(); render(); mountSearch();
+    chooseLocation(); mountModelSwitcher(); render(); mountSearch();
     window.addEventListener('popstate', () => { chooseLocation(); render(); });
   } catch (error) {
     const failure = node('p', `Failed to load catalog: ${error.message}. Preview the generated site over HTTP, not file://.`, 'banner');
