@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: gemma-4-31b-it
+name: Gemma 4 31B IT
+family: Google
+huggingface_id: Google/gemma-4-31B-it
+source: huggingface
+model_type: gemma4
+architectures:
+- Gemma4ForConditionalGeneration
+quantizations:
+- name: NVFP4
+  huggingface_id: nvidia/gemma-4-31B-it-NVFP4
