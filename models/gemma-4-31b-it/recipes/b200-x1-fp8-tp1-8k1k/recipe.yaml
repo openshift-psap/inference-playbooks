@@ -42,23 +42,27 @@ serving:
   args:
   - flag: --kv-cache-dtype
     required: true
-    why: "The fp8 variant ships an FP8 KV cache alongside the FP8 (E4M3) weights \u2014 the recipe's guide notes it saves ~50% KV memory (recipe line 388). Carried verbatim from the upstream base command."
+    why: Upstream pairs the FP8-dynamic checkpoint with an FP8 KV cache (the recipe guide notes FP8 KV saves ~50% KV memory), and the base command carries it verbatim.
     value: fp8
   - flag: --enable-auto-tool-choice
     required: true
-    why: Upstream's tool-calling feature is part of the base single_node_tp rendering for this variant; carried verbatim so the served command matches the base. flag_check round 2 validated it against the image (the only failure was the chat-template file).
+    why: Upstream enables automatic tool choice for Gemma 4's function-calling protocol as part of the base rendering for every strategy of this recipe.
   - flag: --tool-call-parser
     required: true
-    why: Gemma 4's custom tool-use protocol needs the dedicated gemma4 output parser; part of the upstream base command, carried verbatim. The parser name is accepted by the image's vLLM 0.31.0+rhaiv.8 per flag_check round 2.
+    why: Gemma 4's custom tool-call protocol needs its own parser; the base serves it and flag_check confirms the image's vLLM 0.31.0 accepts the gemma4 parser.
     value: gemma4
+  - flag: --chat-template
+    required: true
+    why: Upstream serves vLLM's examples/tool_chat_template_gemma4.jinja; RHAIIS ships that examples/ folder at /opt/app-root/template/, so the same file is named at its image path. flag_check proves the file exists in the image and port_check compares against the translated path.
+    value: /opt/app-root/template/tool_chat_template_gemma4.jinja
   - flag: --reasoning-parser
     required: true
-    why: Gemma 4's structured thinking output (<|channel>thought ... <channel|> delimiters) needs the gemma4 reasoning parser; part of the upstream base command, carried verbatim.
+    why: Upstream enables structured thinking/reasoning output with the gemma4 parser; carried verbatim from the base so thinking-mode answers parse for users.
     value: gemma4
   - flag: --revision
-    value: 260f2143947c491ee6c2885706df5564d80473b7
     required: true
-    why: Pins the checkpoint commit this recipe was validated against.
+    why: Pins the exact RedHatAI/gemma-4-31B-it-FP8-dynamic checkpoint commit that sizing measured (31 GiB weights) and that accuracy and benchmarks must serve; it is the rig's pin and needs no delta.
+    value: 260f2143947c491ee6c2885706df5564d80473b7
 deployment:
   scope: single-node
   storage:
@@ -70,7 +74,7 @@ image:
     ref: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
     status:
       state: verified
-      date: '2026-12-17'
+      date: '2026-12-18'
       method: 'recipe-port: served on b200 with smoke, lm-eval accuracy and guidellm-8k1k benchmarks'
 benchmark_runs:
-- results/recipe-port-20261217-playbook_recipe-port_01a2855f-96a3-74eb-aafc-dabc9dee2da9-1797533964-guidellm-8k1k/run.yaml
+- results/recipe-port-20261218-playbook_recipe-port_01a285c5-3754-7076-9748-8556ecdc8681-1797540624-guidellm-8k1k/run.yaml

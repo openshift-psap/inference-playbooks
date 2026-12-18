@@ -2,19 +2,19 @@
   "apiVersion": "apps/v1",
   "kind": "Deployment",
   "metadata": {
-    "name": "rp-54a6b1611f-serve"
+    "name": "rp-79158640a5-serve"
   },
   "spec": {
     "replicas": 1,
     "selector": {
       "matchLabels": {
-        "app.kubernetes.io/name": "rp-54a6b1611f-serve"
+        "app.kubernetes.io/name": "rp-79158640a5-serve"
       }
     },
     "template": {
       "metadata": {
         "labels": {
-          "app.kubernetes.io/name": "rp-54a6b1611f-serve"
+          "app.kubernetes.io/name": "rp-79158640a5-serve"
         }
       },
       "spec": {
@@ -45,6 +45,7 @@
               "--kv-cache-dtype=fp8",
               "--enable-auto-tool-choice",
               "--tool-call-parser=gemma4",
+              "--chat-template=/opt/app-root/template/tool_chat_template_gemma4.jinja",
               "--reasoning-parser=gemma4",
               "--revision=260f2143947c491ee6c2885706df5564d80473b7"
             ],
