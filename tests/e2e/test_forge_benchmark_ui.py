@@ -47,6 +47,48 @@ def draw(page, sweep, completeness=None):
                   [sweep, completeness])
 
 
+def test_summary_uses_measured_peak_and_its_latencies(benchmark_page):
+    draw(benchmark_page, [
+        {'concurrency': 16, 'output_tok_s': 400, 'ttft_ms_p50': 90, 'itl_ms_p95': 8},
+        {'concurrency': 32, 'output_tok_s': 575, 'ttft_ms_p50': 120, 'itl_ms_p95': 12.5},
+        {'concurrency': 64, 'output_tok_s': 126, 'ttft_ms_p50': 800, 'itl_ms_p95': 42},
+    ], 'full-sweep')
+    expect(benchmark_page.locator('.stat-card__value')).to_have_text(['575', '120ms', '12.5ms'])
+    expect(benchmark_page.locator('.stat-card__label')).to_have_text(['Peak output tok/s', 'TTFT p50', 'ITL p95'])
+    expect(benchmark_page.locator('.stat-card__sub')).to_have_text(['at C=32'] * 3)
+
+
+def test_peak_tie_prefers_lower_concurrency_without_borrowing_latency(benchmark_page):
+    draw(benchmark_page, [
+        {'concurrency': 8, 'output_tok_s': 200, 'ttft_ms_p50': 80},
+        {'concurrency': 4, 'output_tok_s': 200, 'ttft_ms_p50': None},
+        {'concurrency': 16, 'output_tok_s': None, 'itl_ms_p95': 45},
+    ])
+    expect(benchmark_page.locator('.stat-card__value')).to_have_text(['200'])
+    expect(benchmark_page.locator('.stat-card__sub')).to_have_text(['at C=4'])
+
+
+def test_single_point_summary(benchmark_page):
+    draw(benchmark_page, [{'concurrency': 1, 'output_tok_s': 42.2, 'ttft_ms_avg': 14.8,
+                           'itl_ms_avg': 3.26, 'context_overflow_rate': 0}])
+    expect(benchmark_page.locator('.stat-card__value')).to_have_text(['42', '0.0%', '15ms', '3.3ms'])
+    expect(benchmark_page.locator('.stat-card__sub')).to_have_text(['at C=1'] * 4)
+
+
+def test_peak_summary_skips_invalid_metrics_and_keeps_zero(benchmark_page):
+    draw(benchmark_page, [{'concurrency': 4, 'output_tok_s': 80, 'ttft_ms_p50': 0,
+                           'ttft_ms_p95': float('inf'), 'itl_ms_avg': float('nan'),
+                           'context_overflow_rate': '0.5'}])
+    expect(benchmark_page.locator('.stat-card__value')).to_have_text(['80', '0ms'])
+
+
+def test_no_valid_throughput_preserves_latency_chart_without_a_peak(benchmark_page):
+    draw(benchmark_page, [{'concurrency': c, 'output_tok_s': value, 'ttft_ms_p50': c * 10}
+                          for c, value in [(1, None), (2, -1), (4, 'invalid')]])
+    expect(benchmark_page.locator('.stat-card')).to_have_count(0)
+    expect(benchmark_page.locator('canvas')).to_have_count(1)
+
+
 def test_smoke_stats_without_charts(benchmark_page):
     points = [{'concurrency': c, 'output_tok_s': c * 10, 'ttft_ms_avg': 12} for c in (1, 5)]
     draw(benchmark_page, points, 'smoke')
