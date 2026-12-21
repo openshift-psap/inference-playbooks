@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: translategemma-27b-it
+name: TranslateGemma 27B IT
+family: Google
+huggingface_id: Google/translategemma-27b-it
+source: huggingface
+model_type: gemma3
+architectures:
+- Gemma3ForConditionalGeneration
+quantizations:
+- name: BF16
+  huggingface_id: Infomaniak-AI/vllm-translategemma-27b-it

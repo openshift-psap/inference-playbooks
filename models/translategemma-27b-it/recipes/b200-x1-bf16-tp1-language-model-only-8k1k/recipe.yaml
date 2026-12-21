@@ -1,0 +1,55 @@
+schema_version: 4
+recipe_id: b200-x1-bf16-tp1-language-model-only-8k1k
+model_id: translategemma-27b-it
+quantization: BF16
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: day-zero
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: Infomaniak-AI/vllm-translategemma-27b-it
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --language-model-only
+    required: true
+    why: 'Serve the Gemma3 language model without its SigLIP vision encoder. The upstream recipe declares TranslateGemma a text model (recipes/models/Google/translategemma-27b-it.yaml meta.tasks: [text]) and resolve recorded multimodal: false from it, so the accuracy plan evaluates text tasks only; the checkpoint is nonetheless a Gemma3ForConditionalGeneration model (models/translategemma-27b-it/model.yaml:8-9) that vLLM 0.31 would otherwise serve with its vision encoder, a path the text-only upstream-image-ab comparison never exercises. Dropping the encoder makes what is served match the recipe''s text-only declaration and the evaluation. TranslateGemma is a translation model whose workload is text chat, so no image capability is lost.'
+  - flag: --revision
+    value: be47a43850d00bdf556df71fdff7f9740ded598e
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: translategemma-27b-it-weights

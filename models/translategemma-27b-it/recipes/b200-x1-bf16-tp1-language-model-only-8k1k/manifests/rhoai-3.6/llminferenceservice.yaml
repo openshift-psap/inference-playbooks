@@ -1,0 +1,43 @@
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: b200-x1-bf16-tp1-language-model-only-8k1k
+spec:
+  model:
+    uri: pvc://translategemma-27b-it-weights
+    name: Infomaniak-AI/vllm-translategemma-27b-it
+  storageInitializer:
+    enabled: false
+  replicas: 1
+  parallelism:
+    tensor: 1
+  template:
+    containers:
+      - name: main
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: HF_TOKEN
+          - name: VLLM_ADDITIONAL_ARGS
+            value: >-
+              --language-model-only
+              --revision be47a43850d00bdf556df71fdff7f9740ded598e
+        resources:
+          requests:
+            cpu: "32"
+            memory: 256Gi
+            nvidia.com/gpu: "1"
+          limits:
+            memory: 512Gi
+            nvidia.com/gpu: "1"
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          failureThreshold: 720
+          periodSeconds: 10
+  router:
+    route: {}
+    gateway: {}
