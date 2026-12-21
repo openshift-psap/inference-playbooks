@@ -1,0 +1,74 @@
+schema_version: 4
+recipe_id: b200-x2-bf16-tp2-8k1k
+model_id: jais-3-32b
+quantization: BF16
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp2
+optimization_intent: latency
+maturity: day-zero
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: IFM/Jais-3-32B
+  parallelism:
+    mode: tp
+    tp: 2
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --trust-remote-code
+    required: true
+    why: 'Upstream base_args: the Jais-3 checkpoint ships custom modeling code that vLLM only loads with remote code enabled.'
+  - flag: --chat-template-content-format
+    required: true
+    why: 'Upstream base_args: chat content reaches the Jais chat template as a plain string rather than an OpenAI content-part list.'
+    value: string
+  - flag: --dtype
+    required: true
+    why: 'Upstream base_args serve the default variant in BF16 (variants.default: precision bf16, vram_minimum_gb 84, line 30); resolve reports the image''s precision as bf16.'
+    value: bfloat16
+  - flag: --reasoning-parser
+    required: true
+    why: 'Upstream features.reasoning: the K2-Horizon parser extracts Jais-3 reasoning into message.reasoning; the model thinks by default (guide: reasoning_effort high is full thinking), so the chat evaluation needs the parser to separate reasoning from the answer.'
+    value: k2_horizon
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: 'Upstream features.tool_calling: enables automatic tool choice, carried verbatim from the base command.'
+  - flag: --tool-call-parser
+    required: true
+    why: 'Upstream features.tool_calling: parses the model''s tool calls with the K2-Horizon parser, carried verbatim from the base command.'
+    value: k2_horizon
+  - flag: --revision
+    value: c87efc1f6d94b1f5152ba1d2220aa68cdcb5f4ed
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: jais-3-32b-weights

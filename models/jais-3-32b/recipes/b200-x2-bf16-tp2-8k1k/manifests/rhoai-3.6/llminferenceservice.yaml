@@ -1,0 +1,56 @@
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: b200-x2-bf16-tp2-8k1k
+spec:
+  model:
+    uri: pvc://jais-3-32b-weights
+    name: IFM/Jais-3-32B
+  storageInitializer:
+    enabled: false
+  replicas: 1
+  parallelism:
+    tensor: 2
+  template:
+    containers:
+      - name: main
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: HF_TOKEN
+          - name: VLLM_ADDITIONAL_ARGS
+            value: >-
+              --trust-remote-code
+              --chat-template-content-format string
+              --dtype bfloat16
+              --reasoning-parser k2_horizon
+              --enable-auto-tool-choice
+              --tool-call-parser k2_horizon
+              --revision c87efc1f6d94b1f5152ba1d2220aa68cdcb5f4ed
+        resources:
+          requests:
+            cpu: "32"
+            memory: 256Gi
+            nvidia.com/gpu: "2"
+          limits:
+            memory: 512Gi
+            nvidia.com/gpu: "2"
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          failureThreshold: 720
+          periodSeconds: 10
+        volumeMounts:
+          - name: dshm
+            mountPath: /dev/shm
+    volumes:
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 4Gi
+  router:
+    route: {}
+    gateway: {}

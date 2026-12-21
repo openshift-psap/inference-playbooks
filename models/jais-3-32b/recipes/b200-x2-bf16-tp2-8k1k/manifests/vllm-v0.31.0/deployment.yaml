@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: b200-x2-bf16-tp2-8k1k
+  labels:
+    app.kubernetes.io/name: b200-x2-bf16-tp2-8k1k
+    app.kubernetes.io/managed-by: inference-playbooks
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: b200-x2-bf16-tp2-8k1k
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: b200-x2-bf16-tp2-8k1k
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vllm
+          image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+          command:
+            - /bin/bash
+            - -c
+            - |
+              vllm serve "$@"
+            - --
+          args:
+            - "IFM/Jais-3-32B"
+            - "--served-model-name=IFM/Jais-3-32B"
+            - "--trust-remote-code"
+            - "--chat-template-content-format=string"
+            - "--dtype=bfloat16"
+            - "--reasoning-parser=k2_horizon"
+            - "--enable-auto-tool-choice"
+            - "--tool-call-parser=k2_horizon"
+            - "--revision=c87efc1f6d94b1f5152ba1d2220aa68cdcb5f4ed"
+            - "--tensor-parallel-size=2"
+          env:
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token
+                  key: HF_TOKEN
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "32"
+              memory: 256Gi
+              nvidia.com/gpu: "2"
+            limits:
+              cpu: "32"
+              memory: 512Gi
+              nvidia.com/gpu: "2"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 30
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: hf-cache
+              mountPath: /home/nobody/.cache
+            - name: tmp
+              mountPath: /tmp
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: hf-cache
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 4Gi
