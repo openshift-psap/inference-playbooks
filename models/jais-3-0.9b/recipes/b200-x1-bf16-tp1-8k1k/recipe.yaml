@@ -1,0 +1,78 @@
+schema_version: 4
+recipe_id: b200-x1-bf16-tp1-8k1k
+model_id: jais-3-0.9b
+quantization: BF16
+platforms:
+- stack: vllm
+  version: v0.31.0
+  overrides: platforms/vllm-v0.31.0.yaml
+- stack: rhoai
+  version: '3.6'
+  overrides: platforms/rhoai-3.6.yaml
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+workload_profile: guidellm-8k1k
+deployment_mode: tp1
+optimization_intent: latency
+maturity: day-zero
+serving:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_usage:
+    kind: default
+    variant: cuda
+  engine:
+    name: vllm
+    version: 0.31.0
+    image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+    source: https://catalog.redhat.com/software/containers/rhaii/vllm-cuda-rhel9
+  model: IFM/Jais-3-0.9B
+  parallelism:
+    mode: tp
+    tp: 1
+    pp: 1
+    dp: 1
+  resources:
+    requests:
+      cpu: '32'
+      memory: 256Gi
+    limits:
+      cpu: '32'
+      memory: 512Gi
+  env: []
+  port: 8000
+  args:
+  - flag: --trust-remote-code
+    required: true
+    why: First of upstream's base_args for this model, carried verbatim from the single_node_tp rendering (UPSTREAM.json variants.default.strategies.single_node_tp); the Jais-3 checkpoint loads its modeling code from the hub.
+  - flag: --chat-template-content-format
+    required: true
+    why: Upstream's base_args render chat message content as a plain string rather than a list of content parts; carried verbatim.
+    value: string
+  - flag: --dtype
+    required: true
+    why: Upstream's base_args precision; the default variant is the released BF16 checkpoint (recipes/models/IFM/Jais-3-0.9B.yaml:39) and resolve confirms the image serves it as bf16 on B200.
+    value: bfloat16
+  - flag: --max-model-len
+    required: true
+    why: Upstream serves the checkpoint's native 131,072-token context (model.context_length, recipes/models/IFM/Jais-3-0.9B.yaml:20). REQUEST.json asks context_length 'full', so the native limit is served uncapped; SIZING.json confirms the full-context KV cache (14 GiB) fits one B200 with 143.6 GiB headroom, and the config already enables YaRN so no RoPE override is needed (recipes/models/IFM/Jais-3-0.9B.yaml:63).
+    value: '131072'
+  - flag: --reasoning-parser
+    required: true
+    why: Upstream's features.reasoning extracts Jais-3 reasoning into message.reasoning with the K2-Horizon parser; carried verbatim from the base rendering. The image's vLLM is 0.31.0, the same release as the upstream reference image resolve pinned (vllm/vllm-openai:v0.31.0), so the parser is expected to be present; flag_check decides.
+    value: k2_horizon
+  - flag: --enable-auto-tool-choice
+    required: true
+    why: Upstream's features.tool_calling enables automatic tool choice with the K2-Horizon parser; carried verbatim from the base rendering.
+  - flag: --tool-call-parser
+    required: true
+    why: Upstream's features.tool_calling parses tool calls with the K2-Horizon parser native to Jais-3 (recipes/models/IFM/Jais-3-0.9B.yaml:10); carried verbatim.
+    value: k2_horizon
+  - flag: --revision
+    value: f60226d182719d74a6262d096f22d0ca277be7dd
+    required: true
+    why: Pins the checkpoint commit this recipe was validated against.
+deployment:
+  scope: single-node
+  storage:
+    type: pvc
+    pvc:
+      name: jais-3-0.9b-weights

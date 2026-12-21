@@ -1,0 +1,5 @@
+schema_version: 1
+known_issues:
+- issue: Chat lm-eval POSTs to /v1/chat/completions with few-shot assistant turns all return HTTP 400 'Assistant message is missing a thinking field'; the upstream vLLM 0.31.0 baseline fails identically.
+  impact: recipe-port's lm_eval check fails on vllm-v0.31.0 with registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa and with the upstream vLLM image docker.io/vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3 (b200), so the recipe's vllm-v0.31.0 platform stays day-zero.
+  mitigation: Validate again once upstream vLLM fixes the issue and an image carries the fix.

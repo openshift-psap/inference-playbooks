@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: jais-3-0.9b
+name: Jais-3-0.9B
+family: IFM
+huggingface_id: IFM/Jais-3-0.9B
+source: huggingface
+model_type: k2_horizon
+architectures:
+- K2HorizonForCausalLM
+quantizations:
+- name: BF16
+  huggingface_id: IFM/Jais-3-0.9B
