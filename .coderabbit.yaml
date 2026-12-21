@@ -3,6 +3,26 @@ reviews:
     enabled: true
   pre_merge_checks:
     custom_checks:
+      - name: Recipe PR title
+        mode: warning
+        uses_linked_issues: false
+        instructions: |
+          Check PRs that add or change recipe definitions, platform overrides,
+          serving configuration, manifests or raw submissions under
+          models/<model-id>/recipes/<recipe-id>/. Pass other PRs, including
+          evidence-only imports and documentation-only changes.
+
+          Allow an existing documented prefix before the model. Require these
+          fields in order, separated by " | ":
+          <model> | <hardware type> x<count> | <source> | <remarks>
+          The model identifier and hardware must describe the recipe. Source
+          must be exactly crucible, forge or user (manual), in lowercase.
+          Remarks are optional; omit the last separator when absent. Allow
+          custom details only in the final field.
+
+          Pass matching titles. Otherwise identify the mismatch and suggest a
+          corrected title, asking for any unknown details rather than guessing.
+          Example: Qwen3-32B | H100 x2 | forge | validated, FP8
       - name: PR scope and suggested splits
         mode: warning
         uses_linked_issues: false

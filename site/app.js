@@ -35,6 +35,16 @@ function maturityBadge(maturity) {
   const style = { 'day-zero': 'pending', contributed: 'contributed', validated: 'verified', production: 'verified' }[maturity] || 'neutral';
   return node('span', maturity, `status-badge status-badge--${style}`);
 }
+function isStandaloneAlternative(entry) {
+  return !entry.blocked && entry.platform.stack === 'vllm' &&
+    !entry.evidence.some(item => samePlatform(testedOn(item), entry.platform)) &&
+    CATALOG.entries.some(other => other.model_id === entry.model_id && other.recipe_id === entry.recipe_id &&
+      other.platform.stack === 'rhoai' && !other.blocked);
+}
+function displayedMaturityLabels(entry) {
+  const labels = entry.maturity_labels || [entry.maturity];
+  return isStandaloneAlternative(entry) ? labels.filter(label => label !== 'contributed') : labels;
+}
 function renderRecipeTechnical(entry) {
   const technical = node('details', null, 'recipe-technical');
   technical.append(node('summary', 'Technical recipe identity and source rationale'), node('p', `Recipe ID: ${entry.recipe_id}`), node('p', `Platform entry: ${entry.id} — ${platformKey(entry)}`), sourceLink(entry.source, 'Recipe source'));
@@ -384,9 +394,12 @@ function renderModelCard(model, entry) {
     : node('span', 'Unknown'));
   meta.append(organization);
   if (entry) {
-    const maturity = node('span', 'Recipe maturity: ');
-    for (const label of entry.maturity_labels || [entry.maturity]) maturity.append(' ', maturityBadge(label));
-    meta.append(maturity);
+    const labels = displayedMaturityLabels(entry);
+    if (labels.length) {
+      const maturity = node('span', 'Recipe maturity: ');
+      for (const label of labels) maturity.append(' ', maturityBadge(label));
+      meta.append(maturity);
+    }
     if (entry.validation.label) meta.append(node('span', entry.validation.label, 'pill--validated'));
     meta.append(node('span', `Engine: ${entry.engine.version || 'Unknown'} (${entry.engine.source || 'unresolved'})`));
   }
@@ -519,7 +532,7 @@ function renderSelectors() {
           entries.some(other => other.recipe_id === entry.recipe_id && other.platform.stack === 'vllm')) {
         badges.append(node('span', 'Recommended deployment', 'status-badge status-badge--neutral'));
       }
-      for (const label of entry.maturity_labels || [entry.maturity]) badges.append(maturityBadge(label));
+      for (const label of displayedMaturityLabels(entry)) badges.append(maturityBadge(label));
       if (entry.blocked) badges.append(node('span', 'Blocked', 'status-badge status-badge--pending'));
       label.append(radio, node('span', workloadLabel(entry.workload_profile), 'recipe-option__name'),
         node('span', `${entry.gpu_allocation.declared_gpus_per_replica ?? 'Unknown'} ${entry.hardware.data.accelerators.model} GPUs per replica (declared)`, 'recipe-option__allocation'),
@@ -528,10 +541,10 @@ function renderSelectors() {
       const card = node('div', null, 'recipe-card');
       card.append(label);
       const target = rhoaiBenchmarkTarget(entry, null);
-      if (target) {
+      if (isStandaloneAlternative(entry)) {
         label.append(node('span', 'Standalone manifest · No direct benchmarks'));
-        card.append(rhoaiBenchmarkLink(target));
       }
+      if (target) card.append(rhoaiBenchmarkLink(target));
       if (entry.evidence.length) card.append(renderCompareToggle(entry));
       recipes.append(card);
     }
@@ -670,22 +683,38 @@ function statCard(value, label, sub) {
   return card;
 }
 
+function peakThroughputStats(points) {
+  const peak = points.reduce((best, point) => {
+    if (point.output_tok_s === best.output_tok_s) {
+      return point.concurrency < best.concurrency ? point : best;
+    }
+    return point.output_tok_s > best.output_tok_s ? point : best;
+  });
+  const statsRow = node('div', null, 'stat-row');
+  const concurrency = `at C=${peak.concurrency}`;
+  const formatTTFT = value => `${Math.round(value)}ms`;
+  const formatITL = value => `${Math.round(value * 10) / 10}ms`;
+
+  function addStat(label, value, format) {
+    if (!Number.isFinite(value)) return;
+    statsRow.append(statCard(format(value), label, concurrency));
+  }
+
+  addStat('Peak output tok/s', peak.output_tok_s, value => String(Math.round(value)));
+  addStat('TTFT p50', peak.ttft_ms_p50, formatTTFT);
+  addStat('TTFT p95', peak.ttft_ms_p95, formatTTFT);
+  addStat('ITL p50', peak.itl_ms_p50, formatITL);
+  addStat('ITL p95', peak.itl_ms_p95, formatITL);
+  addStat('Context overflow', peak.context_overflow_rate, value => `${(value * 100).toFixed(1)}%`);
+  addStat('TTFT avg', peak.ttft_ms_avg, formatTTFT);
+  addStat('ITL avg', peak.itl_ms_avg, formatITL);
+  return statsRow;
+}
+
 function renderSweepCharts(sweep, completeness) {
   const fragment = document.createDocumentFragment();
-  const concurrencies = sweep.map(p => p.concurrency);
-
-  // Summary stats from highest concurrency
-  const peak = sweep[sweep.length - 1];
-  const statsRow = node('div', null, 'stat-row');
-  if (peak.output_tok_s != null) statsRow.append(statCard(`${Math.round(peak.output_tok_s)}`, 'Output tok/s', `at C=${peak.concurrency}`));
-  if (peak.ttft_ms_p50 != null) statsRow.append(statCard(`${Math.round(peak.ttft_ms_p50)}ms`, 'TTFT p50', `at C=${peak.concurrency}`));
-  if (peak.ttft_ms_p95 != null) statsRow.append(statCard(`${Math.round(peak.ttft_ms_p95)}ms`, 'TTFT p95', `at C=${peak.concurrency}`));
-  if (peak.itl_ms_p50 != null) statsRow.append(statCard(`${Math.round(peak.itl_ms_p50 * 10) / 10}ms`, 'ITL p50', `at C=${peak.concurrency}`));
-  if (peak.itl_ms_p95 != null) statsRow.append(statCard(`${Math.round(peak.itl_ms_p95 * 10) / 10}ms`, 'ITL p95', `at C=${peak.concurrency}`));
-  if (peak.context_overflow_rate != null) statsRow.append(statCard(`${(peak.context_overflow_rate * 100).toFixed(1)}%`, 'Context overflow', `at C=${peak.concurrency}`));
-  if (peak.ttft_ms_avg != null) statsRow.append(statCard(`${Math.round(peak.ttft_ms_avg)}ms`, 'TTFT avg', `at C=${peak.concurrency}`));
-  if (peak.itl_ms_avg != null) statsRow.append(statCard(`${Math.round(peak.itl_ms_avg * 10) / 10}ms`, 'ITL avg', `at C=${peak.concurrency}`));
-  if (statsRow.children.length) fragment.append(statsRow);
+  const tputData = sweep.filter(p => Number.isFinite(p.output_tok_s) && p.output_tok_s >= 0);
+  if (tputData.length) fragment.append(peakThroughputStats(tputData));
   if (sweep.length <= 2 || completeness === 'smoke') return fragment;
   if (typeof Chart === 'undefined') {
     fragment.append(node('p', 'Charts unavailable. Summary statistics and run evidence remain available.', 'banner'));
@@ -717,7 +746,6 @@ function renderSweepCharts(sweep, completeness) {
   }
 
   // Throughput chart — average, single series
-  const tputData = sweep.filter(p => p.output_tok_s != null);
   if (tputData.length > 1) {
     const card = node('div', null, 'chart-card');
     card.append(node('h3', 'Output Throughput'));
@@ -859,14 +887,15 @@ function benchmarkEvidence(entry, workload) {
   return workload ? [] : matching.filter(item => testedOn(item)?.stack === entry.platform.stack);
 }
 function rhoaiBenchmarkTarget(entry, workload) {
-  if (entry.blocked || entry.platform.stack !== 'vllm' || !entry.evidence.length ||
+  const engineVersion = entry.engine?.version;
+  if (entry.blocked || entry.platform.stack !== 'vllm' || !engineVersion ||
       benchmarkEvidence(entry, workload).length) return null;
   for (const item of entry.evidence) {
     if (testedOn(item)?.stack !== 'rhoai' || !item.attribution?.origin_entry_id ||
         (workload && !recordedWorkloads(item).includes(workload))) continue;
     const target = CATALOG?.entries.find(other => other.id === item.attribution.origin_entry_id &&
       !other.blocked && other.model_id === entry.model_id && other.recipe_id === entry.recipe_id &&
-      samePlatform(testedOn(item), other.platform));
+      samePlatform(testedOn(item), other.platform) && other.engine?.version === engineVersion);
     if (target) return target;
   }
   return null;

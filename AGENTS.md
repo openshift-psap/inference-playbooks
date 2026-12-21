@@ -16,6 +16,23 @@ eventual squash commit. A `Signed-off-by` trailer is not a signature. Use
 `tools/verify_pr_signatures.py --repository OWNER/REPO --pr-number N` to check
 published history; see the [signature workflow and remediation guide](docs/forge-benchmark-ingestion.md#verification-tool-contract).
 
+## Recipe PR titles
+
+When adding or changing a recipe definition, platform override, serving
+configuration, manifest or raw submission, use this title format:
+
+`<model> | <hardware type> x<count> | <source> | <remarks>`
+
+An existing documented prefix may precede the model identifier. Include the
+accelerator type and count. Use exactly one lowercase submission source:
+`crucible`, `forge` or `user` (manual). Put all custom details last. If there
+are no remarks, omit the final separator. CodeRabbit checks this convention
+before merge. Evidence-only imports and documentation-only PRs are exempt.
+
+- `Qwen3-32B | H100 x2 | crucible | validated, FP8, TP2`
+- `Qwen3-32B | B200 x1 | forge`
+- `Qwen3-32B | H100 x2 | user | update context length to 32k`
+
 ## Container images
 
 ### Private pre-release images
