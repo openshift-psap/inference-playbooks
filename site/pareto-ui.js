@@ -23,7 +23,7 @@ window.ParetoUI = (() => {
       node('p', 'Non-dominated among all selected measured evidence for this workload, across mixed concurrency loads. This is not a matched-load comparison, recommendation, or performance guarantee.'));
     container.append(section);
     if (!evaluation.eligible) {
-      section.append(node('p', `Pareto unavailable: ${evaluation.reasons.join(', ')}.`, 'pareto-exclusions'));
+      section.append(node('p', `Pareto unavailable: ${evaluation.reasons.join(', ')}.`, 'pareto-exclusions comparison-empty'));
       return;
     }
     const result = Pareto.project(runs, state.percentile);
@@ -50,7 +50,7 @@ window.ParetoUI = (() => {
     for (const point of result.points.filter(point => point.status === 'not-plotted'))
       exclusions.append(node('li', `${point.run.id} · concurrency ${point.point.load.concurrency}: not plotted — ${point.reasons.join('; ')}.`));
     section.append(node('p', `${plotted.length}/${result.total} measured observations plotted; ITL ${state.percentile} coverage: ${result.coverage[state.percentile]}/${result.total}.`), exclusions);
-    if (!plotted.length) { section.append(node('p', 'No eligible numeric pairs to plot.')); return; }
+    if (!plotted.length) { section.append(node('p', 'No eligible numeric pairs to plot.', 'comparison-empty')); return; }
     const inspection = node('section', null, 'pareto-inspection');
     inspection.setAttribute('aria-live', 'polite');
     let selectedAnnotation;
@@ -68,7 +68,7 @@ window.ParetoUI = (() => {
       selectedAnnotation = svg('g', {class: 'pareto-selected-annotation', 'pointer-events': 'none'});
       selectedAnnotation.append(
         svg('rect', {x: labelX - 4, y: labelY - 20, width: labelWidth, height: 26,
-          fill: 'white', stroke: ComparisonGraphs.color(indexOf(point.run)), rx: 3}),
+          fill: 'var(--surface)', stroke: ComparisonGraphs.color(indexOf(point.run)), rx: 3}),
         svg('text', {x: labelX, y: labelY}, label));
       graph.append(selectedAnnotation);
       inspection.replaceChildren(node('h3', `Pareto point: ${point.id}`),
@@ -111,12 +111,12 @@ window.ParetoUI = (() => {
       : Number(value.toPrecision(narrow ? 3 : 4)).toLocaleString('en-US');
     const ticks = narrow ? 2 : 4;
     for (let i = 0; i <= ticks; i++) {
-      graph.append(svg('line', {x1: left, x2: right, y1: y(maxY * (i / ticks)), y2: y(maxY * (i / ticks)), stroke: '#ddd'}),
+      graph.append(svg('line', {x1: left, x2: right, y1: y(maxY * (i / ticks)), y2: y(maxY * (i / ticks)), class: 'comparison-gridline'}),
         svg('text', {x: left - 10, y: y(maxY * (i / ticks)) + 5, 'text-anchor': 'end'}, format(maxY * (i / ticks))),
         svg('text', {x: x(maxX * (i / ticks)), y: bottom + 24, 'text-anchor': 'middle'}, format(maxX * (i / ticks))));
     }
-    graph.append(svg('line', {x1: left, x2: left, y1: top, y2: bottom, stroke: '#555'}),
-      svg('line', {x1: left, x2: right, y1: bottom, y2: bottom, stroke: '#555'}),
+    graph.append(svg('line', {x1: left, x2: left, y1: top, y2: bottom, class: 'comparison-axis'}),
+      svg('line', {x1: left, x2: right, y1: bottom, y2: bottom, class: 'comparison-axis'}),
       svg('text', {x: narrow ? 10 : 90, y: 18}, narrow ? 'Output tokens/s/GPU' : 'Output tokens/s/GPU ↑ maximize'),
       svg('text', {x: narrow ? 160 : 400, y: narrow ? 325 : 365, 'text-anchor': 'middle'}, `ITL ${state.percentile} (ms) ← minimize`));
     if (narrow) graph.append(svg('text', {x: 10, y: 40}, '↑ maximize'));
@@ -150,7 +150,7 @@ window.ParetoUI = (() => {
         'data-point-id': point.id, 'data-focus-key': `pareto-marker:${point.id}`, 'data-status': point.status,
         'data-pareto-point-id': point.id, 'aria-pressed': 'false',
         stroke: ComparisonGraphs.color(indexOf(point.run)), 'stroke-width': 3,
-        fill: point.status === 'frontier' ? 'white' : ComparisonGraphs.color(indexOf(point.run))};
+        fill: point.status === 'frontier' ? 'var(--surface)' : ComparisonGraphs.color(indexOf(point.run))};
       const marker = point.status === 'frontier'
         ? svg('path', {...attrs, d: `M ${px} ${py - 8} L ${px + 8} ${py} L ${px} ${py + 8} L ${px - 8} ${py} Z`})
         : svg('circle', {...attrs, cx: px, cy: py, r: 5});

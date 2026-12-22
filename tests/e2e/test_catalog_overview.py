@@ -21,7 +21,11 @@ def test_compact_header_and_layout_hooks(page, served, model):
     expect(maturity).to_have_text(f"Recipe maturity: {' '.join(labels)}")
     expect(meta).to_contain_text(f"Engine: {entry['engine']['version'] or 'Unknown'} ({entry['engine']['source'] or 'unresolved'})")
     assert page.locator('.catalog-layout').get_attribute('style') is None
-    assert page.locator('.configuration-filters > fieldset').evaluate_all('(els) => els.map(el => el.dataset.filter)') == ['workload', 'gpu_model', 'scope', 'platform', 'version']
+    fields = page.locator('.configuration-filters > *')
+    assert fields.evaluate_all('(els) => els.map(el => el.dataset.filter || el.className)') == [
+        'workload', 'gpu_model', 'scope', 'platform',
+        'version-metadata' if len({e['platform']['version'] for e in served[1]['entries'] if e['model_id'] == model}) == 1 else 'version',
+    ]
     expect(page.get_by_role('button', name='Quick start', exact=True)).to_be_visible()
 
 

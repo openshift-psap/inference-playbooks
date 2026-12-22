@@ -41,7 +41,7 @@ def test_model_keyboard_focus_and_next_tab(page, served):
     expect(page.get_by_role('radio', name='Other focus model', exact=True)).to_be_checked()
     expect(page.get_by_role('radio', name='Other focus model', exact=True)).to_be_focused()
     page.keyboard.press('Tab')
-    expect(page.get_by_role('radiogroup', name='Workload', exact=True).get_by_role('radio', name='All', exact=True)).to_be_focused()
+    expect(page.locator('.model-card h1 a')).to_be_focused()
 
 
 @pytest.mark.parametrize('label,next_label', [
@@ -55,14 +55,19 @@ def test_filter_keyboard_focus_and_next_tab(page, served, label, next_label):
     focus_catalog(page, served)
     if label == 'Version':
         page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='vLLM', exact=True).check()
-    group = page.get_by_role('radiogroup', name=label, exact=True)
-    group.locator('input:checked').focus()
-    page.keyboard.press('ArrowRight')
+        group = page.get_by_role('group', name=label, exact=True)
+        group.get_by_role('checkbox').last.press('Space')
+    else:
+        group = page.get_by_role('radiogroup', name=label, exact=True)
+        group.locator('input:checked').focus()
+        page.keyboard.press('ArrowRight')
     expect(group.locator('input:checked')).to_be_focused()
     assert group.locator('input:checked').input_value()
     page.keyboard.press('Tab')
     if next_label == 'Recipe':
         expect(page.locator('input[name="catalog-recipe"]:checked')).to_be_focused()
+    elif next_label == 'Version':
+        expect(page.get_by_role('group', name='Version', exact=True).get_by_role('checkbox').first).to_be_focused()
     else:
         expect(page.get_by_role('radiogroup', name=next_label, exact=True).locator('input:checked')).to_be_focused()
 

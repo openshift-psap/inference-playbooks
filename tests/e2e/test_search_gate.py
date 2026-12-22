@@ -21,6 +21,6 @@ def test_search_gate_and_model_selection_still_work(page, live_served):
         expect(model).to_have_value(payload['models'][0]['id'])
         return
     target = next(item for item in payload['models'] if item['id'] != initial_model)
-    page.get_by_role('radio', name=target['name'], exact=True).check()
+    page.get_by_role('radio', name=target['name'], exact=True).click()
     expect(page.locator('input[name="catalog-model"]:checked')).to_have_value(target['id'])
     expect(page.locator('.model-card')).to_contain_text(target['name'])

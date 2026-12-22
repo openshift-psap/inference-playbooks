@@ -44,9 +44,11 @@ buckets are derived from actual entries; no cartesian product or fictional
 hardware/version options are generated. Multiple matches require a recipe
 choice rather than overwriting one view.
 
-Models are displayed as visible native-radio cards, with exactly one selected
-at a time when the catalog is nonempty. All current models remain visible in
-deterministic catalog order; cards wrap on smaller screens. Choosing a model
+Models are displayed as native-radio cards, with exactly one selected
+at a time when the catalog is nonempty. The model grid opens above the selected
+model's information on desktop. At widths of 600px or less it starts collapsed.
+Clicking a model collapses the grid to **Change model**. Arrow keys browse
+models without closing the grid; Enter or Space closes it. Choosing a model
 resets its filters and selects an actual available entry. Option
 filters still narrow actual configurations. Ranking or limiting the
 model list by recency or visits is deferred until there is a defined metadata
@@ -76,13 +78,12 @@ existence, not hardware compatibility or deployability. An enabled GPU or scope 
 produce an empty state when combined with other strict filters.
 
 Platform is a separate always-visible family selector: All, vLLM,
-RHOAI / RHAII, and llm-d. Version uses dependent selection toggles indexed only from
-actual entries for the selected model and platform family, not the engine
-release index. It is disabled for All platforms or a family with no available
-versions. A selected family with exactly one available version shows that exact
-version as metadata rather than a redundant radio group. This does not set an
-implicit version filter; multiple versions retain All versions and exact-version
-radios. Availability is model/family-wide, independent of other strict filters.
+RHOAI / RHAII, and llm-d. Version lists the exact platform versions recorded for
+the selected model across all platforms or just the selected family. It does
+not use the engine release index. A single version appears as text, and no
+control appears when there are no versions. With multiple versions, check
+one or more to match any of those versions. Clearing the last checkbox removes
+the version restriction. Availability is independent of other strict filters.
 Changing family resets only the version criterion; other filters
 remain strict. Family grouping is presentation only: original stack/version
 identities, artifacts, and evidence attribution are unchanged.
@@ -91,15 +92,17 @@ releases before GA of the same release. Exact source labels remain distinct;
 opaque labels use a deterministic fallback. Display ordering is not evidence
 of engine compatibility. The read-only setup tab is titled Configuration.
 
-Model-choice cards have consistent bounded widths: 240px above the mobile
-breakpoint, 280px at viewport widths of 1440px and above, and the available
-single-column width at 600px or less. Names and IDs wrap without truncation;
-card height grows with content. Recipe cards retain their separate wrapping grid.
+Model-choice cards share the available row width. The desktop picker uses
+four or eight columns when they fit at a minimum of 240px per card, and
+fewer on narrower screens. Names and IDs wrap without truncation.
+Each grid uses its tallest visible card to size all rows, recalculating when
+the model, filters, or viewport change.
 
 The catalog uses the available viewport width, with Workload/GPU model/Scope in
 the first desktop filter row and Platform/Version in the second. At widths of
 1000px or less these groups stack in the same reading and native keyboard order.
-Recipe choices retain wrapping cards with workload, declared GPUs per replica,
+Recipe choices retain wrapping cards with workload, declared GPUs per replica
+(for example, `8xGB200 / replica`),
 platform/engine, scope and maturity; contributor labels retain their
 declared-characteristics qualification.
 At 1678×909, Kimi K3's tabs and beginning of active content fit without scrolling;

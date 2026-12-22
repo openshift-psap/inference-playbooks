@@ -106,6 +106,16 @@ def test_compare_only_on_tested_platform_card(page, served):
     expect(other_card).to_be_visible()
     tested_card.get_by_role("button", name="Compare benchmarks:").click()
     expect(tested_card.get_by_role("checkbox")).to_have_count(len(tested["evidence"]))
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    for row in tested_card.locator(".compare-picker__run").all():
+        checkbox = row.get_by_role("checkbox")
+        run_id = checkbox.get_attribute("data-run-id")
+        expect(row).not_to_contain_text(run_id)
+        row.get_by_role("button", name=f"Copy runID: {run_id}", exact=True).click()
+        expect(row.get_by_text("Copied", exact=True)).to_be_visible()
+        assert page.evaluate("navigator.clipboard.readText()") == run_id
+        expect(checkbox).not_to_be_checked()
+    expect(other_card.get_by_role("radio")).to_be_checked()
     expect(other_card.locator(".recipe-compare")).to_have_count(0)
 
 
@@ -116,9 +126,27 @@ def test_card_picker_carries_selection_without_switching_recipe(page, served):
     ) > 1)
     page.goto(url + "/index.html?" + urlencode({"model": entry["model_id"], "entry": entry["id"]}))
     card = page.locator(".recipe-card").filter(has=page.locator('input[name="catalog-recipe"]:checked'))
-    card.get_by_role("button", name="Compare benchmarks:", exact=False).click()
+    trigger = card.get_by_role("button", name="Compare benchmarks:", exact=False)
+    trigger.scroll_into_view_if_needed()
+    page.evaluate("document.fonts.ready")
+    bounds = card.locator(".recipe-option").bounding_box()
+    action = trigger.bounding_box()
+    assert 0 <= bounds["x"] + bounds["width"] - action["x"] - action["width"] <= 12
+    assert 0 <= bounds["y"] + bounds["height"] - action["y"] - action["height"] <= 8
+    tabs = page.locator(".tabs")
+    before = tabs.evaluate("el => el.offsetTop")
+    trigger.click()
     picker = card.get_by_role("group", name="Choose benchmark runs")
+    expect(picker).to_be_in_viewport()
+    assert tabs.evaluate("el => el.offsetTop") == before
     picker.get_by_role("checkbox").first.check()
+    page.keyboard.press("Escape")
+    expect(picker).to_be_hidden()
+    expect(trigger).to_be_focused()
+    trigger.click()
+    expect(picker.get_by_role("checkbox").first).to_be_checked()
+    page.mouse.click(2, 2)
+    expect(picker).to_be_hidden()
     expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(entry["id"])
     page.get_by_role("navigation", name="Primary").get_by_role("link", name="Compare", exact=True).click()
     expect(page.get_by_role("heading", name="Selected runs (1)", exact=True)).to_be_visible()
@@ -242,7 +270,13 @@ def test_stale_session_ids_require_explicit_removal(page, served):
     expect(page.locator(".selected-run-card")).to_contain_text("— no longer available")
     expect(page.get_by_text("Remove unavailable run IDs before comparing.")).to_be_visible()
     page.get_by_role("button", name="Remove removed-run", exact=True).click()
-    expect(page.get_by_role("button", name="Reset comparison")).to_be_focused()
+    expect(page.get_by_role("button", name="Reset comparison")).to_have_count(0)
+    browse = page.get_by_role("button", name="Browse available runs")
+    expect(browse).to_be_focused()
+    browse.press("Enter")
+    inventory = page.locator("details").filter(has=page.locator("summary", has_text="Available runs"))
+    expect(inventory.locator("summary").first).to_be_focused()
+    expect(page.get_by_text("Filter available runs", exact=True)).to_be_visible()
 
 
 def test_reported_manual_runs_have_disjoint_qualified_graphs_without_cdn(page, served, tmp_path):

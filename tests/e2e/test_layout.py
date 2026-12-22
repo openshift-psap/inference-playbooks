@@ -30,7 +30,9 @@ def test_mobile_catalog_entries_and_dropdowns_fit(page, live_served):
         assert_selectors_fit(page)
     # Also exercise re-rendering through visible model choices, not just deep links.
     for model in payload['models']:
-        page.get_by_role('radio', name=model['name'], exact=True).check()
+        page.get_by_role('button', name='Change model').click()
+        page.get_by_role('radio', name=model['name'], exact=True).click()
+        expect(page.locator('.model-card h1')).to_have_text(model['name'])
         expect(page.locator('.model-card')).to_be_visible()
         assert_document_fits(page)
         assert_selectors_fit(page)
@@ -76,9 +78,9 @@ def test_desktop_version_toggles_fit_their_group(page, served):
     assert len(versions) > 1
     page.goto(served[0] + '/?model=gemma-4')
     page.get_by_role('radiogroup', name='Platform', exact=True).get_by_role('radio', name='vLLM', exact=True).check()
-    group = page.get_by_role('radiogroup', name='Version', exact=True)
+    group = page.get_by_role('group', name='Version', exact=True)
     expect(group).to_be_visible()
-    expect(group.get_by_role('radio')).to_have_count(len(versions) + 1)
+    expect(group.get_by_role('checkbox')).to_have_count(len(versions))
     page.evaluate('document.fonts.ready')
     assert group.locator('.filter-option').evaluate_all('''options => options.every(option => {
         const box = option.getBoundingClientRect();
