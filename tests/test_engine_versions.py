@@ -21,7 +21,20 @@ class EngineVersionTests(unittest.TestCase):
         self.engine = dict(name="vllm", image=self.image, version="0.24.0", source="https://example.org/build/1")
         self.serving = dict(image=self.image, image_usage=dict(kind="default", variant="cuda"))
         self.platform = dict(stack="rhoai", version="3.5.0")
-        self.index = load_engine_index(REPO)
+        self.index = {
+            "schema_version": 1,
+            "purpose": "default-runtime-engine-resolution",
+            "variants": ["cuda", "rocm", "cpu"],
+            "source": {"title": "Fixture", "export": "2026.html", "sha256": "a" * 64},
+            "releases": [
+                {"version": "3.3.2", "vllm_version": None},
+                {"version": "3.4.2", "vllm_version": "0.18.0"},
+                {"version": "3.5.0-ea1", "vllm_version": "0.19.1"},
+                {"version": "3.5.0-ea2", "vllm_version": "0.21.0"},
+                {"version": "3.5.0", "vllm_version": "0.24.0"},
+                {"version": "3.6.0", "alias": "3.6", "vllm_version": "0.31.0"},
+            ],
+        }
 
     def resolve(self, overrides=None, index=None):
         return resolve_engine(self.serving, overrides or {}, self.platform, self.index if index is None else index)
@@ -131,7 +144,7 @@ class EngineVersionTests(unittest.TestCase):
         for release, version in (("3.4.2", "0.18.0"), ("3.5.0-ea1", "0.19.1"), ("3.5.0-ea2", "0.21.0")):
             self.platform["version"] = release
             self.assertEqual(self.resolve()["version"], version)
-        for release in ("3.3.2", "3.3.4", "3.5", "3.5.0-ea3"):
+        for release in ("3.3.2", "3.3.4", "3.4.4", "3.5", "3.5.0 GA", "3.5 EA1", "3.5.0-ea3"):
             self.platform["version"] = release
             self.assertEqual(self.resolve()["state"], "unknown")
 
@@ -177,16 +190,16 @@ class EngineVersionTests(unittest.TestCase):
             "3.6.0-ea1": "0.26.0", "3.6.0-ea2": "0.28.0",
             "3.6.0": "0.31.0",
         }
-        self.assertEqual({entry["version"]: entry["vllm_version"] for entry in index["releases"]}, expected)
+        actual = {entry["version"]: entry["vllm_version"] for entry in index["releases"]}
         self.assertEqual(index["variants"], ["cuda", "rocm", "cpu"])
         for release, version in expected.items():
+            self.assertEqual(actual[release], version)
             self.assertEqual(release_vllm_version(index, release), version)
-        for absent in ("3.5", "3.3.4", "3.4.4", "3.5.0 GA", "3.5 EA1", "3.5.0-ea3"):
-            self.assertIsNone(release_vllm_version(index, absent))
+        self.assertEqual(release_vllm_version(index, "3.6"), "0.31.0")
 
     def test_unclassified_image_cannot_inherit_release_version(self):
         self.platform["version"] = "3.5.0"
-        self.assertEqual(release_vllm_version(load_engine_index(REPO), "3.5.0"), "0.24.0")
+        self.assertEqual(release_vllm_version(self.index, "3.5.0"), "0.24.0")
         self.serving.pop("image_usage")
         self.assertEqual(self.resolve()["state"], "unknown")
 
@@ -194,9 +207,9 @@ class EngineVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             shutil.copytree(REPO / "schema", repo / "schema")
-            shutil.copytree(REPO / "engine-versions", repo / "engine-versions")
+            (repo / "engine-versions").mkdir()
             path = repo / "engine-versions/index.yaml"
-            index = load_engine_index(repo)
+            index = self.index
             index["releases"].append(dict(index["releases"][0]))
             path.write_text(yaml.safe_dump(index))
             with self.assertRaisesRegex(ValueError, "duplicate release component"):
@@ -211,8 +224,8 @@ class EngineVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             shutil.copytree(REPO / "schema", repo / "schema")
-            shutil.copytree(REPO / "engine-versions", repo / "engine-versions")
-            index = load_engine_index(repo)
+            (repo / "engine-versions").mkdir()
+            index = self.index
             index["releases"][0]["images"] = ["registry.example.org/rhoai/vllm:3.3"]
             (repo / "engine-versions/index.yaml").write_text(yaml.safe_dump(index))
             self.assertEqual(load_engine_index(repo), index)

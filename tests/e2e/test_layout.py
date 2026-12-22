@@ -19,9 +19,9 @@ def assert_selectors_fit(page):
     })''')
 
 
-def test_mobile_catalog_entries_and_dropdowns_fit(page, served):
+def test_mobile_catalog_entries_and_dropdowns_fit(page, live_served):
     page.set_viewport_size({'width': 390, 'height': 844})
-    url, payload = served
+    url, payload = live_served
     for entry in payload['entries']:
         page.goto(url + '/?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
         expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(entry['id'])

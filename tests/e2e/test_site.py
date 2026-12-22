@@ -70,12 +70,16 @@ def test_kimi_standalone_manifest_does_not_link_to_a_different_engine(page, serv
     expect(panel.locator('.rhoai-benchmark-link, .benchmark-run')).to_have_count(0)
 
 
-def test_all_recipe_platform_entries_reachable(page, served):
-    url, payload = served
+def test_all_recipe_platform_entries_reachable(page, live_served):
+    url, payload = live_served
     assert payload['entries']
     for entry in payload['entries']:
         page.goto(url + '/?' + urlencode({'model': entry['model_id'], 'entry': entry['id']}))
         expect(page.locator('input[name="catalog-recipe"]:checked')).to_have_value(entry['id'])
+        if entry['blocked']:
+            expect(page.locator('.banner--pending')).to_contain_text(entry['reason'])
+            expect(page.locator('.drawer')).to_have_count(0)
+            continue
         labels = entry.get('maturity_labels', [entry['maturity']])
         selected = page.locator('.recipe-option--selected')
         if selected.get_by_text('Standalone manifest · No direct benchmarks', exact=True).count():

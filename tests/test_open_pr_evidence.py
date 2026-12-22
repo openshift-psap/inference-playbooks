@@ -337,7 +337,7 @@ def test_fix_rerun_import_replaces_history_and_rejects_old_run(open_intake, snap
     if snapshots:
         for run in repo.glob('models/**/results/*/run.yaml'):
             configuration_snapshots(run)
-        receipt_path = next(repo.glob('models/**/results/*/forge-import.json'))
+        receipt_path, = repo.glob('models/**/results/*/forge-import.json')
         receipt = json.loads(receipt_path.read_text())
         for entry in receipt['outputs']:
             entry['files']['run.yaml'] = workflow.git(
@@ -395,7 +395,7 @@ def test_fix_rerun_import_replaces_history_and_rejects_old_run(open_intake, snap
 def test_configuration_snapshot_replacement_fails_before_deletion(open_intake, failure):
     _, output = prepare(open_intake)
     repo = output / 'checkout'
-    run = next(repo.glob('models/**/results/*/run.yaml'))
+    run, = repo.glob('models/**/results/*-guidellm/run.yaml')
     directory = configuration_snapshots(run)
     snapshot = directory / 'recipe.yaml'
     document = yaml.safe_load(run.read_text())
@@ -416,7 +416,7 @@ def test_configuration_snapshot_replacement_fails_before_deletion(open_intake, f
         directory.rename(run.parent / 'original-snapshots')
         directory.symlink_to('original-snapshots', target_is_directory=True)
     run.write_text(yaml.safe_dump(document))
-    recipe_path = next(repo.glob('models/**/recipe.yaml'))
+    recipe_path = run.parents[2] / 'recipe.yaml'
     recipe = yaml.safe_load(recipe_path.read_text())
     keep = next(ref for ref in recipe['benchmark_runs'] if ref != str(run.relative_to(recipe_path.parent)))
     admission = {'receipt': {'outputs': [{'recipe_path': str(recipe_path.relative_to(repo)),
@@ -472,10 +472,10 @@ def test_replacement_patch_removes_old_harness_and_reimports_as_noop(open_intake
 def test_replacement_refuses_to_delete_unrelated_files(open_intake):
     _, output = prepare(open_intake)
     repo = output / 'checkout'
-    run = next(repo.glob('models/**/results/*/run.yaml'))
+    run, = repo.glob('models/**/results/*-guidellm/run.yaml')
     unrelated = run.parent / 'notes.txt'
     unrelated.write_text('user work')
-    recipe_path = next(repo.glob('models/**/recipe.yaml'))
+    recipe_path = run.parents[2] / 'recipe.yaml'
     recipe = yaml.safe_load(recipe_path.read_text())
     keep = next(ref for ref in recipe['benchmark_runs'] if ref != str(run.relative_to(recipe_path.parent)))
     admission = {'receipt': {'outputs': [{'recipe_path': str(recipe_path.relative_to(repo)),
@@ -490,14 +490,14 @@ def test_replacement_refuses_to_delete_unrelated_files(open_intake):
 def test_replacement_refuses_non_forge_evidence_before_deletion(open_intake, source):
     _, output = prepare(open_intake)
     repo = output / 'checkout'
-    run = next(repo.glob('models/**/results/*/run.yaml'))
+    run, = repo.glob('models/**/results/*-guidellm/run.yaml')
     document = yaml.safe_load(run.read_text())
     if source is None:
         document.pop('evidence_source')
     else:
         document['evidence_source'] = source
     run.write_text(yaml.safe_dump(document))
-    recipe_path = next(repo.glob('models/**/recipe.yaml'))
+    recipe_path = run.parents[2] / 'recipe.yaml'
     recipe = yaml.safe_load(recipe_path.read_text())
     keep = next(ref for ref in recipe['benchmark_runs'] if ref != str(run.relative_to(recipe_path.parent)))
     admission = {'receipt': {'outputs': [{'recipe_path': str(recipe_path.relative_to(repo)),

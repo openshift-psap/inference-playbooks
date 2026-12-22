@@ -9,7 +9,8 @@ from historical_allocation import historical_catalog, materialize
 
 def fixture_catalog(original):
     catalog = copy.deepcopy(original)
-    runs = [r for r in catalog["comparison"]["runs"] if r["workload"]["harness"] == "aiperf"][:4]
+    runs = [r for r in catalog["comparison"]["runs"] if r["workload"]["harness"] == "aiperf"]
+    assert len(runs) == 4
     for run, (output, latency) in zip(runs, [(100, 10), (90, 20), (120, 20), (100, 10)]):
         run["workload"].update(key="synthetic-approved")
         run["eligibility"] = {"eligible": True, "reasons": []}
@@ -234,8 +235,10 @@ def test_real_configuration_derived_inspection(page, served, snapshot_mode, tmp_
     expect(inspection).to_contain_text("/sweep/0/output_tok_s")
 
 
-def test_historical_recipe_mapping_visible_without_relaxing_workload_gate(page, served):
-    url, catalog = served
+def test_historical_recipe_mapping_visible_without_relaxing_workload_gate(page, served, tmp_path):
+    url, original = served
+    catalog = historical_catalog(original, materialize(tmp_path))
+    page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     run = next(r for r in catalog["comparison"]["runs"]
                if r["id"] == "agentx-20261128-glm53-p2d1-pcp4-dcp4-dep8-mtp-aiperf")
     page.goto(url + "/compare.html")
@@ -280,9 +283,7 @@ def test_historical_catalog_allocation_coverage_and_facet_isolation(page, served
         "agentx-20261128-glm53-dp2-tp4-dcp4-mtp3-aiperf": 8,
         "agentx-20261128-glm53-p2d1-pcp4-dcp4-dep8-mtp-aiperf": 24,
     }
-    # Select the reviewed historical cohort while the UI still serves the full
-    # current catalog. Additional imports must not change this regression's
-    # allocation expectations or the selected cohort's plotted-point counts.
+    # Exercise the pinned cohort alongside unrelated synthetic runs.
     parents = {
         "ccd5da6688354217b516728a799cd12b", "dbd3e8a1b75a4af28bdc89cfec5e054f",
         "ec1618e0f96e4719a2af4e9b23341ebe", "abde9cfe45c04aa2a4509e1960cd1b84",

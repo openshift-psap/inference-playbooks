@@ -72,12 +72,15 @@ def test_other_filters_no_results_do_not_disable_supported_platform(page, served
 
 def test_empty_model_and_blocked_only_family(page, served):
     payload = copy.deepcopy(served[1])
-    payload['models'] = payload['models'][:2]
+    payload.pop('featured', None)
+    payload['models'] = sorted(payload['models'][:2], key=lambda model: model['name'].casefold())
     entry = copy.deepcopy(payload['entries'][0])
     entry.update(id='blocked-only', model_id=payload['models'][1]['id'], blocked=True,
                  reason='Synthetic blocked platform remains inspectable')
     entry['platform'] = {'stack': 'llm-d', 'version': 'example-version'}
     payload['entries'] = [entry]
+    payload['models'][0]['entry_ids'] = []
+    payload['models'][1]['entry_ids'] = [entry['id']]
     page.route('**/catalog.json', lambda route: route.fulfill(json=payload))
     page.goto(served[0])
     expect(platform(page, 'All')).to_be_enabled()

@@ -10,6 +10,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
+from catalog_fixtures import RECIPE, make_catalog_repo
 from check_manifests import check_recipe
 from render import render_recipe
 
@@ -18,26 +19,11 @@ class ManifestDriftTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.repo = Path(self.temporary.name)
-        for directory in ("schema", "templates"):
-            shutil.copytree(REPO / directory, self.repo / directory)
-        source_recipe = REPO / "models/gemma-4/recipes/h200-x1-tp1-guidellm-8k1k/recipe.yaml"
-        self.directory = self.repo / source_recipe.parent.relative_to(REPO)
-        self.directory.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source_recipe.parent, self.directory)
-        self.recipe = self.directory / "recipe.yaml"
-        profile_ref = yaml.safe_load(self.recipe.read_text())["hardware_profile"]
-        profile_source = REPO / profile_ref
-        profile_copy = self.repo / profile_ref
-        profile_copy.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(profile_source, profile_copy)
-        model = REPO / "models/gemma-4/model.yaml"
-        model_copy = self.repo / "models/gemma-4/model.yaml"
-        model_copy.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(model, model_copy)
-        _, errors = render_recipe(self.repo, self.recipe)
-        self.assertFalse(errors)
-        self.output = next((self.directory / "manifests").glob("*/*.yaml"))
+        self.repo = make_catalog_repo(Path(self.temporary.name))
+        self.recipe = self.repo / RECIPE
+        self.directory = self.recipe.parent
+        self.output = self.directory / "manifests/vllm-0.24.0/deployment.yaml"
+        self.assertTrue(self.output.is_file())
 
     def test_clean_and_stale_preserve_contributor_files(self):
         self.assertFalse(check_recipe(self.repo, self.directory))

@@ -11,19 +11,21 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
-from catalog import build_catalog
 from configuration_allocation import derive_configuration_allocation
 from gpu_allocation import validate_gpu_allocation
-from historical_allocation import historical_catalog, materialize
+from historical_allocation import historical_catalog, historical_run, materialize
 
 
-def fixture(tmp_path, model="gemma-4"):
-    materialize(tmp_path)
-    target = next((tmp_path / "models" / model).glob("recipes/*/results/forge-*-aiperf/run.yaml"))
+GEMMA = "forge-ccd5da6688354217b516728a799cd12b-aiperf"
+FLASH = "forge-abde9cfe45c04aa2a4509e1960cd1b84-aiperf"
+KIMI = "forge-4537ff42bbeb4b0d986e3fc225f20fbf-aiperf"
+
+
+def fixture(tmp_path, run_id=GEMMA):
     # A separate empty repository models shallow history without accidentally
     # finding the worktree's historical Git objects.
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    return target.parent, yaml.safe_load(target.read_text())
+    return historical_run(materialize(tmp_path), run_id)
 
 
 def rewrite(directory, run, key, change):
@@ -37,11 +39,11 @@ def rewrite(directory, run, key, change):
         "sha256:" + hashlib.sha256(raw).hexdigest())
 
 
-@pytest.mark.parametrize("model,total", [
-    ("gemma-4", 1), ("glm-5.2", 8), ("glm-5.3-flash", 8), ("kimi-k3", 16),
+@pytest.mark.parametrize("run_id,total", [
+    (GEMMA, 1), ("forge-dbd3e8a1b75a4af28bdc89cfec5e054f-aiperf", 8), (FLASH, 8), (KIMI, 16),
 ])
-def test_offline_snapshot_replay(tmp_path, model, total):
-    directory, run = fixture(tmp_path, model)
+def test_offline_snapshot_replay(tmp_path, run_id, total):
+    directory, run = fixture(tmp_path, run_id)
     validate_gpu_allocation(directory, run)
     result = derive_configuration_allocation(directory, run)
     assert result["total_gpus"] == total
@@ -111,7 +113,7 @@ def test_arithmetic_replayed_not_entered(tmp_path):
 
 
 def test_leader_worker_arithmetic_and_semantics(tmp_path):
-    directory, run = fixture(tmp_path, "kimi-k3")
+    directory, run = fixture(tmp_path, KIMI)
     rewrite(directory, run, "manifest", lambda m: m["spec"]["leaderWorkerTemplate"].update(size=3))
     run["gpu_allocation"]["total_gpus"] = 24
     validate_gpu_allocation(directory, run)
@@ -121,7 +123,7 @@ def test_leader_worker_arithmetic_and_semantics(tmp_path):
 
 
 def test_composite_name_alone_is_not_semantics(tmp_path):
-    directory, run = fixture(tmp_path, "kimi-k3")
+    directory, run = fixture(tmp_path, KIMI)
     del run["gpu_allocation"]["source"]["composite_semantics"]
     with pytest.raises(ValueError, match="unsupported resource"):
         validate_gpu_allocation(directory, run)
@@ -142,14 +144,14 @@ def test_unsupported_or_ambiguous_allocation_rejected(tmp_path, change):
 
 
 def test_separate_llmisvc_roles_rejected(tmp_path):
-    directory, run = fixture(tmp_path, "glm-5.3-flash")
+    directory, run = fixture(tmp_path, FLASH)
     rewrite(directory, run, "manifest", lambda m: m["spec"].update(prefill={"replicas": 2}))
     with pytest.raises(ValueError, match="unsupported LLMInferenceService topology"):
         validate_gpu_allocation(directory, run)
 
 
 def test_historical_inventory_counts_eligibility_and_metric_pointers(tmp_path):
-    catalog = historical_catalog(build_catalog(REPO), materialize(tmp_path))
+    catalog = historical_catalog({"entries": [], "comparison": {"runs": []}}, materialize(tmp_path))
     runs = catalog["comparison"]["runs"]
     expected = {"ccd5da6688354217b516728a799cd12b": 1, "dbd3e8a1b75a4af28bdc89cfec5e054f": 8,
                 "ec1618e0f96e4719a2af4e9b23341ebe": 8, "abde9cfe45c04aa2a4509e1960cd1b84": 8,
@@ -159,11 +161,17 @@ def test_historical_inventory_counts_eligibility_and_metric_pointers(tmp_path):
     # catalog. New imports may have different allocation proof or eligibility.
     expected_ids = set(HISTORICAL_RUNS) | {
         f"forge-{parent}-{harness}" for parent in expected for harness in ("aiperf", "guidellm")}
-    runs = [run for run in runs if run["id"] in expected_ids]
+    entries = {entry["id"]: entry for entry in catalog["entries"]}
     assert {run["id"] for run in runs} == expected_ids
     assert len(runs) == len(expected_ids)
     assert all(r["tested"]["gpu_allocation"] is not None for r in runs)
     for run in runs:
+        assert run["evidence_ref"] == {"entry_id": run["entry_ids"][0], "run_id": run["id"]}
+        for entry_id in run["entry_ids"]:
+            entry = entries[entry_id]
+            assert entry["recipe_id"] == run["recipe_id"]
+            assert [item["result"]["run_id"] for item in entry["evidence"]
+                    if item["run"]["run_id"] == run["id"]] == [run["id"]]
         allocation = run["tested"]["gpu_allocation"]
         if run["id"].startswith("agentx-"):
             assert allocation["total_gpus"] == HISTORICAL_RUNS[run["id"]][1]

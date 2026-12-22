@@ -161,14 +161,14 @@ def test_ineligible_evidence(validated, change):
 
 def test_dirty_evidence_cannot_validate(validated):
     repo, path, _ = validated
-    run = next(path.parent.glob('results/*/run.yaml'))
+    run, = path.parent.glob('results/*-guidellm/run.yaml')
     run.write_text(run.read_text() + '\n')
     assert evaluate(repo, path)['validation']['state'] == 'none'
 
 
 def test_legacy_migration_is_explicit(validated):
     repo, path, _ = validated
-    receipt_path = next(path.parent.glob('results/*/forge-import.json'))
+    receipt_path, = path.parent.glob('results/*/forge-import.json')
     receipt = json.loads(receipt_path.read_text())
     receipt['version'] = 1
     for output in receipt['outputs']:
@@ -194,7 +194,7 @@ def test_configuration_binding_survives_checkout_without_tested_history(validate
 def test_repeat_import_does_not_upgrade_legacy_receipt(parent_intake):
     repo, path, revision, client, _, _, _ = parent_intake
     import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
-    receipt_path = next(path.parent.glob('results/*/forge-import.json'))
+    receipt_path, = path.parent.glob('results/*/forge-import.json')
     receipt = json.loads(receipt_path.read_text())
     assert receipt['version'] == 2
     receipt['version'] = 1
@@ -211,7 +211,7 @@ def test_repeat_import_does_not_upgrade_legacy_receipt(parent_intake):
 def test_model_comment_and_unrelated_variant_preserve_receipt(parent_intake):
     repo, path, revision, client, _, _, _ = parent_intake
     import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
-    receipt_path = next(path.parent.glob('results/*/forge-import.json'))
+    receipt_path, = path.parent.glob('results/*/forge-import.json')
     before = receipt_path.read_bytes()
     model_path = repo / 'models/test/model.yaml'
     model = yaml.safe_load(model_path.read_text())
@@ -240,7 +240,7 @@ def test_non_forge_edits_preserve_validation(validated, committed):
 
 def test_dirty_forge_relabel_cannot_bypass_admission(validated):
     repo, path, _ = validated
-    run_path = next(path.parent.glob('results/*/run.yaml'))
+    run_path, = path.parent.glob('results/*-guidellm/run.yaml')
     run = yaml.safe_load(run_path.read_text())
     run['evidence_source'] = 'local-guidellm'
     run_path.write_text(yaml.safe_dump(run))

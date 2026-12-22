@@ -548,7 +548,7 @@ def test_previous_namespace_only_pin_remains_importable_and_replayable(evidence,
     path = tmp_path / 'previous.tar.gz'
     digest = write_archive(path, request, 'succeeded', files)
     assert import_bundle(repo, path, digest, apply=True, reviewed=True)['applied']
-    run_path = next(repo.glob('models/*/recipes/*/results/*/run.yaml'))
+    run_path, = repo.glob('models/*/recipes/*/results/*/run.yaml')
     assert validate_benchmark_run(repo, run_path, yaml.safe_load(run_path.read_text()))[0] == []
 
 
@@ -569,7 +569,7 @@ def test_legacy_pin_bundle_remains_importable_and_replayable(evidence, tmp_path)
     path = tmp_path / 'legacy.tar.gz'
     digest = write_archive(path, request, 'succeeded', files)
     assert import_bundle(repo, path, digest, apply=True, reviewed=True)['applied']
-    run_path = next(repo.glob('models/*/recipes/*/results/*/run.yaml'))
+    run_path, = repo.glob('models/*/recipes/*/results/*/run.yaml')
     assert validate_benchmark_run(repo, run_path, yaml.safe_load(run_path.read_text()))[0] == []
 
 
