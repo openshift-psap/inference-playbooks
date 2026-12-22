@@ -14,7 +14,7 @@ sys.path.insert(0, str(REPO / "tools"))
 from gpu_allocation import validate_gpu_allocation
 from comparison import comparison_run
 from test_comparison import evidence
-from test_catalog import repo  # shared isolated repository fixture
+from catalog_fixtures import BUILD, attach_synthetic_run, repo
 from catalog import build_catalog
 from validate import validate_benchmark_run
 
@@ -133,19 +133,20 @@ def test_schema_rejects_invalid_allocation(allocation):
 
 
 def test_catalog_and_validator_replay_allocation_not_independent_proof(repo):
-    path = next(repo.glob("models/gemma-4/recipes/*/results/*/run.yaml"))
-    run = yaml.safe_load(path.read_text())
+    directory, run, _ = attach_synthetic_run(repo)
+    path = directory / "run.yaml"
     extra = allocation_fixture(path.parent)
     run["gpu_allocation"] = extra["gpu_allocation"]
     run["artifacts"].append({"type": "other", **extra["artifacts"][0]})
     path.write_text(yaml.safe_dump(run))
     errors, _ = validate_benchmark_run(repo, path, run)
     assert not errors
-    record = next(r for r in build_catalog(repo)["comparison"]["runs"] if r["id"] == run["run_id"])
+    record, = build_catalog(repo, BUILD)["comparison"]["runs"]
+    assert record["id"] == run["run_id"]
     assert record["tested"]["gpu_allocation"]["total_gpus"] == 16
     assert "not independently verified" in record["tested"]["gpu_allocation"]["qualification"]
     (path.parent / "allocation.json").write_text('{"deployment":{"total/gpus":8}}')
     errors, _ = validate_benchmark_run(repo, path, run)
     assert any("checksum mismatch" in error for error in errors)
     with pytest.raises(ValueError, match="checksum mismatch"):
-        build_catalog(repo)
+        build_catalog(repo, BUILD)

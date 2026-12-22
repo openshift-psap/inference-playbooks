@@ -42,15 +42,15 @@ def selected(page, entry):
     assert page.evaluate('state.modelId') == entry['model_id']
 
 
-def test_source_configured_feature_is_shown_on_bare_url(page, served):
-    payload = served[1]
+def test_source_configured_feature_is_shown_on_bare_url(page, live_served):
+    payload = live_served[1]
     featured = payload['featured']
     targets = [entry for entry in payload['entries'] if not entry['blocked']
                and entry['model_id'] == featured['model_id']
                and entry['platform'] == {'stack': featured['stack'], 'version': featured['version']}
                and ('recipe_id' not in featured or entry['recipe_id'] == featured['recipe_id'])]
     assert targets, 'The source-authored featured target should be available'
-    page.goto(served[0])
+    page.goto(live_served[0])
     selected(page, min(targets, key=lambda entry: entry['id']))
     expect(page.locator('.configuration-summary')).to_contain_text(f"{featured['stack']} {featured['version']}")
 

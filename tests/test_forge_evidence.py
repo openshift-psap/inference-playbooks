@@ -1113,7 +1113,8 @@ def test_invalid_model_revision_does_not_write(intake, model_revision):
 def test_schema_rejects_empty_or_non_identifier_model_revision(intake, model_revision):
     repo, path, revision, client, parent, values = intake
     import_parent(client, repo, 'd' * 32, revision, 34)
-    run = yaml.safe_load(next(path.parent.glob('results/*/run.yaml')).read_text())
+    run_path, = path.parent.glob('results/*-guidellm/run.yaml')
+    run = yaml.safe_load(run_path.read_text())
     run['environment']['model_revision'] = model_revision
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(run, json.loads((REPO / 'schema/benchmark-run.schema.json').read_text()))
@@ -1685,7 +1686,7 @@ def test_legacy_replay_admits_once_without_changing_comment_provenance(intake):
     import_parent(client, repo, 'd' * 32, revision, 34, 999, require_parent=True, admissions=admissions)
     assert len(admissions) == 1
     assert all(p.read_bytes() == raw for p, raw in before.items())
-    receipt = next(path.parent.glob('results/*/forge-import.json'))
+    receipt, = path.parent.glob('results/*/forge-import.json')
     receipt_before = receipt.read_bytes()
     import_parent(client, repo, 'd' * 32, revision, 34, 1000, require_parent=True)
     assert receipt.read_bytes() == receipt_before
@@ -1699,7 +1700,7 @@ def test_invalid_admission_fails_closed(intake, failure):
     repo, path, revision, client, parent, values = intake
     import_parent(client, repo, 'd' * 32, revision, 34, 123, require_parent=True)
     commit_evidence(repo)
-    receipt_path = next(path.parent.glob('results/*/forge-import.json'))
+    receipt_path, = path.parent.glob('results/*/forge-import.json')
     receipt = json.loads(receipt_path.read_text())
     anchor = repo / receipt['outputs'][0]['run_path']
     if failure in {'dirty-run', 'dirty-raw', 'staged-result', 'blob-mismatch'}:
@@ -1734,7 +1735,8 @@ def test_invalid_admission_fails_closed(intake, failure):
 def test_unreferenced_receipt_cannot_authorize_skip(intake):
     repo, path, revision, client, parent, values = intake
     import_parent(client, repo, 'd' * 32, revision, 34, require_parent=True)
-    anchor = next(path.parent.glob('results/*/forge-import.json')).parent / 'run.yaml'
+    receipt, = path.parent.glob('results/*/forge-import.json')
+    anchor = receipt.parent / 'run.yaml'
     recipe = yaml.safe_load(path.read_text())
     recipe['benchmark_runs'].remove(str(anchor.relative_to(path.parent)))
     path.write_text(yaml.safe_dump(recipe))

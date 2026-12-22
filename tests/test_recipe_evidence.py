@@ -559,25 +559,29 @@ correction_log:
         self.assertEqual(errors, [], f"Unexpected validation errors: {errors}")
 
     def test_v4_recipes_have_serving_block_and_platforms(self):
-        recipes = [
-            "models/gemma-4/recipes/h200-x8-mtp-single-gpu-8k1k",
-            "models/glm-5.2/recipes/h200-x8-pp2-tp8-agentx-128k-rhoai",
-            "models/glm-5.2/recipes/h200-x8-pp2-tp8-agentx-128k-vllm",
-            "models/qwen3-235b-a22b/recipes/h200-x8-pp2-tp8-agentx-128k",
-        ]
-        for directory in recipes:
-            with self.subTest(recipe=directory):
-                root = REPO / directory
-                recipe = yaml.safe_load((root / "recipe.yaml").read_text())
-                self.assertEqual(recipe["schema_version"], 4)
-                self.assertEqual(recipe["maturity"], "day-zero")
+        validator = self.recipe_validator()
+        recipes = []
+        for path in sorted((REPO / "models").glob("*/recipes/*/recipe.yaml")):
+            recipe = load_unique_yaml(path.read_text())
+            if recipe.get("schema_version") == 4:
+                recipes.append((path.parent, recipe))
+        self.assertTrue(recipes, "Expected at least one v4 recipe")
+        for root, recipe in recipes:
+            with self.subTest(recipe=root):
+                validator.validate(recipe)
                 self.assertIn("serving", recipe)
                 self.assertIn("platforms", recipe)
                 serving = recipe["serving"]
-                self.assertIn("image", serving)
+                if serving.get("image_selection") == "controller":
+                    self.assertNotIn("image", serving)
+                elif serving.get("image_visibility") == "private":
+                    self.assertIn("image_env", serving)
+                else:
+                    self.assertIn("image", serving)
                 self.assertIn("model", serving)
                 self.assertIn("parallelism", serving)
                 self.assertIn("args", serving)
+                self.assertTrue(recipe["platforms"])
                 for platform_entry in recipe["platforms"]:
                     self.assertIn("stack", platform_entry)
                     self.assertIn("version", platform_entry)

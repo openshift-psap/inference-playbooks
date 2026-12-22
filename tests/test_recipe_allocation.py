@@ -1,7 +1,6 @@
 """One-time manual-run mapping never becomes a future recipe fallback."""
 import copy
 import hashlib
-import shutil
 import sys
 from pathlib import Path
 
@@ -11,25 +10,22 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
 from gpu_allocation import validate_gpu_allocation
+from historical_allocation import historical_run, materialize
 from recipe_allocation import HISTORICAL_RUNS, derive_recipe_allocation
 
 
-def fixture(tmp_path):
-    name, _ = next(iter(HISTORICAL_RUNS.values()))
-    root = Path("models/glm-5.3/recipes") / name
-    shutil.copytree(REPO / root, tmp_path / root)
-    path = next((tmp_path / root).glob("results/*/run.yaml"))
-    return path.parent, yaml.safe_load(path.read_text())
+def fixture(tmp_path, run_id="agentx-20261125-glm53-tp8-mtp3-aiperf"):
+    return historical_run(materialize(tmp_path), run_id)
 
 
 @pytest.mark.parametrize("run_id,association", HISTORICAL_RUNS.items())
-def test_four_accepted_recipe_totals(run_id, association):
+def test_four_accepted_recipe_totals(tmp_path, run_id, association):
     name, total = association
-    path = next((REPO / "models/glm-5.3/recipes" / name).glob("results/*/run.yaml"))
-    run = yaml.safe_load(path.read_text())
+    directory, run = fixture(tmp_path, run_id)
+    assert directory.parents[1].name == name
     before = copy.deepcopy(run)
-    validate_gpu_allocation(path.parent, run)
-    replay = derive_recipe_allocation(path.parent, run)
+    validate_gpu_allocation(directory, run)
+    replay = derive_recipe_allocation(directory, run)
     assert replay["total_gpus"] == total
     assert replay["operands"] and "/documents/" in replay["operands"][0]["pointer"]
     assert "forge" not in run

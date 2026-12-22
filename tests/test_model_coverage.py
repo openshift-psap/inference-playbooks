@@ -346,8 +346,17 @@ def test_current_repository_models_are_reported_when_untracked():
     )
 
 
-def test_current_repository_kimi_k3_reaches_contributed_without_ci_validation():
-    report = evaluate(build_catalog(REPO), [issue(114, definition(
+@pytest.mark.parametrize(("maturity", "status", "completed"), [
+    ("day-zero", "in-progress", False),
+    ("contributed", "contributed", True),
+    ("validated", "contributed", True),
+])
+def test_kimi_k3_lifecycle_without_independent_evidence(maturity, status, completed):
+    repository = catalog(entry(
+        "kimi-k3", "kimi-k3-vllm-h200-pp2-tp8", version="v0.29.0", engine_version="v0.29.0",
+        maturity=maturity,
+    ))
+    report = evaluate(repository, [issue(114, definition(
         model_id="kimi-k3",
         targets=[{
             "recipe_id": "kimi-k3-vllm-h200-pp2-tp8",
@@ -355,9 +364,9 @@ def test_current_repository_kimi_k3_reaches_contributed_without_ci_validation():
         }],
     ))])
     model = report["models"][0]
-    assert model["status"] == "contributed"
-    assert model["completed"] is True
-    assert model["coverage"]["contributed_or_validated_platforms"] == 1
+    assert model["status"] == status
+    assert model["completed"] is completed
+    assert model["coverage"]["contributed_or_validated_platforms"] == int(completed)
     assert model["coverage"]["independently_validated_platforms"] == 0
     assert "kimi-k3" not in report["untracked_models"]
 
@@ -1478,7 +1487,13 @@ def test_cli_evaluates_issues_file(tmp_path):
     )
 
 
-def test_cli_allow_errors_still_writes_reports(tmp_path):
+@pytest.fixture
+def coverage_repo(tmp_path):
+    from catalog_fixtures import make_catalog_repo
+    return make_catalog_repo(tmp_path / "repository")
+
+
+def test_cli_allow_errors_still_writes_reports(tmp_path, coverage_repo):
     issues = tmp_path / "issues.json"
     issues.write_text(json.dumps([
         issue(301, body=f"{TRACKER_MARKER}\n```yaml\nbad: yaml\n```\n"),
@@ -1486,7 +1501,7 @@ def test_cli_allow_errors_still_writes_reports(tmp_path):
     out = tmp_path / "report.json"
     result = subprocess.run(
         [sys.executable, str(REPO / "tools" / "model_coverage.py"),
-         "--repo", str(REPO), "--issues", str(issues),
+         "--repo", str(coverage_repo), "--issues", str(issues),
          "--allow-errors", "--out", str(out)],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
@@ -1495,12 +1510,12 @@ def test_cli_allow_errors_still_writes_reports(tmp_path):
     assert report["errors"][0]["number"] == 301
 
 
-def test_cli_returns_actionable_failure_for_malformed_issue(tmp_path):
+def test_cli_returns_actionable_failure_for_malformed_issue(tmp_path, coverage_repo):
     issues = tmp_path / "issues.json"
     issues.write_text(json.dumps([issue(300, body=f"{TRACKER_MARKER}\n```yaml\nbad: yaml\n```\n")]))
     result = subprocess.run(
         [sys.executable, str(REPO / "tools" / "model_coverage.py"),
-         "--repo", str(REPO), "--issues", str(issues)],
+         "--repo", str(coverage_repo), "--issues", str(issues)],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     assert result.returncode == 1

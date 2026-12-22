@@ -3,14 +3,15 @@ import copy
 from urllib.parse import urlencode
 
 from playwright.sync_api import expect
+from browser_catalog import measured_run
+from historical_allocation import historical_catalog, materialize
 
 
 def eligible_group(catalog):
-    groups = {}
-    for run in catalog["comparison"]["runs"]:
-        if run["eligibility"]["eligible"]:
-            groups.setdefault((run["workload"]["key"], run["workload"]["harness"]), []).append(run)
-    return next(group for group in groups.values() if len(group) >= 2)
+    group = [run for run in catalog["comparison"]["runs"]
+             if run["eligibility"]["eligible"] and run["workload"]["key"] == "aiperf-agentx-128k"]
+    assert len(group) >= 2
+    return group
 
 def open_inventory(page):
     page.locator('details[data-section="inventory"] > summary').click()
@@ -244,8 +245,10 @@ def test_stale_session_ids_require_explicit_removal(page, served):
     expect(page.get_by_role("button", name="Reset comparison")).to_be_focused()
 
 
-def test_reported_manual_runs_have_disjoint_qualified_graphs_without_cdn(page, served):
-    url, catalog = served
+def test_reported_manual_runs_have_disjoint_qualified_graphs_without_cdn(page, served, tmp_path):
+    url, original = served
+    catalog = historical_catalog(original, materialize(tmp_path))
+    page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     ids = [
         "agentx-20261128-glm53-p2d1-pcp4-dcp4-dep8-mtp-aiperf",
         "agentx-20261128-glm53-dp2-tp4-dcp4-mtp3-aiperf",
@@ -303,12 +306,11 @@ def test_harness_sections_have_independent_graphs_metadata_and_collapse_state(pa
 def test_inventory_pagination_retains_selection_and_collapse(page, served):
     url, original = served
     catalog = copy.deepcopy(original)
-    template = eligible_group(catalog)[0]
-    catalog["comparison"]["runs"] = []
-    for index in range(23):
-        run = copy.deepcopy(template)
-        run["id"] = f"page-run-{index:02d}"
-        catalog["comparison"]["runs"].append(run)
+    entry, = [e for e in catalog["entries"] if e["recipe_id"] == "flash"]
+    entry["evidence"] = []
+    catalog["comparison"]["runs"] = [
+        measured_run(entry, "aiperf", run_id=f"page-run-{index:02d}") for index in range(27)
+    ]
     page.route("**/catalog.json", lambda route: route.fulfill(json=catalog))
     page.goto(url + "/compare.html")
     inventory = page.locator('details[data-section="inventory"]')
@@ -322,10 +324,10 @@ def test_inventory_pagination_retains_selection_and_collapse(page, served):
     expect(inventory.locator(".comparison-run")).to_have_count(10)
     expect(page.get_by_role("button", name="Remove page-run-00", exact=True)).to_be_visible()
     page.get_by_role("button", name="Next page", exact=True).click()
-    expect(inventory.locator(".comparison-run")).to_have_count(3)
+    expect(inventory.locator(".comparison-run")).to_have_count(7)
     expect(page.get_by_role("button", name="Next page", exact=True)).to_be_disabled()
     inventory.locator(":scope > summary").click()
-    page.get_by_label("Add by exact run ID").fill("page-run-22")
+    page.get_by_label("Add by exact run ID").fill("page-run-26")
     page.get_by_role("button", name="Add run", exact=True).click()
     expect(inventory).not_to_have_attribute("open", "")
     inventory.locator(":scope > summary").click()
@@ -334,7 +336,10 @@ def test_inventory_pagination_retains_selection_and_collapse(page, served):
     page.get_by_role("button", name="Previous page", exact=True).click()
     expect(page.get_by_role("checkbox", name="Select page-run-00", exact=True)).to_be_checked()
     page.get_by_label("Runs per page").select_option("25")
-    expect(inventory.locator(".comparison-run")).to_have_count(23)
+    expect(inventory.locator(".comparison-run")).to_have_count(25)
+    page.get_by_role("button", name="Next page", exact=True).click()
+    expect(inventory.locator(".comparison-run")).to_have_count(2)
+    expect(page.get_by_role("checkbox", name="Select page-run-26", exact=True)).to_be_checked()
     page.get_by_label("Workload / harness", exact=True).select_option("ineligible")
     expect(inventory.get_by_role("status")).to_contain_text("Page 1 of 1")
     expect(page.get_by_text("No runs match these filters.", exact=False)).to_be_visible()

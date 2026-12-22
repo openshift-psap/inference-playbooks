@@ -1,7 +1,6 @@
 """v4 contract tests; measurement/compatibility fixtures are deliberately synthetic."""
 import copy
 import json
-import hashlib
 import shutil
 import subprocess
 import sys
@@ -14,48 +13,32 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools'))
 from catalog import build_catalog, build_identity, canonical, site_settings, validation_badge, evidence_attribution
 from render import render_recipe
-
-BUILD = {'source_sha': 'a' * 40, 'dirty': False}
-
-
-@pytest.fixture
-def repo(tmp_path):
-    # Contributor evidence replays its tested Git snapshot. Keep that history
-    # while copying current inputs so tests also exercise uncommitted changes.
-    subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', str(REPO), str(tmp_path)], check=True)
-    for name in ('models', 'schema', 'templates', 'hardware-profiles', 'engine-versions'):
-        shutil.copytree(REPO / name, tmp_path / name)
-    shutil.copyfile(REPO / 'OWNERS', tmp_path / 'OWNERS')
-    return tmp_path
+from catalog_fixtures import BUILD, RECIPE, attach_synthetic_run, make_catalog_repo, repo
+from test_forge_evidence import intake, kpis, parent_intake, variant_intake as forge_variant_intake
+from test_recipe_maturity import validated
 
 
 def catalog(repo=REPO):
     return build_catalog(repo, BUILD)
 
 
-def test_authored_checkpoint_change_retains_historical_evidence(repo):
-    from forge_model_identity import tested_model_identity
-    from recipe_inputs import configuration_digest
-    path = repo / 'models/deepseek-v4.1-flash/recipes/h200-x8-tp8-dspark5/recipe.yaml'
+@pytest.fixture
+def variant_intake(forge_variant_intake):
+    # Complete the intake stub before parent_intake records the tested launch.
+    root, path, *_ = forge_variant_intake
+    make_catalog_repo(root, model_id=path.parents[2].name, recipe_id=path.parent.name)
+    return forge_variant_intake
+
+
+def test_authored_checkpoint_change_retains_historical_evidence(validated):
+    repo, path, _ = validated
     recipe = yaml.safe_load(path.read_text())
-    recipe['authorship'] = {'author': 'thameem-abbas', 'pr': 210}
-    path.write_text(yaml.safe_dump(recipe))
-    model = yaml.safe_load((path.parents[2] / 'model.yaml').read_text())
-    receipt_path = next(path.parent.glob('results/*/forge-import.json'))
-    receipt = json.loads(receipt_path.read_text())
-    receipt['version'] = 2
-    for output in receipt['outputs']:
-        output['configuration_sha256'] = configuration_digest(repo, path, {'stack': 'rhoai', 'version': '3.6'})
-        output['tested_model'] = tested_model_identity(recipe, model)
-    receipt_path.write_text(json.dumps(receipt))
-    subprocess.run(['git', 'add', '.'], cwd=repo, check=True)
-    subprocess.run(['git', '-c', 'commit.gpgsign=false', '-c', 'user.name=Test',
-                    '-c', 'user.email=test@example.com', 'commit', '-qm', 'Reviewed fixture'], cwd=repo, check=True)
-    before = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    before, = catalog(repo)['entries']
+    assert before['evidence']
     assert before['maturity'] == 'validated'
     recipe['serving']['model'] = 'different/checkpoint'
     path.write_text(yaml.safe_dump(recipe))
-    after = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    after, = catalog(repo)['entries']
     assert after['maturity'] == 'day-zero'
     assert after['evidence'] == before['evidence']
 
@@ -91,7 +74,8 @@ def test_featured_catalog_preserves_entries_and_omission(repo, capsys):
     assert 'featured' not in original
     write_settings(repo, {})
     assert catalog(repo) == original
-    entry = next(entry for entry in original['entries'] if not entry['blocked'])
+    entry, = original['entries']
+    assert not entry['blocked']
     featured = {'model_id': entry['model_id'], **entry['platform']}
     for exact in (featured, {**featured, 'recipe_id': entry['recipe_id']}):
         write_settings(repo, {'featured': exact})
@@ -105,30 +89,24 @@ def test_featured_catalog_preserves_entries_and_omission(repo, capsys):
 
 
 def test_blocked_featured_warns(repo, capsys):
-    path = gemma_path(repo)
+    path = repo / RECIPE
     recipe = yaml.safe_load(path.read_text())
     recipe['platforms'][0].update(blocked=True, reason='Synthetic blocked target')
     path.write_text(yaml.safe_dump(recipe))
     original = catalog(repo)
-    entry = next(entry for entry in original['entries'] if entry['blocked'])
+    entry, = original['entries']
+    assert entry['blocked']
     featured = {'model_id': entry['model_id'], **entry['platform'], 'recipe_id': entry['recipe_id']}
     write_settings(repo, {'featured': featured})
     assert catalog(repo)['featured'] == featured
     assert 'featured target unavailable' in capsys.readouterr().err
 
 
-def gemma_path(repo):
-    return next(repo.glob('models/gemma-4/recipes/*/recipe.yaml'))
-
-
 def clone_recipe(repo, name):
-    original = gemma_path(repo)
+    original = repo / RECIPE
     destination = original.parent.parent / name
     shutil.copytree(original.parent, destination)
     recipe = yaml.safe_load(original.read_text())
-    # Synthetic identities must not inherit the source recipe's measured runs.
-    recipe.pop('benchmark_runs', None)
-    recipe['maturity'] = 'day-zero'
     recipe['recipe_id'] = name
     path = destination / 'recipe.yaml'
     path.write_text(yaml.safe_dump(recipe))
@@ -140,7 +118,9 @@ def test_current_entries_follow_repository_inputs():
     assert result['schema_version'] == 2
     recipes = [yaml.safe_load(path.read_text()) for path in REPO.glob('models/*/recipes/*/recipe.yaml')]
     assert len(result['entries']) == sum(len(recipe['platforms']) for recipe in recipes)
-    assert {model['id'] for model in result['models']} == {recipe['model_id'] for recipe in recipes}
+    assert {model['id'] for model in result['models']} == {
+        yaml.safe_load(path.read_text())['model_id'] for path in REPO.glob('models/*/model.yaml')
+    }
     for entry in result['entries']:
         path = REPO / entry['source']['path']
         recipe = yaml.safe_load(path.read_text())
@@ -161,36 +141,38 @@ def test_current_entries_follow_repository_inputs():
     assert len({entry['id'] for entry in result['entries']}) == len(result['entries'])
 
 
-def test_deterministic_exact_artifacts_and_allocation():
-    assert canonical(catalog()) == canonical(catalog())
-    for entry in catalog()['entries']:
+def test_deterministic_exact_artifacts():
+    result = catalog()
+    assert canonical(result) == canonical(catalog())
+    for entry in result['entries']:
         for artifact in entry['artifacts']:
             assert artifact['body'].encode() == (REPO / artifact['source']['path']).read_bytes()
         assert entry['commands'] == []
-    gemma = next(entry for entry in catalog()['entries'] if entry['model_id'] == 'gemma-4')
-    assert gemma['hardware']['data']['accelerators']['count_per_node'] == 8
-    assert gemma['gpu_allocation']['declared_gpus_per_replica'] == 1
+
+
+def test_allocation_distinguishes_replica_from_inventory(repo):
+    entry, = catalog(repo)['entries']
+    assert entry['hardware']['data']['accelerators']['count_per_node'] == 8
+    assert entry['gpu_allocation']['declared_gpus_per_replica'] == 1
 
 
 @pytest.mark.parametrize('quantization', [None, 'FP8'])
 def test_quantization_is_explicit_not_inferred_from_checkpoint(repo, quantization):
-    path = gemma_path(repo)
+    path = repo / RECIPE
     recipe = yaml.safe_load(path.read_text())
     recipe['serving']['model'] = 'synthetic/checkpoint-FP8'
-    recipe.pop('benchmark_runs', None)
-    recipe['maturity'] = 'day-zero'
     if quantization:
         recipe['quantization'] = quantization
     else:
         recipe.pop('quantization', None)
     path.write_text(yaml.safe_dump(recipe))
     render_recipe(repo, path)
-    entry = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    entry, = catalog(repo)['entries']
     assert entry['quantization'] == quantization
 
 
 def test_quickstart_commands_and_expected_results_retain_source(repo):
-    path = gemma_path(repo)
+    path = repo / RECIPE
     recipe = yaml.safe_load(path.read_text())
     notes_path = path.parent / recipe['notes']
     notes = yaml.safe_load(notes_path.read_text())
@@ -199,13 +181,13 @@ def test_quickstart_commands_and_expected_results_retain_source(repo):
         {'step': 'Inspect', 'commands': 'oc get pods\noc get services', 'expected': 'Inspect the status.'},
     ]
     notes_path.write_text(yaml.safe_dump(notes))
-    entry = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    entry, = catalog(repo)['entries']
     assert entry['notes']['quickstart'] == notes['quickstart']
 
 
 @pytest.mark.parametrize('field, value', [('commands', ''), ('expected', ''), ('commands', ['oc get pods']), ('expected', 42)])
 def test_invalid_quickstart_fields_fail_validation(repo, field, value):
-    path = gemma_path(repo)
+    path = repo / RECIPE
     recipe = yaml.safe_load(path.read_text())
     notes_path = path.parent / recipe['notes']
     notes = yaml.safe_load(notes_path.read_text())
@@ -252,7 +234,7 @@ def test_custom_labels_round_trip_preserves_deployment_and_evidence(repo):
 
 @pytest.mark.parametrize('labels', [None, ['duplicate', 'duplicate'], ['latency-oriented'], ['Invalid']])
 def test_invalid_custom_labels_fail_catalog(repo, labels):
-    path = gemma_path(repo)
+    path = repo / RECIPE
     recipe = yaml.safe_load(path.read_text())
     recipe['custom_labels'] = labels
     path.write_text(yaml.safe_dump(recipe))
@@ -261,7 +243,7 @@ def test_invalid_custom_labels_fail_catalog(repo, labels):
 
 
 def test_profile_identity_is_not_erased_by_accelerator_group(repo):
-    original_id = yaml.safe_load(gemma_path(repo).read_text())['recipe_id']
+    original_id = yaml.safe_load((repo / RECIPE).read_text())['recipe_id']
     path, recipe = clone_recipe(repo, 'synthetic-other-profile')
     profile = yaml.safe_load((repo / recipe['hardware_profile']).read_text())
     profile['profile_id'] = 'synthetic-profile'
@@ -278,11 +260,12 @@ def test_profile_identity_is_not_erased_by_accelerator_group(repo):
 def test_mi355x_profile_is_exposed_in_catalog(repo):
     path, recipe = clone_recipe(repo, 'synthetic-mi355x')
     recipe['hardware_profile'] = 'hardware-profiles/amd-mi355x-oam-8x-r1.yaml'
+    shutil.copyfile(REPO / recipe['hardware_profile'], repo / recipe['hardware_profile'])
     path.write_text(yaml.safe_dump(recipe))
     _, errors = render_recipe(repo, path)
     assert not errors, errors
 
-    entry = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    entry, = [e for e in catalog(repo)['entries'] if e['recipe_id'] == recipe['recipe_id']]
     assert entry['hardware']['data']['accelerators']['vendor'] == 'amd'
     assert entry['hardware']['data']['accelerators']['model'] == 'MI355X'
 
@@ -292,7 +275,7 @@ def test_blocked_platform_and_optional_notes(repo):
     recipe.pop('notes', None)
     recipe['platforms'][0].update(blocked=True, reason='Explicit synthetic blocker')
     path.write_text(yaml.safe_dump(recipe))
-    entry = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == recipe['recipe_id'])
+    entry, = [e for e in catalog(repo)['entries'] if e['recipe_id'] == recipe['recipe_id']]
     assert entry['blocked'] and entry['reason'] == 'Explicit synthetic blocker'
     assert entry['artifacts'] == [] and entry['notes'] is None
 
@@ -310,10 +293,10 @@ def test_model_without_recipes_and_empty_catalog(tmp_path):
 
 @pytest.mark.parametrize('kind', ['duplicate-key', 'duplicate-entry', 'missing-ref', 'malformed'])
 def test_required_input_failures_are_visible(repo, kind):
-    path = gemma_path(repo)
+    path = repo / RECIPE
     recipe = yaml.safe_load(path.read_text())
     if kind == 'duplicate-key':
-        path.write_text(path.read_text() + '\nmodel_id: gemma-4\n')
+        path.write_text(path.read_text() + '\nmodel_id: synthetic\n')
     elif kind == 'duplicate-entry':
         recipe['platforms'].append(recipe['platforms'][0])
         path.write_text(yaml.safe_dump(recipe))
@@ -326,8 +309,9 @@ def test_required_input_failures_are_visible(repo, kind):
         catalog(repo)
 
 
-def synthetic_evidence():
-    entry = copy.deepcopy(catalog()['entries'][0])
+@pytest.fixture
+def synthetic_evidence(repo):
+    entry, = catalog(repo)['entries']
     entry['maturity'] = 'validated'
     entry['engine'] = {'state': 'resolved', 'version': '0.24.0'}
     entry['compatibility_signature'].update(model_revision='synthetic-model-revision', workload_sha256='b' * 64)
@@ -337,8 +321,8 @@ def synthetic_evidence():
     return entry, [{'run': {'run_id': 'synthetic-run', 'environment': environment}}]
 
 
-def test_badges_preserve_cross_stack_attribution_and_earlier_engine():
-    entry, evidence = synthetic_evidence()
+def test_badges_preserve_cross_stack_attribution_and_earlier_engine(synthetic_evidence):
+    entry, evidence = synthetic_evidence
     badge = validation_badge(entry, evidence)
     assert badge['state'] == 'same-engine' and badge['tested_platform']['stack'] == 'rhoai'
     assert badge['tested_platform'] != entry['platform']
@@ -349,8 +333,8 @@ def test_badges_preserve_cross_stack_attribution_and_earlier_engine():
 
 @pytest.mark.parametrize('origin', ['same', 'stack', 'version', 'legacy', 'missing', 'conflicting', 'incomplete'])
 @pytest.mark.parametrize('proof', ['proven', 'unproven', 'mismatch'])
-def test_per_run_attribution_is_independent_and_preserves_evidence(origin, proof):
-    entry, evidence = synthetic_evidence()
+def test_per_run_attribution_is_independent_and_preserves_evidence(synthetic_evidence, origin, proof):
+    entry, evidence = synthetic_evidence
     item = evidence[0]
     run = item['run']
     platform = copy.deepcopy(entry['platform'])
@@ -416,8 +400,8 @@ def test_catalog_projection_attribution_does_not_mutate_recorded_runs():
 
 
 @pytest.mark.parametrize('failure', ['unknown-engine', 'opaque-engine', 'config-mismatch', 'no-model-revision', 'no-digest', 'unvalidated'])
-def test_badges_do_not_inherit_without_proof(failure):
-    entry, evidence = synthetic_evidence()
+def test_badges_do_not_inherit_without_proof(synthetic_evidence, failure):
+    entry, evidence = synthetic_evidence
     if failure == 'unknown-engine': entry['engine']['state'] = 'unknown'
     elif failure == 'opaque-engine': entry['engine']['version'] = '0.25.0+vendor.1'
     elif failure == 'config-mismatch': evidence[0]['run']['environment']['catalog_compatibility']['parallelism'] = {'tp': 99}
@@ -435,43 +419,27 @@ def test_stdout_is_json_and_does_not_modify_tracked_catalog(tmp_path):
     assert all((entry['source']['url'] is None) == dirty for entry in json.loads(result.stdout)['entries'])
 
 
-def test_old_snapshot_claims_do_not_become_current_evidence(repo):
-    original = json.loads((REPO / 'tests/fixtures/pr17-original-catalog.json').read_text())
-    assert original['models'][0]['validated'] is True
-    for path in repo.glob('models/*/recipes/*/recipe.yaml'):
-        recipe = yaml.safe_load(path.read_text())
-        recipe.pop('benchmark_runs', None)
-        path.write_text(yaml.safe_dump(recipe))
-    assert all(entry['validation']['state'] == 'none' and not entry['evidence'] for entry in catalog(repo)['entries'])
+@pytest.fixture
+def snapshot_repo(tmp_path):
+    # Match the historical model identity without supplying any current runs.
+    return make_catalog_repo(tmp_path, model_id='glm-5.2')
 
 
-def attach_synthetic_run(repo):
-    path = gemma_path(repo)
-    recipe = yaml.safe_load(path.read_text())
-    directory = path.parent / 'results/synthetic-run'
-    directory.mkdir(parents=True)
-    raw = b'{"zero":0,"synthetic":true}\n'
-    (directory / 'raw.json').write_bytes(raw)
-    profile = yaml.safe_load((repo / recipe['hardware_profile']).read_text())
-    run = {'schema_version': 1, 'run_id': 'synthetic-run', 'recipe_id': recipe['recipe_id'],
-           'deployment_scope': recipe['deployment']['scope'], 'hardware_profile': recipe['hardware_profile'],
-           'hardware_profile_revision': profile['profile_revision'], 'harness': 'synthetic-fixture', 'result': 'result.json',
-           'artifacts': [{'type': 'raw-output', 'path': 'raw.json', 'checksum': 'sha256:' + hashlib.sha256(raw).hexdigest()}]}
-    result = {'schema_version': 1, 'run_id': 'synthetic-run', 'deployment_scope': run['deployment_scope'],
-              'accelerator_key': profile['accelerator_key'], 'metrics': {
-                  'zero': {'value': 0, 'unit': None, 'statistic': 'unknown-statistic', 'alien': 'kept'}, 'missing': None},
-              'raw_metrics': {'unfamiliar': 'preserved'}}
-    (directory / 'run.yaml').write_text(yaml.safe_dump(run))
-    (directory / 'result.json').write_text(json.dumps(result))
-    recipe['benchmark_runs'] = ['results/synthetic-run/run.yaml']
-    path.write_text(yaml.safe_dump(recipe))
-    return directory, run, result
+def test_old_snapshot_claims_do_not_become_current_evidence(snapshot_repo):
+    snapshot = snapshot_repo / 'catalog/catalog.json'
+    snapshot.parent.mkdir()
+    shutil.copyfile(REPO / 'tests/fixtures/pr17-original-catalog.json', snapshot)
+    entry, = catalog(snapshot_repo)['entries']
+    original = json.loads(snapshot.read_text())
+    assert any(model['id'] == entry['model_id'] and model['validated'] is True for model in original['models'])
+    assert entry['validation']['state'] == 'none'
+    assert entry['evidence'] == []
 
 
 def test_only_referenced_metrics_preserve_zero_unknown_and_raw_content(repo):
     directory, run, result = attach_synthetic_run(repo)
     (directory / 'unreferenced.json').write_text('{"metrics":{"fabricated":9999}}')
-    entry = next(entry for entry in catalog(repo)['entries'] if entry['recipe_id'] == run['recipe_id'])
+    entry, = catalog(repo)['entries']
     evidence = entry['evidence'][0]
     assert evidence['result'] == result
     assert evidence['run'] == run
