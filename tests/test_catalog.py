@@ -435,14 +435,55 @@ def test_stdout_is_json_and_does_not_modify_tracked_catalog(tmp_path):
     assert all((entry['source']['url'] is None) == dirty for entry in json.loads(result.stdout)['entries'])
 
 
-def test_old_snapshot_claims_do_not_become_current_evidence(repo):
-    original = json.loads((REPO / 'tests/fixtures/pr17-original-catalog.json').read_text())
-    assert original['models'][0]['validated'] is True
-    for path in repo.glob('models/*/recipes/*/recipe.yaml'):
-        recipe = yaml.safe_load(path.read_text())
-        recipe.pop('benchmark_runs', None)
-        path.write_text(yaml.safe_dump(recipe))
-    assert all(entry['validation']['state'] == 'none' and not entry['evidence'] for entry in catalog(repo)['entries'])
+@pytest.fixture
+def snapshot_repo(tmp_path):
+    for name in ('schema', 'templates', 'engine-versions'):
+        shutil.copytree(REPO / name, tmp_path / name)
+
+    def write(relative, data):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(data))
+        return path
+
+    # Match the historical model identity, but supply no current benchmark runs.
+    write('models/glm-5.2/model.yaml', {
+        'schema_version': 2, 'model_id': 'glm-5.2', 'name': 'Synthetic GLM',
+        'family': 'Synthetic', 'quantizations': [{'name': 'FP8'}],
+        'source': 'huggingface', 'huggingface_id': 'example/synthetic',
+        'model_type': 'synthetic', 'architectures': ['SyntheticForCausalLM'],
+    })
+    profile = 'hardware-profiles/h200.yaml'
+    write(profile, {
+        'schema_version': 1, 'kind': 'hardware-profile', 'profile_id': 'h200',
+        'profile_revision': 1, 'accelerator_key': 'nvidia-h200-x8',
+        'correction_log': [{'revision': 1, 'summary': 'Synthetic profile'}],
+        'accelerators': {'vendor': 'nvidia', 'model': 'h200', 'count_per_node': 8},
+    })
+    directory = Path('models/glm-5.2/recipes/synthetic')
+    write(directory / 'platforms/rhoai-3.6.yaml', {})
+    path = write(directory / 'recipe.yaml', {
+        'schema_version': 4, 'recipe_id': 'synthetic', 'model_id': 'glm-5.2',
+        'platforms': [{'stack': 'rhoai', 'version': '3.6', 'overrides': 'platforms/rhoai-3.6.yaml'}],
+        'hardware_profile': profile, 'workload_profile': 'guidellm-8k1k',
+        'deployment_mode': 'tp8', 'optimization_intent': 'latency', 'maturity': 'day-zero',
+        'deployment': {'scope': 'single-node'},
+        'serving': {'image_selection': 'controller', 'model': 'example/synthetic',
+                    'parallelism': {'mode': 'tp', 'tp': 8}, 'args': [], 'port': 8000},
+    })
+    render_recipe(tmp_path, path)
+    return tmp_path
+
+
+def test_old_snapshot_claims_do_not_become_current_evidence(snapshot_repo):
+    snapshot = snapshot_repo / 'catalog/catalog.json'
+    snapshot.parent.mkdir()
+    shutil.copyfile(REPO / 'tests/fixtures/pr17-original-catalog.json', snapshot)
+    entry, = catalog(snapshot_repo)['entries']
+    original = json.loads(snapshot.read_text())
+    assert any(model['id'] == entry['model_id'] and model['validated'] is True for model in original['models'])
+    assert entry['validation']['state'] == 'none'
+    assert entry['evidence'] == []
 
 
 def attach_synthetic_run(repo):
