@@ -1,0 +1,177 @@
+schema_version: 2
+evidence_source: local-guidellm
+run_id: recipe-port-20261217-playbook_recipe-port_01a284bd-24c6-7009-a6a3-2e3460efd019-1797523318-guidellm-8k1k
+recipe_id: b200-x1-fp8-tp1-8k1k
+deployment_scope: single-node
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+hardware_profile_revision: 1
+platform:
+  stack: vllm
+  version: v0.31.0
+harness: guidellm
+result: result.json
+command: '["guidellm", "run", "--backend", "kind=openai_http,target=$(ENDPOINT),model=$(MODEL)", "--tokenizer", "kind=huggingface_auto,model=$(TOKENIZER)", "--data", "kind=synthetic_text,prompt_tokens=8000,output_tokens=1000", "--profile", "{\"kind\":\"concurrent\",\"streams\":[1,4,16,32,64,128]}", "--constraint", "kind=max_duration,seconds=300", "--output", "kind=json,path=/results/guidellm-8k1k.json", "--output", "kind=csv,path=/results/guidellm-8k1k.csv", "--metrics", "kind=generative,sample_size=0"]'
+workload:
+  profile: guidellm-8k1k
+  source: openshift-psap/inference-playbooks@71f55b0b5dbc51fface35740fcde21e7924fdc2f:benchmarks/manifests/guidellm-8k1k-job.yaml
+  job: benchmarks/guidellm-8k1k-job.yaml
+  concurrencies:
+  - 1
+  - 4
+  - 16
+  - 32
+  - 64
+  - 128
+  harness_image: ghcr.io/vllm-project/guidellm@sha256:15372f9f3f407366495470706b7a07f64addcce5d134a49cab64149b44ab1233
+environment:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_digest: sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  vllm_version: 0.31.0
+  platform:
+    stack: vllm
+    version: v0.31.0
+  model: Qwen/Qwen3-14B-FP8
+  model_revision: 9a283b4a5efbc09ce247e0ae5b02b744739e525a
+  served_model: Qwen/Qwen3-14B-FP8
+  validation_origin: recipe-port
+  rig_adaptations:
+  - env HF_HOME=/home/nobody/.cache/huggingface set
+  - env HF_HUB_OFFLINE=0 set
+  - env HOME=/home/nobody/.cache set
+  - nodeAffinity kubernetes.io/hostname NotIn <a node the rig excluded> set (rig.avoid_nodes)
+  - nodeSelector nvidia.com/gpu.product=NVIDIA-B200 set (the declared GPU product)
+  - pod securityContext.runAsUser=65534 dropped (the namespace assigns it)
+  catalog_compatibility:
+    model_id: qwen3-14b
+    checkpoint: Qwen/Qwen3-14B-FP8
+    model_revision: 9a283b4a5efbc09ce247e0ae5b02b744739e525a
+    hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+    hardware_profile_revision: 1
+    hardware_sha256: eef4ad9eecbd67244f11053f9a4e5d7b0f5192dcd5a64e721ebaae60e806d1e6
+    scope: single-node
+    parallelism:
+      mode: tp
+      tp: 1
+      pp: 1
+      dp: 1
+    workload_profile: guidellm-8k1k
+    workload_sha256: 2bc27c03e9f93b795b25b1580fd5462f57e635a683ca0c05a4c0ac8b1b80cdbe
+    serving:
+      model: Qwen/Qwen3-14B-FP8
+      parallelism:
+        mode: tp
+        tp: 1
+        pp: 1
+        dp: 1
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+        limits:
+          cpu: '32'
+          memory: 512Gi
+      env: []
+      port: 8000
+    roles:
+      serving:
+      - flag: --enable-auto-tool-choice
+        required: true
+        why: Upstream's recipe ships automatic tool choice for this model, and the pinned single_node_tp rendering for b200 carries it; the port changes nothing about it.
+      - flag: --tool-call-parser
+        required: true
+        why: Upstream's recipe pairs automatic tool choice with the Hermes parser, and the pinned rendering carries the same value; the port changes nothing about it.
+        value: hermes
+      - flag: --revision
+        value: 9a283b4a5efbc09ce247e0ae5b02b744739e525a
+        required: true
+        why: Pins the checkpoint commit this recipe was validated against.
+    storage:
+      type: pvc
+      pvc:
+        name: qwen3-14b-weights
+    final_runtime:
+    - name: vllm
+      command:
+      - /bin/bash
+      - -c
+      - 'vllm serve "$@"
+
+        '
+      - --
+      args:
+      - Qwen/Qwen3-14B-FP8
+      - --served-model-name=Qwen/Qwen3-14B-FP8
+      - --enable-auto-tool-choice
+      - --tool-call-parser=hermes
+      - --revision=9a283b4a5efbc09ce247e0ae5b02b744739e525a
+      env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: hf-token
+            key: HF_TOKEN
+      ports:
+      - name: http
+        containerPort: 8000
+        protocol: TCP
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+          nvidia.com/gpu: '1'
+        limits:
+          cpu: '32'
+          memory: 512Gi
+          nvidia.com/gpu: '1'
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+      startupProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        failureThreshold: 60
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        timeoutSeconds: 10
+        failureThreshold: 5
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 10
+        timeoutSeconds: 5
+      volumeMounts:
+      - name: hf-cache
+        mountPath: /home/nobody/.cache
+      - name: tmp
+        mountPath: /tmp
+    volume_bindings:
+    - - name: hf-cache
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+    model_storage: []
+artifacts:
+- type: raw-output
+  path: raw/guidellm-8k1k.json
+  checksum: sha256:82c774d223244f883283db988565cdaaf5288644ef3303b47df05d6a6e6f877f
+  size_bytes: 8578129
+  description: 'GuideLLM''s JSON report, as GuideLLM wrote it. GuideLLM ran with --metrics sample_size=0: every request is in the report with all its timings, token counts, status and error, but without its prompt (request_args), output, reasoning_output or tool_calls. The prompts are GuideLLM''s seeded synthetic data and regenerate from the report''s args; the outputs are not kept.'
+- type: other
+  path: accuracy.json
+  checksum: sha256:8d7fecd482d352c63a28d81c3bd3b91e86b92e0710ce0b793ef4895a3be648d5
+  description: lm-eval scores against the reference, tolerance and verdict
+- type: other
+  path: served-manifest.json
+  checksum: sha256:a2c019d335f328f9b8ec92cd7b8fb0e5a3f192a2b9dfd3891ee3aa596e23e5e3
+  description: the rendered Deployment as served, with the rig's adaptations
+crucible:
+  run_id: playbook_recipe-port_01a284bd-24c6-7009-a6a3-2e3460efd019-1797523318
+  playbook: recipe-port
