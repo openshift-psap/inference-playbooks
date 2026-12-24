@@ -1,0 +1,205 @@
+{
+  "chat": {
+    "max_gen_toks": null,
+    "reference": {
+      "gsm8k": 0.6664139499620925,
+      "ifeval": 0.8188539741219963,
+      "minerva_math500": 0.388,
+      "mmlu_pro": 0.3896276595744681
+    },
+    "rhaiis": {
+      "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-chat-completions --model_args model=LiquidAI/LFM2.5-1.2B-Instruct,base_url=http://rp-d7227ad559-serve.rig-namespace.svc.cluster.local:8000/v1/chat/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600,max_images=1 --tasks gsm8k,mmlu_pro,minerva_math500,ifeval --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code --apply_chat_template --fewshot_as_multiturn true",
+      "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+      "interface": "chat-completions",
+      "job": "rp-d7227ad559-eval-chat",
+      "log": "evidence/logs/rp-d7227ad559-eval-chat.log",
+      "scores": {
+        "gsm8k": {
+          "metric": "exact_match,flexible-extract",
+          "samples": 1319,
+          "stderr": 0.012994634003332763,
+          "value": 0.66565579984837
+        },
+        "ifeval": {
+          "metric": "prompt_level_strict_acc,none",
+          "samples": 541,
+          "stderr": 0.016236272672335777,
+          "value": 0.8280961182994455
+        },
+        "minerva_math500": {
+          "metric": "math_verify,none",
+          "samples": 500,
+          "stderr": 0.021772369465547118,
+          "value": 0.384
+        },
+        "mmlu_pro": {
+          "metric": "exact_match,custom-extract",
+          "samples": null,
+          "stderr": 0.004327893892652021,
+          "value": 0.39253656914893614
+        }
+      }
+    },
+    "single_turn_fewshot": null,
+    "upstream": {
+      "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-chat-completions --model_args model=LiquidAI/LFM2.5-1.2B-Instruct,base_url=http://rp-d7227ad559-ref.rig-namespace.svc.cluster.local:8000/v1/chat/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600,max_images=1 --tasks gsm8k,mmlu_pro,minerva_math500,ifeval --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code --apply_chat_template --fewshot_as_multiturn true",
+      "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+      "interface": "chat-completions",
+      "job": "rp-d7227ad559-eval-ref-chat",
+      "log": "evidence/logs/rp-d7227ad559-eval-ref-chat.log",
+      "scores": {
+        "gsm8k": {
+          "metric": "exact_match,flexible-extract",
+          "samples": 1319,
+          "stderr": 0.01298728213141081,
+          "value": 0.6664139499620925
+        },
+        "ifeval": {
+          "metric": "prompt_level_strict_acc,none",
+          "samples": 541,
+          "stderr": 0.01657374894371447,
+          "value": 0.8188539741219963
+        },
+        "minerva_math500": {
+          "metric": "math_verify,none",
+          "samples": 500,
+          "stderr": 0.021814300984787705,
+          "value": 0.388
+        },
+        "mmlu_pro": {
+          "metric": "exact_match,custom-extract",
+          "samples": null,
+          "stderr": 0.0043188246197807135,
+          "value": 0.3896276595744681
+        }
+      }
+    }
+  },
+  "comparison": [
+    {
+      "delta": -0.0030326004548900665,
+      "interface": "completions",
+      "metric": "exact_match,flexible-extract",
+      "ours": 0.5564821834723275,
+      "reference": 0.5595147839272175,
+      "task": "gsm8k",
+      "two_sigma": 0.03869132950140956
+    },
+    {
+      "delta": -0.0007581501137224889,
+      "interface": "chat-completions",
+      "metric": "exact_match,flexible-extract",
+      "ours": 0.66565579984837,
+      "reference": 0.6664139499620925,
+      "task": "gsm8k",
+      "two_sigma": 0.036743979645184575
+    },
+    {
+      "delta": 0.009242144177449174,
+      "interface": "chat-completions",
+      "metric": "prompt_level_strict_acc,none",
+      "ours": 0.8280961182994455,
+      "reference": 0.8188539741219963,
+      "task": "ifeval",
+      "two_sigma": 0.046402831997183716
+    },
+    {
+      "delta": -0.0040000000000000036,
+      "interface": "chat-completions",
+      "metric": "math_verify,none",
+      "ours": 0.384,
+      "reference": 0.388,
+      "task": "minerva_math500",
+      "two_sigma": 0.06164088901367982
+    },
+    {
+      "delta": 0.0029089095744680438,
+      "interface": "chat-completions",
+      "metric": "exact_match,custom-extract",
+      "ours": 0.39253656914893614,
+      "reference": 0.3896276595744681,
+      "task": "mmlu_pro",
+      "two_sigma": 0.012228313316639983
+    }
+  ],
+  "gate": {
+    "by_task": {
+      "ifeval": 0.06,
+      "minerva_math500": 0.065
+    },
+    "floor_by_task": {
+      "mmlu_pro": 0.2
+    },
+    "max_detectable_drop": 0.05,
+    "min_reference_score": 0.1,
+    "tolerance_abs": 0.02
+  },
+  "interface_tasks": {
+    "chat-completions": [
+      "gsm8k",
+      "mmlu_pro",
+      "minerva_math500",
+      "ifeval"
+    ],
+    "completions": [
+      "gsm8k"
+    ]
+  },
+  "pass": true,
+  "plan": {
+    "extra_tasks": [],
+    "reference": "upstream-image-ab"
+  },
+  "problems": [],
+  "raw_outputs": {
+    "eval-chat/LiquidAI__LFM2.5-1.2B-Instruct__results_2026-12-24T04-13-14.443955.json": "1e0fdccf8d02e0ae39f68e6204f45f99641fb1f44a663fb30a7589e940c591bd",
+    "eval-chat/pip-freeze.txt": "68fabd881b9f9bacf5618864253f3fc494a22fae07bbd8e15cfcfdb271a646f6",
+    "eval-ref-chat/LiquidAI__LFM2.5-1.2B-Instruct__results_2026-12-24T04-55-34.173327.json": "5ae88f695a9450cba763cef962bd81f7e0d51ba4010a5dca5df2f8e830f51bb2",
+    "eval-ref-chat/pip-freeze.txt": "68fabd881b9f9bacf5618864253f3fc494a22fae07bbd8e15cfcfdb271a646f6",
+    "eval-ref/LiquidAI__LFM2.5-1.2B-Instruct__results_2026-12-24T04-48-34.580282.json": "692e37503a69b7e3c97a1d1078a45ba415e6ac49e670abd9263d84975bbfa070",
+    "eval-ref/pip-freeze.txt": "68fabd881b9f9bacf5618864253f3fc494a22fae07bbd8e15cfcfdb271a646f6",
+    "eval/LiquidAI__LFM2.5-1.2B-Instruct__results_2026-12-24T04-06-57.730571.json": "50db681f223db18734551b77747f0975a48f2ca8a5213f9e39d77a29c7aa739a",
+    "eval/pip-freeze.txt": "68fabd881b9f9bacf5618864253f3fc494a22fae07bbd8e15cfcfdb271a646f6"
+  },
+  "reference": {
+    "gsm8k": 0.5595147839272175
+  },
+  "reference_image": "docker.io/vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3",
+  "rhaiis": {
+    "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-completions --model_args model=LiquidAI/LFM2.5-1.2B-Instruct,base_url=http://rp-d7227ad559-serve.rig-namespace.svc.cluster.local:8000/v1/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600 --tasks gsm8k --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code",
+    "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+    "interface": "completions",
+    "job": "rp-d7227ad559-eval",
+    "log": "evidence/logs/rp-d7227ad559-eval.log",
+    "scores": {
+      "gsm8k": {
+        "metric": "exact_match,flexible-extract",
+        "samples": 1319,
+        "stderr": 0.013684327592606165,
+        "value": 0.5564821834723275
+      }
+    }
+  },
+  "tasks": [
+    "gsm8k",
+    "mmlu_pro",
+    "minerva_math500",
+    "ifeval"
+  ],
+  "tolerance_abs": 0.02,
+  "upstream": {
+    "command": "set -e; python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --no-cache-dir 'lm_eval[api,math,ifeval] @ https://github.com/EleutherAI/lm-evaluation-harness/archive/8a07e1110d060de48cfc7a9a7987b7659060b60b.tar.gz' pillow; /tmp/venv/bin/pip freeze > /results/pip-freeze.txt; /tmp/venv/bin/lm_eval --model local-completions --model_args model=LiquidAI/LFM2.5-1.2B-Instruct,base_url=http://rp-d7227ad559-ref.rig-namespace.svc.cluster.local:8000/v1/completions,tokenized_requests=False,tokenizer_backend=None,num_concurrent=256,max_retries=3,timeout=600 --tasks gsm8k --seed 0,1234,1234,1234 --output_path /results --confirm_run_unsafe_code",
+    "image": "registry.access.redhat.com/ubi9/python-312:1-1795522683@sha256:5a0471c98fc10017d011c16b7615cd1d7f157d796f89eb4900ca0dc6c87384cf",
+    "interface": "completions",
+    "job": "rp-d7227ad559-eval-ref",
+    "log": "evidence/logs/rp-d7227ad559-eval-ref.log",
+    "scores": {
+      "gsm8k": {
+        "metric": "exact_match,flexible-extract",
+        "samples": 1319,
+        "stderr": 0.013674572131693886,
+        "value": 0.5595147839272175
+      }
+    }
+  }
+}
