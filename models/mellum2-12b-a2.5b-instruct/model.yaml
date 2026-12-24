@@ -1,0 +1,12 @@
+schema_version: 2
+model_id: mellum2-12b-a2.5b-instruct
+name: Mellum2-12B-A2.5B-Instruct
+family: JetBrains
+huggingface_id: JetBrains/Mellum2-12B-A2.5B-Instruct
+source: huggingface
+model_type: mellum
+architectures:
+- MellumForCausalLM
+quantizations:
+- name: BF16
+  huggingface_id: JetBrains/Mellum2-12B-A2.5B-Instruct

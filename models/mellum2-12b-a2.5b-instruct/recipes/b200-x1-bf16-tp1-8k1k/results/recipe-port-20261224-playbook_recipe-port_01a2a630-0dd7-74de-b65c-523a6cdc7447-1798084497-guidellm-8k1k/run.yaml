@@ -1,0 +1,186 @@
+schema_version: 2
+evidence_source: local-guidellm
+run_id: recipe-port-20261224-playbook_recipe-port_01a2a630-0dd7-74de-b65c-523a6cdc7447-1798084497-guidellm-8k1k
+recipe_id: b200-x1-bf16-tp1-8k1k
+deployment_scope: single-node
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+hardware_profile_revision: 1
+platform:
+  stack: vllm
+  version: v0.31.0
+harness: guidellm
+result: result.json
+command: '["guidellm", "run", "--backend", "kind=openai_http,target=$(ENDPOINT),model=$(MODEL)", "--tokenizer", "kind=huggingface_auto,model=$(TOKENIZER)", "--data", "kind=synthetic_text,prompt_tokens=8000,output_tokens=1000", "--profile", "{\"kind\":\"concurrent\",\"streams\":[1,4,16,32,64,128]}", "--constraint", "kind=max_duration,seconds=300", "--output", "kind=json,path=/results/guidellm-8k1k.json", "--output", "kind=csv,path=/results/guidellm-8k1k.csv", "--metrics", "kind=generative,sample_size=0"]'
+workload:
+  profile: guidellm-8k1k
+  source: openshift-psap/inference-playbooks@a3689274d5ef8a149dbeb6a78154f20138eb814c:benchmarks/manifests/guidellm-8k1k-job.yaml
+  job: benchmarks/guidellm-8k1k-job.yaml
+  concurrencies:
+  - 1
+  - 4
+  - 16
+  - 32
+  - 64
+  - 128
+  harness_image: ghcr.io/vllm-project/guidellm@sha256:15372f9f3f407366495470706b7a07f64addcce5d134a49cab64149b44ab1233
+environment:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_digest: sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  vllm_version: 0.31.0
+  platform:
+    stack: vllm
+    version: v0.31.0
+  model: JetBrains/Mellum2-12B-A2.5B-Instruct
+  model_revision: 273d9c1c6882ac8e1562e5b7e043857d35a787b6
+  served_model: JetBrains/Mellum2-12B-A2.5B-Instruct
+  validation_origin: recipe-port
+  rig_adaptations:
+  - env HF_HOME=/home/nobody/.cache/huggingface set
+  - env HF_HUB_OFFLINE=0 set
+  - env HOME=/home/nobody/.cache set
+  - nodeAffinity kubernetes.io/hostname NotIn <a node the rig excluded> set (rig.avoid_nodes)
+  - nodeSelector nvidia.com/gpu.product=NVIDIA-B200 set (the declared GPU product)
+  - pod securityContext.runAsUser=65534 dropped (the namespace assigns it)
+  catalog_compatibility:
+    model_id: mellum2-12b-a2.5b-instruct
+    checkpoint: JetBrains/Mellum2-12B-A2.5B-Instruct
+    model_revision: 273d9c1c6882ac8e1562e5b7e043857d35a787b6
+    hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+    hardware_profile_revision: 1
+    hardware_sha256: eef4ad9eecbd67244f11053f9a4e5d7b0f5192dcd5a64e721ebaae60e806d1e6
+    scope: single-node
+    parallelism:
+      mode: tp
+      tp: 1
+      pp: 1
+      dp: 1
+    workload_profile: guidellm-8k1k
+    workload_sha256: 2bc27c03e9f93b795b25b1580fd5462f57e635a683ca0c05a4c0ac8b1b80cdbe
+    serving:
+      model: JetBrains/Mellum2-12B-A2.5B-Instruct
+      parallelism:
+        mode: tp
+        tp: 1
+        pp: 1
+        dp: 1
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+        limits:
+          cpu: '32'
+          memory: 512Gi
+      env: []
+      port: 8000
+    roles:
+      serving:
+      - flag: --max-model-len
+        required: true
+        why: 'Serves the checkpoint''s native 131,072-token context: REQUEST.json asks for context_length full, the checkpoint''s config.json has max_position_embeddings 131072, and SIZING confirms the full context fits on one B200 (weights 23 + reserve 8 + unmodeled-KV headroom 4 GiB, 133 GiB headroom), so the context is served native, not capped'
+        value: '131072'
+      - flag: --trust-remote-code
+        required: true
+        why: 'Carried verbatim from the upstream base: MellumForCausalLM (model_type mellum) is served through remote code, which vLLM only loads with this flag'
+      - flag: --enable-auto-tool-choice
+        required: true
+        why: 'Carried verbatim from the upstream base''s tool-calling feature: enables the auto function-calling path the recipe declares for this checkpoint'
+      - flag: --tool-call-parser
+        required: true
+        why: 'Carried verbatim from the upstream base''s tool-calling feature: the Hermes parser matches the checkpoint''s ChatML-style template, whose assistant branch emits Hermes-format tool calls'
+        value: hermes
+      - flag: --revision
+        value: 273d9c1c6882ac8e1562e5b7e043857d35a787b6
+        required: true
+        why: Pins the checkpoint commit this recipe was validated against.
+    storage:
+      type: pvc
+      pvc:
+        name: mellum2-12b-a2.5b-instruct-weights
+    final_runtime:
+    - name: vllm
+      command:
+      - /bin/bash
+      - -c
+      - 'vllm serve "$@"
+
+        '
+      - --
+      args:
+      - JetBrains/Mellum2-12B-A2.5B-Instruct
+      - --served-model-name=JetBrains/Mellum2-12B-A2.5B-Instruct
+      - --max-model-len=131072
+      - --trust-remote-code
+      - --enable-auto-tool-choice
+      - --tool-call-parser=hermes
+      - --revision=273d9c1c6882ac8e1562e5b7e043857d35a787b6
+      env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: hf-token
+            key: HF_TOKEN
+      ports:
+      - name: http
+        containerPort: 8000
+        protocol: TCP
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+          nvidia.com/gpu: '1'
+        limits:
+          cpu: '32'
+          memory: 512Gi
+          nvidia.com/gpu: '1'
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+      startupProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        failureThreshold: 60
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        timeoutSeconds: 10
+        failureThreshold: 5
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 10
+        timeoutSeconds: 5
+      volumeMounts:
+      - name: hf-cache
+        mountPath: /home/nobody/.cache
+      - name: tmp
+        mountPath: /tmp
+    volume_bindings:
+    - - name: hf-cache
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+    model_storage: []
+artifacts:
+- type: raw-output
+  path: raw/guidellm-8k1k.json
+  checksum: sha256:e042d247255bb41cf8e29ceb282bcdd345aef778002b44631ecf028265514342
+  size_bytes: 23420422
+  description: 'GuideLLM''s JSON report, as GuideLLM wrote it, with the rig''s internal names replaced. GuideLLM ran with --metrics sample_size=0: every request is in the report with all its timings, token counts, status and error, but without its prompt (request_args), output, reasoning_output or tool_calls. The prompts are GuideLLM''s seeded synthetic data and regenerate from the report''s args; the outputs are not kept.'
+- type: other
+  path: accuracy.json
+  checksum: sha256:bc7285d09d5b61f8d3f346c7ef70e62396139292b0abc86bd31a80d0d8b38647
+  description: lm-eval scores against the reference, tolerance and verdict
+- type: other
+  path: served-manifest.json
+  checksum: sha256:28e0200e8fd71a44c6950ea069fcfe4cb477c21089242e3627bed5e079885a4e
+  description: the rendered Deployment as served, with the rig's adaptations
+crucible:
+  run_id: playbook_recipe-port_01a2a630-0dd7-74de-b65c-523a6cdc7447-1798084497
+  playbook: recipe-port
