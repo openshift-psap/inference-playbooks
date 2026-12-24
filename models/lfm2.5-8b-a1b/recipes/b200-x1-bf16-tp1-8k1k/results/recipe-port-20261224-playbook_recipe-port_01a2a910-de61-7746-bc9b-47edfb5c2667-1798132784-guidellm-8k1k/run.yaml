@@ -1,0 +1,186 @@
+schema_version: 2
+evidence_source: local-guidellm
+run_id: recipe-port-20261224-playbook_recipe-port_01a2a910-de61-7746-bc9b-47edfb5c2667-1798132784-guidellm-8k1k
+recipe_id: b200-x1-bf16-tp1-8k1k
+deployment_scope: single-node
+hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+hardware_profile_revision: 1
+platform:
+  stack: vllm
+  version: v0.31.0
+harness: guidellm
+result: result.json
+command: '["guidellm", "run", "--backend", "kind=openai_http,target=$(ENDPOINT),model=$(MODEL)", "--tokenizer", "kind=huggingface_auto,model=$(TOKENIZER)", "--data", "kind=synthetic_text,prompt_tokens=8000,output_tokens=1000", "--profile", "{\"kind\":\"concurrent\",\"streams\":[1,4,16,32,64,128]}", "--constraint", "kind=max_duration,seconds=300", "--output", "kind=json,path=/results/guidellm-8k1k.json", "--output", "kind=csv,path=/results/guidellm-8k1k.csv", "--metrics", "kind=generative,sample_size=0"]'
+workload:
+  profile: guidellm-8k1k
+  source: openshift-psap/inference-playbooks@a3689274d5ef8a149dbeb6a78154f20138eb814c:benchmarks/manifests/guidellm-8k1k-job.yaml
+  job: benchmarks/guidellm-8k1k-job.yaml
+  concurrencies:
+  - 1
+  - 4
+  - 16
+  - 32
+  - 64
+  - 128
+  harness_image: ghcr.io/vllm-project/guidellm@sha256:15372f9f3f407366495470706b7a07f64addcce5d134a49cab64149b44ab1233
+environment:
+  image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  image_digest: sha256:6685c88319c66c6456afd325bf4e1b97b9582fa3258aee3c9ff8cc9a230f3efa
+  vllm_version: 0.31.0
+  platform:
+    stack: vllm
+    version: v0.31.0
+  model: LiquidAI/LFM2.5-8B-A1B
+  model_revision: dd83f5cb02aa2938b66bba9a9998d38d0517c1f3
+  served_model: LiquidAI/LFM2.5-8B-A1B
+  validation_origin: recipe-port
+  rig_adaptations:
+  - env HF_HOME=/home/nobody/.cache/huggingface set
+  - env HF_HUB_OFFLINE=0 set
+  - env HOME=/home/nobody/.cache set
+  - nodeAffinity kubernetes.io/hostname NotIn <a node the rig excluded> set (rig.avoid_nodes)
+  - nodeSelector nvidia.com/gpu.product=NVIDIA-B200 set (the declared GPU product)
+  - pod securityContext.runAsUser=65534 dropped (the namespace assigns it)
+  catalog_compatibility:
+    model_id: lfm2.5-8b-a1b
+    checkpoint: LiquidAI/LFM2.5-8B-A1B
+    model_revision: dd83f5cb02aa2938b66bba9a9998d38d0517c1f3
+    hardware_profile: hardware-profiles/nvidia-b200-8x-r1.yaml
+    hardware_profile_revision: 1
+    hardware_sha256: eef4ad9eecbd67244f11053f9a4e5d7b0f5192dcd5a64e721ebaae60e806d1e6
+    scope: single-node
+    parallelism:
+      mode: tp
+      tp: 1
+      pp: 1
+      dp: 1
+    workload_profile: guidellm-8k1k
+    workload_sha256: 2bc27c03e9f93b795b25b1580fd5462f57e635a683ca0c05a4c0ac8b1b80cdbe
+    serving:
+      model: LiquidAI/LFM2.5-8B-A1B
+      parallelism:
+        mode: tp
+        tp: 1
+        pp: 1
+        dp: 1
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+        limits:
+          cpu: '32'
+          memory: 512Gi
+      env:
+      - name: VLLM_USE_OINK_OPS
+        value: '1'
+      port: 8000
+    roles:
+      serving:
+      - flag: --reasoning-parser
+        required: true
+        why: 'Upstream recipe feature `reasoning`: "Split the model''s ... chain-of-thought into a separate reasoning field via vLLM''s qwen3 parser". Carried verbatim from the base rendering; the image''s vLLM 0.31.0 (>= the recipe''s min_vllm_version 0.23.0, recipes/.../LFM2.5-8B-A1B.yaml:21) registers the qwen3 parser at vllm/reasoning/__init__.py:15.'
+        value: qwen3
+      - flag: --enable-auto-tool-choice
+        required: true
+        why: Upstream recipe feature `tool_calling` surfaces LFM2.5's Pythonic tool calls as OpenAI tool_calls via vLLM's native lfm2 parser; auto tool choice is part of that feature's args and is carried verbatim from the base rendering.
+      - flag: --tool-call-parser
+        required: true
+        why: Upstream recipe feature `tool_calling` names the native lfm2 parser for the model's <|tool_call_start|>...<|tool_call_end|> calls. Carried verbatim from the base rendering; vllm/tool_parsers/__init__.py:125 registers it at the resolved vLLM version.
+        value: lfm2
+      - flag: --revision
+        value: dd83f5cb02aa2938b66bba9a9998d38d0517c1f3
+        required: true
+        why: Pins the checkpoint commit this recipe was validated against.
+    storage:
+      type: pvc
+      pvc:
+        name: lfm2.5-8b-a1b-weights
+    final_runtime:
+    - name: vllm
+      command:
+      - /bin/bash
+      - -c
+      - 'vllm serve "$@"
+
+        '
+      - --
+      args:
+      - LiquidAI/LFM2.5-8B-A1B
+      - --served-model-name=LiquidAI/LFM2.5-8B-A1B
+      - --reasoning-parser=qwen3
+      - --enable-auto-tool-choice
+      - --tool-call-parser=lfm2
+      - --revision=dd83f5cb02aa2938b66bba9a9998d38d0517c1f3
+      env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: hf-token
+            key: HF_TOKEN
+      - name: VLLM_USE_OINK_OPS
+        value: '1'
+      ports:
+      - name: http
+        containerPort: 8000
+        protocol: TCP
+      resources:
+        requests:
+          cpu: '32'
+          memory: 256Gi
+          nvidia.com/gpu: '1'
+        limits:
+          cpu: '32'
+          memory: 512Gi
+          nvidia.com/gpu: '1'
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+      startupProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        failureThreshold: 60
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 30
+        timeoutSeconds: 10
+        failureThreshold: 5
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        periodSeconds: 10
+        timeoutSeconds: 5
+      volumeMounts:
+      - name: hf-cache
+        mountPath: /home/nobody/.cache
+      - name: tmp
+        mountPath: /tmp
+    volume_bindings:
+    - - name: hf-cache
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+    model_storage: []
+artifacts:
+- type: raw-output
+  path: raw/guidellm-8k1k.json
+  checksum: sha256:b5d0fe422153a808f2de719300d656fe8deb4de6c0cc2ad9f2b9bae1f257c870
+  size_bytes: 30671178
+  description: 'GuideLLM''s JSON report, as GuideLLM wrote it, with the rig''s internal names replaced. GuideLLM ran with --metrics sample_size=0: every request is in the report with all its timings, token counts, status and error, but without its prompt (request_args), output, reasoning_output or tool_calls. The prompts are GuideLLM''s seeded synthetic data and regenerate from the report''s args; the outputs are not kept.'
+- type: other
+  path: accuracy.json
+  checksum: sha256:3dde93237cc8ca84db1d29bda93dbba369a204800500338861b298341608d817
+  description: lm-eval scores against the reference, tolerance and verdict
+- type: other
+  path: served-manifest.json
+  checksum: sha256:95a3e51703fcaaf86d5d0019418803039cfc53ab2b23d391abafaf69c6177bb8
+  description: the rendered Deployment as served, with the rig's adaptations
+crucible:
+  run_id: playbook_recipe-port_01a2a910-de61-7746-bc9b-47edfb5c2667-1798132784
+  playbook: recipe-port
